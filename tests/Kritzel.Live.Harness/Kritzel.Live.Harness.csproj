@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CandidateDirectory)' == ''">
+    <ProjectReference Include="../../src/Kritzel.App/Kritzel.App.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(CandidateDirectory)' != ''">
+    <Reference Include="kritzel"><HintPath>$(CandidateDirectory)/kritzel.dll</HintPath></Reference>
+    <Reference Include="Kritzel.Core"><HintPath>$(CandidateDirectory)/Kritzel.Core.dll</HintPath></Reference>
+    <PackageReference Include="NAudio" />
+    <PackageReference Include="Velopack" />
+  </ItemGroup>
+</Project>

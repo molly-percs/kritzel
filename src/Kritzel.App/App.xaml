@@ -1,0 +1,13 @@
+<Application x:Class="Kritzel.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+  <!--
+    The controls are the Windows 11 Fluent theme's own (ThemeMode is set in
+    App.xaml.cs), following the system's light or dark mode. The brand goes on
+    top in OnStartup: BrandTheme puts the styles from BrandStyles.xaml and the
+    app's own colours into these resources, replacing the Fluent theme's
+    accent and text brushes, and swaps them when Windows changes mode.
+  -->
+  <Application.Resources/>
+</Application>

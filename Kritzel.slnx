@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Kritzel.App/Kritzel.App.csproj" />
+    <Project Path="src/Kritzel.Core/Kritzel.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Kritzel.Core.Tests/Kritzel.Core.Tests.csproj" />
+    <Project Path="tests/Kritzel.Live.Tests/Kritzel.Live.Tests.csproj" />
+  </Folder>
+</Solution>
