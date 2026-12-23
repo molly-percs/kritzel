@@ -36,6 +36,15 @@ if ($LASTEXITCODE -ne 0) { throw "Could not publish the Windows app." }
 & (Join-Path $PSScriptRoot "Build-LocalRuntime.ps1") -PublishDirectory $publishDirectory
 & (Join-Path $PSScriptRoot "Build-LiveRuntime.ps1") -PublishDirectory $publishDirectory
 
+# Compilers write source paths into what they build. An installer for everybody
+# must not carry the name of the person who built it.
+$named = Get-ChildItem $publishDirectory -Recurse -File -Include *.dll, *.exe, *.pdb | Where-Object {
+    $bytes = [IO.File]::ReadAllBytes($_.FullName)
+    [Text.Encoding]::Latin1.GetString($bytes).Contains("\Users\$env:USERNAME\", 'OrdinalIgnoreCase') -or
+    [Text.Encoding]::Unicode.GetString($bytes).Contains("\Users\$env:USERNAME\", 'OrdinalIgnoreCase')
+}
+if ($named) { throw "These files name the person who built them: $($named.Name -join ', ')" }
+
 if (-not (Test-Path (Join-Path $toolDirectory "vpk.exe"))) {
     dotnet tool install --tool-path $toolDirectory vpk --version 1.2.0
 }

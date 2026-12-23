@@ -8,7 +8,8 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
     throw "Building the local runtime requires CMake and the MSVC C++ build tools on Windows."
 }
 $sourceCommit = "a94e021ef658dc7c788837341a13f6acea3baf3c"
-$workDirectory = Join-Path ([IO.Path]::GetTempPath()) ("kritzel-transcribe-" + [Guid]::NewGuid().ToString("N"))
+# The compiler writes this path into the libraries, so it must not name the person building.
+$workDirectory = Join-Path $env:PUBLIC ("kritzel-transcribe-" + [Guid]::NewGuid().ToString("N"))
 $sourceDirectory = Join-Path $workDirectory "source"
 $buildDirectory = Join-Path $workDirectory "build"
 $destinationDirectory = Join-Path $PublishDirectory "local-runtime"

@@ -5,7 +5,8 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
     throw "Building the live runtime requires CMake and the MSVC C++ build tools on Windows."
 }
 $sourceCommit = "4807edaf210d0d7e8a6f7fb2a44b65966a2797f0"
-$workDirectory = Join-Path ([IO.Path]::GetTempPath()) ("kritzel-live-" + [Guid]::NewGuid().ToString("N"))
+# The compiler writes this path into the libraries, so it must not name the person building.
+$workDirectory = Join-Path $env:PUBLIC ("kritzel-live-" + [Guid]::NewGuid().ToString("N"))
 $sourceDirectory = Join-Path $workDirectory "source"
 $buildDirectory = Join-Path $workDirectory "build"
 $destinationDirectory = Join-Path $PublishDirectory "live-runtime"

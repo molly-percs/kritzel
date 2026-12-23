@@ -7,7 +7,8 @@
     <Deterministic>true</Deterministic>
     <!-- Where this copy gets its updates from. A fork names its own repository here, or nothing for none. -->
     <RepositoryUrl>https://github.com/molly-percs/kritzel</RepositoryUrl>
-    <!-- Keeps the folder kritzel was built in out of the published files. -->
+    <!-- Keep the folder kritzel was built in, and with it somebody's name, out of the published files. -->
+    <EnableSourceLink>false</EnableSourceLink>
     <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildThisFileDirectory)=/_/</PathMap>
   </PropertyGroup>
 </Project>
