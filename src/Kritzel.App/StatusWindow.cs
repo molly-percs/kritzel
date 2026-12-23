@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Kritzel.Core.Processing;
+using Kritzel.App.Speech;
 using Kritzel.Core.Recording;
 using Kritzel.Core.Sessions;
 using static Kritzel.Core.Localization.Localized;
@@ -61,17 +62,9 @@ internal sealed class StatusWindow : Window
     private readonly System.Windows.Controls.Button record;
     private readonly System.Windows.Controls.Button pause;
     private readonly CheckBox autoRecord = Ui.Switch(T("Automatic meeting recording", "Automatische Meeting-Aufnahme"));
-    private readonly CheckBox live = Ui.Switch(T("Live transcript", "Live-Transkript"));
-    private readonly TextBlock liveStatus = Ui.Detail("");
-    private readonly Grid livePanel = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 0) };
-    private readonly TextBlock livePlaceholder = new()
-    {
-        Margin = new Thickness(16),
-        TextWrapping = TextWrapping.Wrap,
-        VerticalAlignment = VerticalAlignment.Center,
-        IsHitTestVisible = false,
-    };
-    private readonly TextBlock liveReveal = new() { FontSize = 12, Visibility = Visibility.Collapsed, Margin = new Thickness(4, 8, 0, 0) };
+    private readonly Grid livePanel = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
+    private readonly TextBlock liveReveal = new() { FontSize = 12, Visibility = Visibility.Collapsed, Margin = new Thickness(4, 10, 0, 0) };
+    private readonly Run liveRevealText = new();
     private readonly RichTextBox liveText = new()
     {
         IsReadOnly = true,
@@ -83,9 +76,9 @@ internal sealed class StatusWindow : Window
     private readonly DispatcherTimer processingFade = new() { Interval = TimeSpan.FromSeconds(8) };
     private bool operationPending;
     private bool wasRecording;
-    private bool? wasLiveEnabled;
     private bool allowClose;
-    private readonly Dictionary<long, (Paragraph Paragraph, Run Text)> liveParagraphs = [];
+    /// <summary>What is shown of the running call, in the order it was said.</summary>
+    private readonly List<(TimeSpan At, Paragraph Paragraph)> liveLines = [];
 
     public StatusWindow(KritzelRuntime runtime)
     {
@@ -116,15 +109,14 @@ internal sealed class StatusWindow : Window
 
         var switches = Ui.Box(
             Ui.Row(autoRecord, Ui.Title(T("Automatic meeting recording", "Automatische Meeting-Aufnahme")),
-                Ui.Detail(T("kritzel records every call by itself from start to end", "kritzel nimmt jeden Call von selbst von Anfang bis Ende auf"))),
-            Ui.Row(live, Ui.Title(T("Live transcript", "Live-Transkript")), liveStatus));
+                Ui.Detail(T("kritzel records every call by itself from start to end", "kritzel nimmt jeden Call von selbst von Anfang bis Ende auf"))));
         switches.Margin = new Thickness(0, 14, 0, 0);
         stack.Children.Add(switches);
-        liveReveal.Inlines.Add(new Hyperlink(new Run(T("Show the live transcript", "Live-Transkript einblenden"))));
-        ((Hyperlink)liveReveal.Inlines.FirstInline).Click += (_, _) => ShowLive(true);
+        liveReveal.Inlines.Add(new Hyperlink(liveRevealText));
+        ((Hyperlink)liveReveal.Inlines.FirstInline).Click += (_, _) => ShowLive(livePanel.Visibility != Visibility.Visible);
+        ShowLive(false);
         stack.Children.Add(liveReveal);
         livePanel.Children.Add(liveText);
-        livePanel.Children.Add(livePlaceholder);
         stack.Children.Add(livePanel);
 
         // Importing a file lives in the Recordings window only, next to the
@@ -132,7 +124,7 @@ internal sealed class StatusWindow : Window
         var places = new StackPanel { Margin = new Thickness(4) };
         foreach (var (glyph, text, action) in new (string, string, Action)[]
         {
-            ("", T("Recordings folder", "Aufnahmeordner"), () => { runtime.TrackArtifact("recordings_root"); KritzelRuntime.Open(runtime.Settings.RecordingsDirectory); }),
+            ("", T("Recordings folder", "Aufnahmeordner"), () => KritzelRuntime.Open(runtime.Settings.RecordingsDirectory)),
             ("", T("Recordings…", "Aufnahmen…"), App.ShowRecordings),
             ("", T("Settings…", "Einstellungen…"), () => App.ShowSettings(0)),
         })
@@ -146,17 +138,11 @@ internal sealed class StatusWindow : Window
         {
             if (!Ui.TryUpdate(this, () => runtime.SetAutoRecord(autoRecord.IsChecked == true))) Refresh();
         };
-        live.Click += (_, _) =>
-        {
-            Ui.TryUpdate(this, () => runtime.Update(settings => settings.LiveTranscription.Enabled = live.IsChecked == true));
-            Refresh();
-        };
         runtime.StateChanged += (_, _) => Dispatcher.InvokeAsync(Refresh);
         runtime.SettingsChanged += (_, _) => Dispatcher.InvokeAsync(Refresh);
         runtime.ProcessingStatusChanged += (_, status) => Dispatcher.InvokeAsync(() => ShowProcessing(status));
         runtime.ProcessingQueueChanged += (_, _) => Dispatcher.InvokeAsync(() => ShowQueue(Queue()));
         runtime.LiveLineReady += (_, line) => Dispatcher.InvokeAsync(() => AppendLive(line));
-        runtime.LiveStatusChanged += (_, _) => Dispatcher.InvokeAsync(RefreshLivePlaceholder);
         // Without a tray icon this window is where people look for kritzel, so a
         // warning or error is repeated here besides the bar at the screen edge.
         runtime.NotificationRequested += (_, notice) => Dispatcher.InvokeAsync(() =>
@@ -305,9 +291,7 @@ internal sealed class StatusWindow : Window
             if (runtime.State.IsRecording) await runtime.StopManualAsync();
             else
             {
-                liveText.Document.Blocks.Clear();
-                liveParagraphs.Clear();
-                ShowLive(runtime.Settings.LiveTranscription.Enabled);
+                ClearLive();
                 await runtime.StartManualAsync();
             }
         }
@@ -347,40 +331,23 @@ internal sealed class StatusWindow : Window
         // Pause belongs to a recording; with none running it is not there to press.
         pause.Visibility = display.CanPause ? Visibility.Visible : Visibility.Collapsed;
         pause.IsEnabled = !operationPending;
-        autoRecord.IsChecked = settings.AutoRecord.Active;
+        autoRecord.IsChecked = settings.AutoRecord.Enabled;
         decision.Text = current.IsRecording
             ? $"{display.Elapsed}, " + (current.Trigger == SessionTrigger.Manual
                 ? T("by hand with microphone and call audio", "von Hand mit Mikrofon und Call-Ton")
                 : T($"microphone in use by {current.ProcessFamily}", $"Mikrofon bei {current.ProcessFamily}"))
-            : settings.AutoRecord.Active ? runtime.AutoRecord.LastDecision : T("Automatic recording off", "Automatische Aufnahme aus");
-        live.IsChecked = settings.LiveTranscription.Enabled;
-        live.IsEnabled = settings.Transcription.Enabled;
-        if (wasLiveEnabled != settings.LiveTranscription.Enabled)
-        {
-            wasLiveEnabled = settings.LiveTranscription.Enabled;
-            ShowLive(settings.LiveTranscription.Enabled);
-        }
+            : settings.AutoRecord.Enabled ? runtime.AutoRecord.LastDecision : T("Automatic recording off", "Automatische Aufnahme aus");
         if (!wasRecording && current.IsRecording)
         {
-            liveText.Document.Blocks.Clear();
-            liveParagraphs.Clear();
-            liveReveal.Visibility = Visibility.Collapsed;
+            ClearLive();
             bars.Reset();
-            ShowLive(settings.LiveTranscription.Enabled);
         }
         var problems = runtime.ConfigProblems;
         problemLine.Text = problems.Count > 0 ? problems[0].Headline : "";
         problemLine.Visibility = problems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ShowInTaskbar = settings.TaskbarIcon;
-        if (wasRecording && !current.IsRecording)
-        {
-            // A recording that stopped folds its transcript away, and leaves a way back to it.
-            ShowLive(false);
-            liveReveal.Visibility = liveText.Document.Blocks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        }
         wasRecording = current.IsRecording;
         RunMeter();
-        RefreshLivePlaceholder();
     }
 
     private void RunMeter()
@@ -493,58 +460,42 @@ internal sealed class StatusWindow : Window
         return T($"{whole}%", $"{whole} %");
     }
 
+    /// <summary>
+    /// Adds a line of the running call where it belongs: the two sides are
+    /// transcribed in turn, so a line may come after one that was said later.
+    /// </summary>
     private void AppendLive(LiveLine line)
     {
-        if (!liveParagraphs.TryGetValue(line.Id, out var existing))
+        var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 6) };
+        paragraph.Inlines.Add(new Run(SpeakerLabels.Display(line.Speaker) + "  ") { FontWeight = FontWeights.SemiBold });
+        paragraph.Inlines.Add(new Run(line.Text));
+        var place = liveLines.FindLastIndex(shown => shown.At <= line.At);
+        if (place < 0 && liveLines.Count > 0) liveText.Document.Blocks.InsertBefore(liveLines[0].Paragraph, paragraph);
+        else if (place < 0) liveText.Document.Blocks.Add(paragraph);
+        else liveText.Document.Blocks.InsertAfter(liveLines[place].Paragraph, paragraph);
+        liveLines.Insert(place + 1, (line.At, paragraph));
+        if (liveLines.Count > 400)
         {
-            var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 6) };
-            paragraph.Inlines.Add(new Run(SpeakerLabels.Display(line.Speaker) + "  ") { FontWeight = FontWeights.SemiBold });
-            existing = (paragraph, new Run());
-            paragraph.Inlines.Add(existing.Text);
-            liveParagraphs[line.Id] = existing;
-            liveText.Document.Blocks.Add(paragraph);
-            if (liveParagraphs.Count > 200)
-            {
-                var first = liveParagraphs.First();
-                liveText.Document.Blocks.Remove(first.Value.Paragraph);
-                liveParagraphs.Remove(first.Key);
-            }
+            liveText.Document.Blocks.Remove(liveLines[0].Paragraph);
+            liveLines.RemoveAt(0);
         }
-        existing.Text.Text = line.Text;
-        RefreshLivePlaceholder();
+        liveReveal.Visibility = Visibility.Visible;
         liveText.ScrollToEnd();
-        // A final result may arrive after disabling live recognition. Keep the
-        // text, but do not reopen a panel the user has just switched off.
-        if (runtime.State.IsRecording && runtime.Settings.LiveTranscription.Enabled) ShowLive(true);
+    }
+
+    private void ClearLive()
+    {
+        liveText.Document.Blocks.Clear();
+        liveLines.Clear();
+        liveReveal.Visibility = Visibility.Collapsed;
+        ShowLive(false);
     }
 
     private void ShowLive(bool visible)
     {
         livePanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        if (visible) liveReveal.Visibility = Visibility.Collapsed;
-        RefreshLivePlaceholder();
-    }
-
-    private void RefreshLivePlaceholder()
-    {
-        var recognitionStatus = runtime.LiveStatus;
-        var current = runtime.State;
-        var enabled = runtime.Settings.LiveTranscription.Enabled;
-        liveStatus.Text = enabled && !string.IsNullOrWhiteSpace(recognitionStatus)
-            ? recognitionStatus
-            : T("You read along during the recording with a model on this computer", "Du liest während der Aufnahme mit, über ein Modell auf diesem Rechner");
-        livePlaceholder.Visibility = liveParagraphs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        livePlaceholder.Text = !runtime.Settings.Transcription.Enabled
-            ? T("Transcription is switched off in Settings", "Die Transkription ist in den Einstellungen aus")
-            : !current.IsRecording
-                ? T("The live text appears as soon as a recording starts", "Der Live-Text erscheint, sobald eine Aufnahme startet")
-                : current.IsPaused
-                    ? T("Recording paused", "Aufnahme pausiert")
-                    : !runtime.IsLocalModelReady("nemotron-live")
-                        ? T("The live text starts once the live model is downloaded in Settings", "Der Live-Text startet mit dem Live-Modell aus den Einstellungen")
-                        : !string.IsNullOrWhiteSpace(recognitionStatus) && recognitionStatus != T("live", "live")
-                            ? recognitionStatus
-                            : T("Waiting for speech…", "Warten auf Sprache…");
+        liveRevealText.Text = visible ? T("Hide the text so far", "Bisherigen Text ausblenden") : T("Show the text so far", "Bisherigen Text einblenden");
+        if (visible) liveText.ScrollToEnd();
     }
 
     private async void OnDrop(object sender, DragEventArgs args)

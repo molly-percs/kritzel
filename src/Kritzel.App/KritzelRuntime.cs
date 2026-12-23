@@ -5,13 +5,14 @@ using System.Net.Http;
 using System.Net.NetworkInformation;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Kritzel.Core.Analytics;
+using Kritzel.Core;
 using Kritzel.Core.Calendar;
 using Kritzel.Core.Configuration;
 using Kritzel.Core.Localization;
 using Kritzel.Core.Processing;
 using Kritzel.Core.Recording;
 using Kritzel.Core.Sessions;
+using Kritzel.App.Speech;
 using Microsoft.Win32;
 using static Kritzel.Core.Localization.Localized;
 
@@ -39,8 +40,8 @@ public sealed class KritzelRuntime : IAsyncDisposable
     private readonly ModelManager models;
     private readonly ProcessingCoordinator processing;
     private readonly WindowsAudioCapture capture;
-    private readonly LiveTranscriptionCoordinator liveTranscription;
-    private readonly AnalyticsService analytics;
+    private readonly SpeechService speech;
+    private readonly CallTranscriber callTranscriber;
     private readonly TeamsCaptionWatch teamsCaptions;
     private readonly CancellationTokenSource lifetime = new();
     private readonly FileSystemWatcher? configWatcher;
@@ -77,17 +78,12 @@ public sealed class KritzelRuntime : IAsyncDisposable
         httpClient.DefaultRequestHeaders.UserAgent.ParseAdd($"kritzel/{AppVersion}");
         secrets = new SecretStore();
         models = new ModelManager(dataDirectory, httpClient);
-        analytics = new AnalyticsService(dataDirectory, () => Settings, () => !ConfigUnreadable, httpClient);
-        processing = new ProcessingCoordinator(() => Settings, () => !ConfigUnreadable, secrets, models, httpClient, analytics);
-        liveTranscription = new LiveTranscriptionCoordinator(capture, models, () => Settings);
+        speech = new SpeechService(models, () => capture.IsRunning);
+        processing = new ProcessingCoordinator(() => Settings, () => !ConfigUnreadable, secrets, models, httpClient, speech);
+        callTranscriber = new CallTranscriber(capture, speech, TranscribesDuringCalls);
         ModelCatalog = new ModelCatalogService(httpClient, secrets, dataDirectory, lifetime.Token);
 
-        coordinator.StateChanged += (_, state) =>
-        {
-            StateChanged?.Invoke(this, state);
-            if (state.IsRecording)
-                _ = analytics.RecordAsync("recording_started", new Dictionary<string, object?> { ["trigger"] = TriggerName(state.Trigger) });
-        };
+        coordinator.StateChanged += (_, state) => StateChanged?.Invoke(this, state);
         coordinator.StartAsked += (_, ask) => RecordingAsked?.Invoke(this, ask);
         // Teams captions as a speaker track: read while a Teams recording runs, see TeamsCaptionWatch.
         teamsCaptions = new TeamsCaptionWatch(() => Settings);
@@ -98,25 +94,12 @@ public sealed class KritzelRuntime : IAsyncDisposable
         {
             if (!recording.Discarded && recording.Settled) Settle(recording);
             SessionsChanged?.Invoke(this, EventArgs.Empty);
-            if (recording.Discarded) return;
-            _ = analytics.RecordAsync("recording_finished", new Dictionary<string, object?>
-            {
-                ["trigger"] = TriggerName(recording.Session.Trigger),
-                ["duration_bucket"] = AnalyticsPolicy.DurationBucket((DateTimeOffset.Now - recording.Session.StartedAt).TotalSeconds),
-                ["live_used"] = Settings.LiveTranscription.Enabled,
-                ["system_audio"] = AudioPreprocessor.HasSamples(recording.Session.SystemTrack),
-            });
         };
         coordinator.AutomaticStartFailed += (_, failure) =>
-        {
             Notify(T("Couldn't start recording", "Aufnahme konnte nicht starten"),
                 failure.Error.Message.TrimEnd('.', ' ') + T($", next attempt in {(int)failure.RetryIn.TotalSeconds} s", $", nächster Versuch in {(int)failure.RetryIn.TotalSeconds} s"),
                 NotificationKind.Error);
-            _ = analytics.RecordAsync("recording_start_failed", new Dictionary<string, object?>
-            {
-                ["trigger"] = "mic-activity", ["component"] = "capture", ["reason"] = "unknown",
-            });
-        };
+
         processing.StatusChanged += (_, status) =>
         {
             ProcessingStatusChanged?.Invoke(this, status);
@@ -129,15 +112,12 @@ public sealed class KritzelRuntime : IAsyncDisposable
         processing.QueueChanged += (_, _) => ProcessingQueueChanged?.Invoke(this, EventArgs.Empty);
         processing.ExportFailed += (_, problem) => Notify(problem.Title, problem.Message, NotificationKind.Warning);
         models.Progress += (_, progress) => DownloadProgressChanged?.Invoke(this, progress);
-        models.DownloadStarted += (_, item) => _ = analytics.RecordAsync("model_download_started", new Dictionary<string, object?> { ["asset"] = AnalyticsAsset(item) });
         models.DownloadFinished += (_, item) =>
         {
-            _ = analytics.RecordAsync("model_download_finished", new Dictionary<string, object?> { ["asset"] = AnalyticsAsset(item) });
             Task.Run(processing.Rescan);
-            if (item.Equals("Model nemotron-live", StringComparison.OrdinalIgnoreCase)) _ = liveTranscription.RefreshAsync();
+            if (item == SpeechModels.ParakeetNpu) speech.PrepareNpu();
         };
-        models.DownloadFailed += (_, item) => _ = analytics.RecordAsync("model_download_failed", new Dictionary<string, object?> { ["asset"] = AnalyticsAsset(item), ["reason"] = "unknown" });
-        liveTranscription.LineReady += (_, line) => LiveLineReady?.Invoke(this, line);
+        callTranscriber.LineReady += (_, line) => LiveLineReady?.Invoke(this, line);
         capture.TrackLost += (_, track) => Notify(
             T("A recording device went away", "Ein Aufnahmegerät ist weg"),
             track == "mic"
@@ -146,7 +126,6 @@ public sealed class KritzelRuntime : IAsyncDisposable
                 : T("The recording goes on with the microphone and a new recording picks up the new device",
                     "Die Aufnahme läuft mit dem Mikrofon weiter und eine neue Aufnahme nutzt das neue Gerät"),
             NotificationKind.Warning);
-        liveTranscription.StatusChanged += (_, status) => LiveStatusChanged?.Invoke(this, status);
 
         try
         {
@@ -192,8 +171,12 @@ public sealed class KritzelRuntime : IAsyncDisposable
 
     public RecordingState State => coordinator.State;
     public AutoRecordPolicy AutoRecord => coordinator.Policy;
-    public bool IsProcessing => processing.IsBusy;
-    public string LiveStatus => liveTranscription.Status;
+    internal AcceleratorState Accelerator => speech.Accelerator;
+    internal event EventHandler? AcceleratorChanged
+    {
+        add => speech.AcceleratorChanged += value;
+        remove => speech.AcceleratorChanged -= value;
+    }
     public LanguageModels LanguageModels => processing.LanguageModels;
     public HttpClient Http => httpClient;
 
@@ -202,7 +185,6 @@ public sealed class KritzelRuntime : IAsyncDisposable
     public event EventHandler<DownloadProgress>? DownloadProgressChanged;
     public event EventHandler? SessionsChanged;
     public event EventHandler<LiveLine>? LiveLineReady;
-    public event EventHandler<string>? LiveStatusChanged;
     /// <summary>Settings or their problems changed — here or in the file.</summary>
     public event EventHandler? SettingsChanged;
     public event EventHandler<(string Title, string Message, NotificationKind Kind)>? NotificationRequested;
@@ -221,19 +203,19 @@ public sealed class KritzelRuntime : IAsyncDisposable
     public event EventHandler<string>? TeamsCaptionsHintRequested;
 
     /// <summary>
-    /// Reads the config and settles the interface language before anything shows
-    /// a word: every window reads its words once, when it is built.
-    /// </summary>
-    /// <summary>
     /// Settings, models and logs, under %LOCALAPPDATA%. Not %LOCALAPPDATA%\kritzel:
     /// that is where Velopack installs the program, and uninstalling removes the
     /// folder with everything in it.
     /// </summary>
-    public const string DataFolderName = "kritzel Daten";
+    public const string DataFolderName = "kritzel-data";
 
     public static string DefaultDataDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), DataFolderName);
 
+    /// <summary>
+    /// Reads the config and settles the interface language before anything shows
+    /// a word: every window reads its words once, when it is built.
+    /// </summary>
     public static KritzelRuntime Create()
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -255,18 +237,11 @@ public sealed class KritzelRuntime : IAsyncDisposable
 
     public async Task StartAsync()
     {
-        _ = liveTranscription.RefreshAsync();
+        speech.PrepareNpu();
         if (!ConfigUnreadable && !IsTestInstance)
         {
             try { StartupRegistration.SetEnabled(Settings.StartAtLogin); }
             catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or System.Security.SecurityException) { }
-        }
-        // Statistics send nothing; this only clears what an earlier version left.
-        // Whatever it throws must not stop the queue or the call watcher.
-        try { await analytics.StartAsync(lifetime.Token); }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            App.WriteCrashLog(exception);
         }
         processing.Start();
         SystemEvents.PowerModeChanged += PowerModeChanged;
@@ -306,38 +281,12 @@ public sealed class KritzelRuntime : IAsyncDisposable
 
     public JsonNode? DefaultFor(string path) => SettingsSchema.DefaultFor(path, store.HomeDirectory);
 
-    public string DescribeDefault(SettingEntry entry) => SettingsSchema.DescribeDefault(entry, store.HomeDirectory);
-
     /// <summary>The models each summary service offers, asked of the provider in the background.</summary>
     public ModelCatalogService ModelCatalog { get; }
 
-    /// <summary>
-    /// A setting's dropdown. The Claude model lists what the provider offers now,
-    /// and thinking depth only the depths the chosen model takes when Anthropic
-    /// says which, so every window that shows them shows the same list.
-    /// </summary>
-    public (IReadOnlyList<SettingMenuItem> Items, int Selected) Menu(SettingEntry entry)
-    {
-        var summary = Settings.Summary;
-        switch (entry.Path)
-        {
-            case SummaryOptions.ClaudeModel or "speaker_names.model":
-                entry = entry with
-                {
-                    Presets =
-                    [
-                        // "Same as the summary" stays first for naming.
-                        .. (entry.Presets ?? []).Where(preset => preset.Value.Length == 0),
-                        .. ClaudeModels(summary).Select(model => new SettingOption(model.Id, model.Label)),
-                    ],
-                };
-                break;
-            case SummaryOptions.Effort when ClaudeEfforts(summary) is { Count: > 0 } efforts:
-                entry = entry with { Presets = (entry.Presets ?? []).Where(preset => efforts.Contains(preset.Value)).ToArray() };
-                break;
-        }
-        return SettingsSchema.Menu(entry, GetValue(entry.Path), store.HomeDirectory);
-    }
+    /// <summary>A setting's dropdown.</summary>
+    public (IReadOnlyList<SettingMenuItem> Items, int Selected) Menu(SettingEntry entry) =>
+        SettingsSchema.Menu(entry, GetValue(entry.Path), store.HomeDirectory);
 
     /// <summary>
     /// The service whose model settings the windows show: the one chosen, or the
@@ -355,43 +304,27 @@ public sealed class KritzelRuntime : IAsyncDisposable
         return SummaryOptions.Shown(summary.Backend, resolved);
     }
 
-    /// <summary>The model dropdown of a summary service, and a sentence on where its list came from.</summary>
-    public (IReadOnlyList<SettingMenuItem> Items, int Selected, string Source) ModelMenu(SettingEntry entry)
+    /// <summary>The model dropdown of a summary service, by the path of its model setting.</summary>
+    public (IReadOnlyList<SettingMenuItem> Items, int Selected) ModelMenu(string path)
     {
         var summary = Settings.Summary;
-        var service = SummaryService();
-        switch (entry.Path)
+        switch (path)
         {
             case SummaryOptions.ClaudeModel:
-            {
-                var claude = ClaudeService(summary);
-                var (items, selected) = Menu(entry);
-                return (items, selected, ModelCatalogService.Describe(claude, ModelCatalog.For(claude, summary)));
-            }
+                return Menu(SettingsSchema.Find(path)! with
+                {
+                    Presets = ClaudeModels(summary).Select(model => new SettingOption(model.Id, model.Label)).ToArray(),
+                });
             case SummaryOptions.OpenAiModel:
-            {
-                var openAi = service == "codex-cli" ? "codex-cli" : "openai-api";
-                var list = ModelCatalog.For(openAi, summary);
+                var openAi = SummaryService() == "codex-cli" ? "codex-cli" : "openai-api";
                 // codex is told no model while the default is stored, so there the
                 // default is Codex's own choice rather than the API model's name.
-                var (items, selected) = SummaryOptions.Menu(list.Models, summary.OpenAiModel, new SummarySettings().OpenAiModel,
+                return SummaryOptions.Menu(ModelCatalog.For(openAi, summary).Models, summary.OpenAiModel, new SummarySettings().OpenAiModel,
                     openAi == "codex-cli" ? T("Codex’s own model", "Eigenes Modell von Codex") : null);
-                return (items, selected, ModelCatalogService.Describe(openAi, list));
-            }
             default:
-            {
-                var list = ModelCatalog.For("ollama", summary);
-                var (items, selected) = SummaryOptions.Menu(list.Models, summary.OllamaModel, new SummarySettings().OllamaModel);
-                return (items, selected, ModelCatalogService.Describe("ollama", list));
-            }
+                return SummaryOptions.Menu(ModelCatalog.For("ollama", summary).Models, summary.OllamaModel, new SummarySettings().OllamaModel);
         }
     }
-
-    /// <summary>
-    /// False only when Anthropic says the chosen Claude model takes no thinking
-    /// depth; without word from Anthropic the setting stays, as it always did.
-    /// </summary>
-    public bool EffortApplies() => ClaudeEfforts(Settings.Summary) is not { Count: 0 };
 
     private static string ClaudeService(SummarySettings summary) => summary.Backend == "anthropic-api" ? "anthropic-api" : "claude-cli";
 
@@ -409,9 +342,6 @@ public sealed class KritzelRuntime : IAsyncDisposable
             models.Insert(0, new CatalogModel(SummarySettings.DefaultAnthropicModel, named[SummarySettings.DefaultAnthropicModel]));
         return models;
     }
-
-    private IReadOnlyList<string>? ClaudeEfforts(SummarySettings summary) =>
-        ClaudeModels(summary).FirstOrDefault(model => model.Id == summary.AnthropicModel)?.Efforts;
 
     private static void Replace(AppSettings target, AppSettings source)
     {
@@ -469,25 +399,18 @@ public sealed class KritzelRuntime : IAsyncDisposable
             TryCreateDirectory(next.RecordingsDirectory);
             coordinator.SetSessionsRoot(next.RecordingsDirectory);
         }
-        if (previous.LiveTranscription.Enabled != next.LiveTranscription.Enabled
-            || previous.Transcription.Enabled != next.Transcription.Enabled
-            || previous.Transcription.Language != next.Transcription.Language)
-            _ = liveTranscription.RefreshAsync();
         activityMonitor.Matcher = Matcher(next);
         if (previous.StartAtLogin != next.StartAtLogin && !ConfigUnreadable && !IsTestInstance)
         {
             try { StartupRegistration.SetEnabled(next.StartAtLogin); }
             catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or System.Security.SecurityException) { }
         }
-        _ = analytics.SetEnabledAsync(next.Analytics && !ConfigUnreadable);
-        if (previous.Analytics != next.Analytics || previous.AutoRecord.Enabled != next.AutoRecord.Enabled)
-            _ = analytics.RecordAsync("setting_changed");
         Task.Run(processing.Rescan);
         SettingsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private static AutoRecordOptions Options(AppSettings settings) => new(
-        settings.AutoRecord.Active,
+        settings.AutoRecord.Enabled,
         TimeSpan.FromSeconds(Math.Max(0, settings.AutoRecord.StartDelaySeconds)),
         TimeSpan.FromSeconds(Math.Max(0, settings.AutoRecord.StopDelaySeconds)),
         TimeSpan.FromSeconds(Math.Max(0, settings.AutoRecord.MinimumDurationSeconds)),
@@ -496,7 +419,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
         settings.MeetingPrompts.AskBeforeRecording);
 
     private static CallProcessMatcher Matcher(AppSettings settings) =>
-        new(settings.AutoRecord.CallProcesses, settings.AutoRecord.IgnoreProcesses);
+        new(settings.AutoRecord.CallProcesses);
 
     public string? GetSecret(string name) => secrets.Get(name);
 
@@ -509,21 +432,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
 
     // MARK: recording
 
-    public async Task StartManualAsync()
-    {
-        try
-        {
-            await coordinator.StartManualAsync(DateTimeOffset.Now);
-        }
-        catch
-        {
-            _ = analytics.RecordAsync("recording_start_failed", new Dictionary<string, object?>
-            {
-                ["trigger"] = "manual", ["component"] = "capture", ["reason"] = "unknown",
-            });
-            throw;
-        }
-    }
+    public Task StartManualAsync() => coordinator.StartManualAsync(DateTimeOffset.Now);
 
     public Task StopManualAsync() => coordinator.StopAsync(DateTimeOffset.Now, "manual");
 
@@ -534,7 +443,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
         if (State.IsRecording) await coordinator.StopAsync(DateTimeOffset.Now, "quit");
     }
 
-    public void SetAutoRecord(bool enabled) => Update(settings => settings.AutoRecord.Switch(enabled));
+    public void SetAutoRecord(bool enabled) => Update(settings => settings.AutoRecord.Enabled = enabled);
 
     // MARK: meeting prompts
 
@@ -774,16 +683,29 @@ public sealed class KritzelRuntime : IAsyncDisposable
 
     public bool IsLocalModelReady(string model) => models.IsReady(model);
     public bool IsLocalModelDownloading(string model) => models.IsDownloading(model);
-    public bool LocalRuntimePresent => models.CliPath is not null;
-    public long? LocalModelBytes(string model) => models.DownloadedBytes(model);
+    public long LocalModelSize(string model) => models.Size(model);
+
+    /// <summary>The engines the next recording would use, or what is missing.</summary>
+    public EnginePlan TranscriptionPlan()
+    {
+        var transcription = Settings.Transcription;
+        return EngineResolver.Plan(transcription.Engine, transcription.Cloud, provider => !string.IsNullOrWhiteSpace(secrets.Get(provider)), models.IsReady);
+    }
+
+    /// <summary>
+    /// Whether a call is transcribed while it runs: only for a transcript that
+    /// is made on this computer anyway. For one from a cloud service the work
+    /// would be thrown away.
+    /// </summary>
+    private bool TranscribesDuringCalls()
+    {
+        var current = Settings;
+        if (!current.Transcription.Enabled || !current.LiveTranscription.Enabled) return false;
+        return TranscriptionPlan() is { Cloud: null, Usable: true };
+    }
 
     public Task CompleteSetupAsync(CancellationToken cancellationToken = default) =>
         AtomicFiles.WriteJsonAsync(SetupPath, new { version = 1, completed_at = DateTimeOffset.UtcNow }, cancellationToken);
-
-    public void TrackArtifact(string artifact) =>
-        _ = analytics.RecordAsync("artifact_opened", new Dictionary<string, object?> { ["artifact"] = artifact });
-
-    public void TrackSettingsOpened() => _ = analytics.RecordAsync("settings_opened");
 
     public void Notify(string title, string message, NotificationKind kind) =>
         NotificationRequested?.Invoke(this, (title, message, kind));
@@ -813,17 +735,6 @@ public sealed class KritzelRuntime : IAsyncDisposable
         catch (ArgumentException) { return false; }
     }
 
-    private static string TriggerName(SessionTrigger? trigger) => trigger == SessionTrigger.Manual ? "manual" : "mic-activity";
-
-    private static string AnalyticsAsset(string item) => item.ToLowerInvariant() switch
-    {
-        "model parakeet" => "parakeet-v3",
-        "model gigaam" => "gigaam-v3",
-        "model whisper" => "whisper-large-v3-turbo",
-        "model nemotron-live" => "nemotron-live",
-        _ => "runtime",
-    };
-
     private static bool IsTestInstance
     {
         get
@@ -846,10 +757,10 @@ public sealed class KritzelRuntime : IAsyncDisposable
         configWatcher?.Dispose();
         activityMonitor.Dispose();
         teamsCaptions.Dispose();
-        await liveTranscription.DisposeAsync();
+        await callTranscriber.DisposeAsync();
         await processing.DisposeAsync();
         await coordinator.DisposeAsync();
-        await analytics.DisposeAsync();
+        await speech.DisposeAsync();
         httpClient.Dispose();
         lifetime.Dispose();
     }

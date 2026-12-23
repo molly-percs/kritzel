@@ -136,29 +136,13 @@ public sealed class ModelCatalogTests
     }
 
     [Theory]
-    [InlineData("claude-cli", "summary.model", true)]
-    [InlineData("claude-cli", "summary.effort", true)]
-    [InlineData("claude-cli", "summary.openai_model", false)]
-    [InlineData("claude-cli", "summary.ollama_model", false)]
-    [InlineData("anthropic-api", "summary.model", true)]
-    [InlineData("codex-cli", "summary.openai_model", true)]
-    [InlineData("codex-cli", "summary.openai_base_url", false)]
-    [InlineData("codex-cli", "summary.effort", false)]
-    [InlineData("openai-api", "summary.openai_model", true)]
-    [InlineData("ollama", "summary.ollama_model", true)]
-    [InlineData("ollama", "summary.ollama_base_url", true)]
-    [InlineData("ollama", "summary.model", false)]
-    [InlineData("none", "summary.model", false)]
-    [InlineData("none", "summary.language", true)]
-    public void Only_the_settings_of_the_service_writing_the_notes_show(string service, string path, bool shown) =>
-        Assert.Equal(shown, SummaryOptions.Visible(path, service, ownServer: false));
-
-    [Fact]
-    public void The_server_address_shows_only_for_an_own_server()
-    {
-        Assert.False(SummaryOptions.Visible("summary.openai_base_url", "openai-api", ownServer: false));
-        Assert.True(SummaryOptions.Visible("summary.openai_base_url", "openai-api", ownServer: true));
-    }
+    [InlineData("claude-cli", SummaryOptions.ClaudeModel)]
+    [InlineData("anthropic-api", SummaryOptions.ClaudeModel)]
+    [InlineData("codex-cli", SummaryOptions.OpenAiModel)]
+    [InlineData("openai-api", SummaryOptions.OpenAiModel)]
+    [InlineData("ollama", SummaryOptions.OllamaModel)]
+    public void The_model_menu_belongs_to_the_service_writing_the_notes(string service, string path) =>
+        Assert.Equal(path, SummaryOptions.ModelPath(service));
 
     [Fact]
     public void Automatic_shows_the_service_the_chain_would_use_and_claude_when_none()
@@ -186,13 +170,5 @@ public sealed class ModelCatalogTests
 
         var (_, onDefault) = SummaryOptions.Menu(listed, null, "qwen3:8b");
         Assert.Equal(0, onDefault);
-    }
-
-    [Fact]
-    public void A_typed_model_id_stores_nothing_for_the_default_or_an_empty_field()
-    {
-        Assert.Null(SummaryOptions.Typed("  ", "gpt-5"));
-        Assert.Null(SummaryOptions.Typed("gpt-5", "gpt-5"));
-        Assert.True(JsonNode.DeepEquals(JsonValue.Create("gpt-6-mini"), SummaryOptions.Typed(" gpt-6-mini ", "gpt-5")));
     }
 }

@@ -212,24 +212,15 @@ internal static class OutlookCalendar
         return null;
     }
 
-    /// <summary>The state of every virus scanner Windows Security Center knows, or null when it cannot be asked.</summary>
-    private static IReadOnlyList<int>? AntivirusStates()
-    {
-        try
-        {
-            if (Type.GetTypeFromProgID("WbemScripting.SWbemLocator") is not { } type) return null;
-            dynamic locator = Activator.CreateInstance(type)!;
-            dynamic service = locator.ConnectServer(".", @"root\SecurityCenter2");
-            var states = new List<int>();
-            foreach (dynamic product in service.ExecQuery("SELECT productState FROM AntiVirusProduct"))
-                states.Add(Convert.ToInt32(product.productState, CultureInfo.InvariantCulture));
-            return states;
-        }
-        catch (Exception exception) when (Ignorable(exception) || exception is FormatException or OverflowException)
-        {
-            return null;
-        }
-    }
+    /// <summary>Whether a virus scanner is on and up to date, as one state in the bits <see cref="GuardAsks"/> reads, or null when Windows does not say.</summary>
+    private static IReadOnlyList<int>? AntivirusStates() =>
+        WscGetSecurityProviderHealth(AntivirusProvider, out var health) == 0 ? [health == 0 ? 0x061000 : 0] : null;
+
+    private const uint AntivirusProvider = 4;
+
+    /// <summary>Asked of Windows directly: this answers in milliseconds and needs none of the rights the full product list does.</summary>
+    [DllImport("wscapi.dll")]
+    private static extern int WscGetSecurityProviderHealth(uint provider, out int health);
 
     /// <summary>
     /// The organizer and the required and optional attendees, rooms left out,

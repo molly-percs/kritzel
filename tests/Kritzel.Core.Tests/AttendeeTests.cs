@@ -144,18 +144,6 @@ public sealed class AttendeeTests
         Assert.Empty(AttendeeFile.ReadIfEnabled(temporary.Path, settings));
     }
 
-    [Fact]
-    public void The_switch_sits_with_the_names_on_the_notes_page()
-    {
-        var section = SettingsSchema.NotesSections.Single(candidate => candidate.Id == "names");
-        var entry = section.Entries.Single(candidate => candidate.Path == "meeting_prompts.outlook_attendees");
-
-        Assert.Equal(SettingPlace.Notes, entry.Place);
-        Assert.Equal(SettingKind.Toggle, entry.Kind);
-        Assert.Null(SettingsSchema.Governor(entry.Path));
-        Assert.True(SettingsSchema.DefaultFor(entry.Path, Path.GetTempPath())!.GetValue<bool>());
-    }
-
     private static readonly Attendee[] Team =
     [
         new("Deniz Yildiz", "deniz.yildiz@example.com", AttendeeRole.Organizer),

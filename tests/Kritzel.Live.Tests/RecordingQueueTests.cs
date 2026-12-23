@@ -219,11 +219,10 @@ public sealed class RecordingQueueTests
     {
         private readonly string root = Path.Combine(Path.GetTempPath(), "kritzel-queue-tests", Guid.NewGuid().ToString("N"));
         private readonly HttpClient http = new();
-        private AnalyticsService analytics = null!;
         public string First => Path.Combine(root, "recordings", "first");
         public string Second => Path.Combine(root, "recordings", "second");
         public ControlledEngine Engine { get; } = new();
-        public ProcessingCoordinator Processor { get; private set; } = null!;
+        internal ProcessingCoordinator Processor { get; private set; } = null!;
         public static async Task<QueueFixture> CreateAsync()
         {
             var fixture = new QueueFixture();
@@ -241,13 +240,8 @@ public sealed class RecordingQueueTests
             }
             await TranscriptWriter.WriteAsync(fixture.Second, "second", new("parakeet", "parakeet", DateTimeOffset.UtcNow,
                 [new(0, 1000, "Original second transcript", "me")]));
-            var models = new ModelManager(fixture.root, fixture.http, fixture.root);
-            Directory.CreateDirectory(models.ModelDirectory);
-            Directory.CreateDirectory(Path.Combine(fixture.root, "local-runtime"));
-            await File.WriteAllBytesAsync(Path.Combine(fixture.root, "local-runtime", "transcribe-cli.exe"), []);
-            await File.WriteAllBytesAsync(models.ModelPath("parakeet"), []);
-            fixture.analytics = new AnalyticsService(fixture.root, () => settings, () => false, fixture.http);
-            fixture.Processor = new(() => settings, () => true, new SecretStore(), models, fixture.http, fixture.analytics,
+            var models = TestSpeech.Models(fixture.root, fixture.http);
+            fixture.Processor = new(() => settings, () => true, new SecretStore(), models, fixture.http, new TestSpeech.Unused(),
                 (_, _) => fixture.Engine);
             return fixture;
         }
@@ -255,7 +249,6 @@ public sealed class RecordingQueueTests
         {
             Engine.Release.TrySetResult();
             await Processor.DisposeAsync();
-            await analytics.DisposeAsync();
             http.Dispose();
             Directory.Delete(root, true);
         }

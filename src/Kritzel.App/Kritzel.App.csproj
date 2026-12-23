@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <UseWPF>true</UseWPF>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -10,11 +10,14 @@
     <AssemblyName>kritzel</AssemblyName>
     <RootNamespace>Kritzel.App</RootNamespace>
     <Version>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../VERSION').Trim())</Version>
-    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\kritzel.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <PublishSingleFile>false</PublishSingleFile>
+    <!-- Recording one app alone needs Windows 10 build 20348 or Windows 11. Naming a version as the target would add 26 MB of WinRT nobody here calls. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <SatelliteResourceLanguages>en;de</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
     <ApplicationDefinition Remove="App.xaml" />
@@ -24,6 +27,8 @@
     <Content Include="../../LICENSE" Link="Licenses/LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../Licenses/*.txt" LinkBase="Licenses" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../THIRD-PARTY-NOTICES.md" Link="Licenses/THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Finds the speech in a recording, so silence is never transcribed. -->
+    <Content Include="Assets/speech/silero_vad.onnx" Link="speech/silero_vad.onnx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- WinForms is here for the tray icon alone; its names must not shadow WPF's. -->
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
@@ -33,6 +38,7 @@
     <ProjectReference Include="../Kritzel.Core/Kritzel.Core.csproj" />
     <PackageReference Include="Markdig" />
     <PackageReference Include="NAudio" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx" />
     <PackageReference Include="Velopack" />
   </ItemGroup>
 </Project>

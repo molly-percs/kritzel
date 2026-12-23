@@ -85,4 +85,31 @@ public sealed class TrackWriterTests
         }
         finally { Directory.Delete(root, true); }
     }
+    /// <summary>
+    /// While nothing plays, a device delivers nothing. The file still has to
+    /// grow with the call, or transcribing during it would wait for a sound.
+    /// </summary>
+    [Fact]
+    public async Task A_silent_track_keeps_up_with_the_clock()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "kritzel-track-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path = Path.Combine(root, "silent.wav");
+            // The recording began ten seconds ago and nothing has come since.
+            using (var track = new TrackWriter(path, WaveFormat.CreateIeeeFloatWaveFormat(48_000, 2), TrackWriter.Now100ns() - TimeSpan.FromSeconds(10).Ticks))
+            {
+                track.CatchUp();
+                var open = Kritzel.Core.Audio.WaveTrack.Open(path)!;
+                Assert.InRange(open.Length() / 16_000.0, 7.5, 8.6);
+                // A sound that arrives now lands where it belongs, behind the silence.
+                track.Write(new byte[480 * 8], silent: false, TrackWriter.Now100ns(), timestampError: false);
+                await Task.Delay(200);
+            }
+            using var reader = new WaveFileReader(path);
+            Assert.InRange(reader.TotalTime.TotalSeconds, 9.9, 10.8);
+        }
+        finally { Directory.Delete(root, true); }
+    }
 }

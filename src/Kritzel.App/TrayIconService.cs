@@ -11,8 +11,7 @@ using Separator = System.Windows.Controls.Separator;
 namespace Kritzel.App;
 
 /// <summary>
-/// The icon by the clock and its menu — the same items, in the same order, as the
-/// macOS menu-bar menu. A left click opens the window, as it does for every tray
+/// The icon by the clock and its menu. A left click opens the window, as it does for every tray
 /// icon on Windows; the right click opens the menu, drawn by WPF so it wears the
 /// same Windows 11 style as the windows rather than the old WinForms one.
 /// </summary>
@@ -58,7 +57,6 @@ internal sealed class TrayIconService : IDisposable
         menu.Items.Add(Item(T("kritzel window", "kritzel-Fenster"), window.Reveal));
         menu.Items.Add(Item(T("Recordings folder", "Aufnahmeordner"), () =>
         {
-            runtime.TrackArtifact("recordings_root");
             KritzelRuntime.Open(runtime.Settings.RecordingsDirectory);
         }));
         menu.Items.Add(Item(T("Recordings…", "Aufnahmen…"), App.ShowRecordings));
@@ -117,7 +115,7 @@ internal sealed class TrayIconService : IDisposable
         recordItem.Header = display.RecordAction;
         pauseItem.Header = display.PauseAction;
         pauseItem.IsEnabled = display.CanPause;
-        autoRecordItem.IsChecked = runtime.Settings.AutoRecord.Active;
+        autoRecordItem.IsChecked = runtime.Settings.AutoRecord.Enabled;
         setupItem.Visibility = runtime.IsSetupComplete ? Visibility.Collapsed : Visibility.Visible;
         icon.Visible = runtime.Settings.TrayIcon;
         icon.Icon = state.IsPaused ? pausedIcon : state.IsRecording ? recordingIcon : idleIcon;

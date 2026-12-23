@@ -1,4 +1,4 @@
 * text=auto
-patches/*.patch text eol=lf whitespace=-blank-at-eol
 *.ico binary
 *.png binary
+*.onnx binary

@@ -5,6 +5,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Kritzel.Core.Tests/Kritzel.Core.Tests.csproj" />
+    <Project Path="tests/Kritzel.Live.Harness/Kritzel.Live.Harness.csproj" />
     <Project Path="tests/Kritzel.Live.Tests/Kritzel.Live.Tests.csproj" />
   </Folder>
 </Solution>

@@ -5,66 +5,43 @@ namespace Kritzel.Core.Tests;
 public sealed class CallStartChoiceTests
 {
     [Theory]
-    [InlineData(true, true, CallStartChoice.AskThenRecord)]
-    [InlineData(true, false, CallStartChoice.AskAndWait)]
-    [InlineData(false, true, CallStartChoice.RecordAtOnce)]
-    [InlineData(false, false, CallStartChoice.RecordAtOnce)]
-    public void The_two_prompt_switches_read_as_one_of_three_choices(bool ask, bool startIfUnanswered, CallStartChoice expected)
+    [InlineData(true, true, true, CallStartChoice.AskThenRecord)]
+    [InlineData(true, true, false, CallStartChoice.AskAndWait)]
+    [InlineData(true, false, true, CallStartChoice.RecordAtOnce)]
+    [InlineData(true, false, false, CallStartChoice.RecordAtOnce)]
+    [InlineData(false, true, true, CallStartChoice.Never)]
+    public void The_three_switches_read_as_one_choice(bool enabled, bool ask, bool startIfUnanswered, CallStartChoice expected)
     {
-        var prompts = new MeetingPromptSettings { AskBeforeRecording = ask, StartIfUnanswered = startIfUnanswered };
-        Assert.Equal(expected, CallStart.Read(prompts));
+        var settings = new AppSettings();
+        settings.AutoRecord.Enabled = enabled;
+        settings.MeetingPrompts.AskBeforeRecording = ask;
+        settings.MeetingPrompts.StartIfUnanswered = startIfUnanswered;
+        Assert.Equal(expected, CallStart.Read(settings));
     }
 
     [Fact]
-    public void The_default_is_to_ask_and_record_without_an_answer()
-    {
-        Assert.Equal(CallStartChoice.AskThenRecord, CallStart.Read(new MeetingPromptSettings()));
-        Assert.Equal(CallStartChoice.AskThenRecord, CallStart.All[0]);
-    }
+    public void The_default_is_to_ask_and_record_without_an_answer() =>
+        Assert.Equal(CallStartChoice.AskThenRecord, CallStart.Read(new AppSettings()));
 
     [Fact]
     public void Every_choice_survives_being_written_and_read_back()
     {
-        foreach (var choice in CallStart.All)
+        foreach (var choice in Enum.GetValues<CallStartChoice>())
         {
-            var prompts = new MeetingPromptSettings();
-            choice.ApplyTo(prompts);
-            Assert.Equal(choice, CallStart.Read(prompts));
+            var settings = new AppSettings();
+            choice.ApplyTo(settings);
+            Assert.Equal(choice, CallStart.Read(settings));
         }
     }
 
     [Fact]
-    public void Recording_at_once_keeps_what_an_unanswered_question_did_before()
+    public void Turning_recording_off_and_on_again_returns_to_the_choice_before()
     {
-        var prompts = new MeetingPromptSettings { StartIfUnanswered = false };
-        CallStartChoice.RecordAtOnce.ApplyTo(prompts);
-        Assert.False(prompts.AskBeforeRecording);
-        Assert.False(prompts.StartIfUnanswered);
-        CallStartChoice.AskThenRecord.ApplyTo(prompts);
-        Assert.True(prompts.StartIfUnanswered);
-    }
-}
-
-public sealed class AutoRecordSwitchTests
-{
-    [Fact]
-    public void Switching_on_repairs_a_microphone_watch_turned_off_in_the_file()
-    {
-        var auto = new AutoRecordSettings { Enabled = false, MicrophoneActivity = false };
-        Assert.False(auto.Active);
-        auto.Switch(true);
-        Assert.True(auto.Enabled);
-        Assert.True(auto.MicrophoneActivity);
-        Assert.True(auto.Active);
-    }
-
-    [Fact]
-    public void Switching_off_leaves_the_microphone_watch_alone_and_an_old_file_reads_as_off()
-    {
-        var auto = new AutoRecordSettings();
-        auto.Switch(false);
-        Assert.False(auto.Active);
-        Assert.True(auto.MicrophoneActivity);
-        Assert.False(new AutoRecordSettings { MicrophoneActivity = false }.Active);
+        var settings = new AppSettings();
+        CallStartChoice.AskAndWait.ApplyTo(settings);
+        CallStartChoice.Never.ApplyTo(settings);
+        Assert.Equal(CallStartChoice.Never, CallStart.Read(settings));
+        settings.AutoRecord.Enabled = true;
+        Assert.Equal(CallStartChoice.AskAndWait, CallStart.Read(settings));
     }
 }

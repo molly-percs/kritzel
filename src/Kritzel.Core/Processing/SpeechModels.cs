@@ -1,0 +1,47 @@
+namespace Kritzel.Core.Processing;
+
+public sealed record DownloadArtifact(string Url, string Sha256, long Size, string FileName);
+
+/// <summary>The files one way of running the speech model needs, in a folder of their own.</summary>
+public sealed record SpeechModel(string Id, IReadOnlyList<DownloadArtifact> Files)
+{
+    public long Size => Files.Sum(file => file.Size);
+}
+
+/// <summary>
+/// NVIDIA's Parakeet v3 in the two forms kritzel runs it in. Every file is
+/// pinned to one revision and checked against its SHA-256 after the download.
+/// </summary>
+public static class SpeechModels
+{
+    /// <summary>For the processor, on every computer.</summary>
+    public const string Parakeet = "parakeet";
+    /// <summary>For the NPU of an Intel Core Ultra, several times as fast and with the processor nearly idle.</summary>
+    public const string ParakeetNpu = "parakeet-npu";
+
+    private const string OnnxSource = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/47ae16ffe8296c615b38407145d645adf5f9e8c0/";
+    private const string NpuSource = "https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-ov/resolve/b299728668074299b2d19208d30d28460ad81adb/";
+
+    public static IReadOnlyDictionary<string, SpeechModel> All { get; } = new[]
+    {
+        new SpeechModel(Parakeet,
+        [
+            File(OnnxSource, "tokens.txt", 93_939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
+            File(OnnxSource, "joiner.int8.onnx", 6_355_277, "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98"),
+            File(OnnxSource, "decoder.int8.onnx", 11_845_274, "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5"),
+            File(OnnxSource, "encoder.int8.onnx", 653_312_901, "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8"),
+        ]),
+        new SpeechModel(ParakeetNpu,
+        [
+            File(NpuSource, "parakeet_v3_vocab.json", 159_315, "aa841f7ac0dc33f1d066e88c1f1bb879a06cc8ece2b77427b49462b0afd5a1d6"),
+            File(NpuSource, "parakeet_joint.xml", 13_798, "40eed670feca317031450f9700f3813b2e7d3d634780a6ca418ee5d09c8ab56c"),
+            File(NpuSource, "parakeet_joint.bin", 12_642_332, "e88f298ad8ca8d90ff50b0147281a3ca8cf677550619513c0013a3160b57f001"),
+            File(NpuSource, "parakeet_decoder.xml", 35_652, "56f7b82cd7b92f015f015f127c03244a13b157f3fef9dd931ae8e598fa892e56"),
+            File(NpuSource, "parakeet_decoder.bin", 23_604_560, "d32d703eed045f38564362b3f07a2405ff274b192001b9088d363b7b832edf8d"),
+            File(NpuSource, "parakeet_encoder.xml", 2_087_748, "bc7369ef23f15e2f40049c808419f0cf33a996f546f678f3058eb29b1d54344b"),
+            File(NpuSource, "parakeet_encoder.bin", 1_185_869_036, "52999e4ed1595470a80b9e0666ddcf9948c0b36f437967cb319c5c332c13e88e"),
+        ]),
+    }.ToDictionary(model => model.Id, StringComparer.OrdinalIgnoreCase);
+
+    private static DownloadArtifact File(string source, string name, long size, string sha256) => new(source + name, sha256, size, name);
+}

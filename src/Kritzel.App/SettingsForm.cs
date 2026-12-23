@@ -1,0 +1,897 @@
+using System.IO;
+using System.Net.Http;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using Kritzel.App.Speech;
+using Kritzel.Core.Configuration;
+using Kritzel.Core.Processing;
+using static Kritzel.Core.Localization.Localized;
+using CheckBox = System.Windows.Controls.CheckBox;
+using ComboBox = System.Windows.Controls.ComboBox;
+using ComboBoxItem = System.Windows.Controls.ComboBoxItem;
+using HorizontalAlignment = System.Windows.HorizontalAlignment;
+using Orientation = System.Windows.Controls.Orientation;
+using ProgressBar = System.Windows.Controls.ProgressBar;
+
+namespace Kritzel.App;
+
+internal enum SettingsPage
+{
+    /// <summary>The first run: only what a new installation has to decide.</summary>
+    Setup,
+    /// <summary>Recording, transcription, files and display.</summary>
+    General,
+    /// <summary>The summary and the names in it.</summary>
+    Notes,
+}
+
+/// <summary>
+/// The settings, drawn by hand: a dropdown or a switch for the few things
+/// people really decide. One form for the first run and both tabs, so they
+/// never offer different things. Every control takes effect the moment it is
+/// changed, and everything shown is read back from the settings, the keys and
+/// the disk, never from what a control last said.
+/// </summary>
+internal sealed class SettingsForm
+{
+    private readonly KritzelRuntime runtime;
+    private readonly SettingsPage page;
+    private readonly List<Action> refreshers = [];
+    private bool refreshing;
+
+    public StackPanel View { get; } = new() { Margin = new Thickness(Ui.Gutter, 20, Ui.Gutter, 8) };
+
+    /// <summary>What is left to do may have changed.</summary>
+    public event EventHandler? StateChanged;
+
+    public SettingsForm(KritzelRuntime runtime, SettingsPage page)
+    {
+        this.runtime = runtime;
+        this.page = page;
+        if (page != SettingsPage.Notes) View.Children.Add(MicrophoneNotice());
+        switch (page)
+        {
+            case SettingsPage.Setup:
+                Section(T("Transcription", "Transkription"), [Transcription(), CloudKey(), Accelerator()]);
+                Section(T("Summary", "Zusammenfassung"), [SummaryService(), ServiceState(), SummaryKey(), SummaryServer()]);
+                Section(T("Recording", "Aufnahme"), [DetectedCalls(), Switch("start_at_login", settings => settings.StartAtLogin, (settings, on) => settings.StartAtLogin = on)]);
+                break;
+            case SettingsPage.General:
+                Section(T("Recording", "Aufnahme"),
+                [
+                    DetectedCalls(),
+                    Switch("meeting_prompts.ask_after_meeting", settings => settings.MeetingPrompts.AskAfterMeeting, (settings, on) => settings.MeetingPrompts.AskAfterMeeting = on),
+                    Switch("start_at_login", settings => settings.StartAtLogin, (settings, on) => settings.StartAtLogin = on),
+                ]);
+                Section(T("Transcription", "Transkription"), [Transcription(), CloudKey(), CloudLanguage(), Accelerator()]);
+                Section(T("Files", "Ablage"),
+                [
+                    RecordingsFolder(),
+                    Switch("keep_audio", settings => settings.KeepAudio, (settings, on) => settings.KeepAudio = on),
+                    CopiesFolder(),
+                    OneNote(),
+                ]);
+                Section(T("Display", "Anzeige"),
+                [
+                    Switch("dock.always_visible", settings => settings.Dock.AlwaysVisible, (settings, on) => settings.Dock.AlwaysVisible = on),
+                    SoundChoice(),
+                    Listed("interface_language", "\uE774"),
+                    Switch("updates.enabled", settings => settings.Updates.Enabled, (settings, on) => settings.Updates.Enabled = on),
+                ]);
+                View.Children.Add(ConfigFile());
+                break;
+            case SettingsPage.Notes:
+                Section(T("Summary", "Zusammenfassung"),
+                    [SummaryService(), ServiceState(), SummaryKey(), SummaryServer(), Model(), Listed("summary.language", "\uE774", SummariesOn), Background()]);
+                Section(T("Names", "Namen"), [OwnName(), NamesFromOffice()]);
+                break;
+        }
+        runtime.SettingsChanged += OnChanged;
+        runtime.ModelCatalog.Changed += OnChanged;
+        runtime.DownloadProgressChanged += OnDownload;
+        runtime.AcceleratorChanged += OnChanged;
+        Refresh();
+    }
+
+    public void Detach()
+    {
+        runtime.SettingsChanged -= OnChanged;
+        runtime.ModelCatalog.Changed -= OnChanged;
+        runtime.DownloadProgressChanged -= OnDownload;
+        runtime.AcceleratorChanged -= OnChanged;
+    }
+
+    private void OnChanged(object? sender, EventArgs e) => View.Dispatcher.InvokeAsync(Refresh);
+
+    private Window? Owner => Ui.OwnerOf(View);
+
+    private void Refresh()
+    {
+        refreshing = true;
+        try { foreach (var refresh in refreshers) refresh(); }
+        finally { refreshing = false; }
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void Change(Action<AppSettings> change)
+    {
+        if (refreshing) return;
+        if (!Ui.TryUpdate(Owner, () => runtime.Update(change))) Refresh();
+    }
+
+    private static bool SummariesOn(AppSettings settings) => settings.Summary.Enabled && settings.Summary.Backend != "none";
+
+    // MARK: building blocks
+
+    /// <summary>
+    /// Rows on one card with hairlines between them. A row that does not apply
+    /// at the moment is hidden together with its hairline.
+    /// </summary>
+    private void Section(string title, IReadOnlyList<FrameworkElement> rows)
+    {
+        var stack = new StackPanel();
+        var lines = new List<(FrameworkElement Line, FrameworkElement Row)>();
+        foreach (var row in rows)
+        {
+            var line = new Border { Height = 1, Margin = new Thickness(16, 0, 0, 0) }.Brush(Border.BackgroundProperty, Brand.Divider);
+            stack.Children.Add(line);
+            stack.Children.Add(row);
+            lines.Add((line, row));
+        }
+        refreshers.Add(() =>
+        {
+            var first = true;
+            foreach (var (line, row) in lines)
+            {
+                // Tag marks a row that belongs to the one above, such as the key
+                // of the service just picked: no line comes between them.
+                var visible = row.Visibility == Visibility.Visible;
+                line.Visibility = visible && !first && row.Tag is not Belongs ? Visibility.Visible : Visibility.Collapsed;
+                if (visible) first = false;
+            }
+        });
+        var card = new GlassCard { Child = stack };
+        card.SetResourceReference(FrameworkElement.StyleProperty, "Card");
+        View.Children.Add(Ui.Section(title, card));
+    }
+
+    private sealed record Belongs;
+
+    /// <summary>A row under the one above it, indented to where that one's words start.</summary>
+    private static TRow Below<TRow>(TRow row) where TRow : FrameworkElement
+    {
+        row.Tag = new Belongs();
+        row.Margin = new Thickness(16 + Ui.Indent, 0, 16, 12);
+        return row;
+    }
+
+    private static TextBlock? Help(string path) => SettingsSchema.Find(path)!.Help is { } help ? Ui.Detail(help) : null;
+
+    private Grid Switch(string path, Func<AppSettings, bool> read, Action<AppSettings, bool> write)
+    {
+        var label = SettingsSchema.Find(path)!.Label!;
+        var toggle = Ui.Switch(label);
+        refreshers.Add(() => toggle.IsChecked = read(runtime.Settings));
+        toggle.Click += (_, _) => Change(settings => write(settings, toggle.IsChecked == true));
+        return Ui.Row(toggle, Ui.Title(label), Help(path));
+    }
+
+    /// <summary>A dropdown over fixed choices.</summary>
+    /// <param name="read">The choice in force, or null when the file holds something the list does not offer.</param>
+    private Grid Choice<TValue>(string glyph, string label, TextBlock? detail, IReadOnlyList<(TValue Value, string Name)> choices,
+        Func<AppSettings, TValue?> read, Action<AppSettings, TValue> write) where TValue : struct
+    {
+        var combo = Combo(label);
+        foreach (var (value, name) in choices) combo.Items.Add(new ComboBoxItem { Content = name, Tag = value });
+        var own = new ComboBoxItem { Content = T("As set in the file", "Wie in der Datei festgelegt"), Visibility = Visibility.Collapsed };
+        combo.Items.Add(own);
+        refreshers.Add(() =>
+        {
+            var current = read(runtime.Settings);
+            var selected = combo.Items.OfType<ComboBoxItem>().FirstOrDefault(item => current is { } value && item.Tag is TValue tag && tag.Equals(value)) ?? own;
+            own.Visibility = selected == own ? Visibility.Visible : Visibility.Collapsed;
+            combo.SelectedItem = selected;
+        });
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (refreshing || combo.SelectedItem is not ComboBoxItem { Tag: TValue value }) return;
+            Change(settings => write(settings, value));
+        };
+        return Ui.Row(Ui.Symbol(glyph), Ui.Title(label), detail, combo);
+    }
+
+    private static ComboBox Combo(string label)
+    {
+        var combo = new ComboBox { MinWidth = 280, MaxWidth = 340 };
+        System.Windows.Automation.AutomationProperties.SetName(combo, label);
+        return combo;
+    }
+
+    /// <summary>A dropdown over the choices the schema lists.</summary>
+    private Grid Listed(string path, string glyph, Func<AppSettings, bool>? shown = null)
+    {
+        var entry = SettingsSchema.Find(path)!;
+        var combo = Combo(entry.Label!);
+        combo.DisplayMemberPath = nameof(SettingMenuItem.Label);
+        var row = Ui.Row(Ui.Symbol(glyph), Ui.Title(entry.Label!), Help(path), combo);
+        refreshers.Add(() =>
+        {
+            row.Visibility = shown?.Invoke(runtime.Settings) == false ? Visibility.Collapsed : Visibility.Visible;
+            var (items, selected) = runtime.Menu(entry);
+            combo.ItemsSource = items;
+            combo.SelectedIndex = selected;
+        });
+        combo.SelectionChanged += (_, _) => Store(entry.Path, combo);
+        return row;
+    }
+
+    private void Store(string path, ComboBox combo)
+    {
+        if (refreshing || combo.SelectedItem is not SettingMenuItem item) return;
+        if (!Ui.TryUpdate(Owner, () => runtime.SetValue(path, item.Store))) Refresh();
+    }
+
+    // MARK: recording
+
+    /// <summary>Shown only while Windows keeps the microphone from kritzel: without it there is nothing to decide.</summary>
+    private FrameworkElement MicrophoneNotice()
+    {
+        var row = Ui.Row(Ui.Symbol("\uE720").Brush(TextBlock.ForegroundProperty, Ui.Critical),
+            Ui.Title(T("Microphone blocked by Windows", "Mikrofon von Windows gesperrt")),
+            Ui.Detail(T("Your own voice reaches the transcript once desktop apps may use the microphone",
+                "Deine Stimme kommt ins Transkript, sobald Desktop-Apps das Mikrofon nutzen dürfen")),
+            Ui.Button(T("Open Windows settings", "Windows-Einstellungen öffnen"), MicrophoneAccess.OpenSettings));
+        var box = Ui.Box(row);
+        box.Margin = new Thickness(0, 0, 0, Ui.SectionGap);
+        refreshers.Add(() => box.Visibility = MicrophoneBlocked ? Visibility.Visible : Visibility.Collapsed);
+        return box;
+    }
+
+    private static bool MicrophoneBlocked =>
+        MicrophoneAccess.Read() is MicrophoneAccess.State.DeniedForDesktopApps or MicrophoneAccess.State.DeniedForEveryone;
+
+    private Grid DetectedCalls() => Choice<CallStartChoice>("\uE717", SettingsSchema.Find("auto_record.enabled")!.Label!, null,
+    [
+        (CallStartChoice.AskThenRecord, T("Ask, then record (default)", "Kurz fragen, dann aufnehmen (Standard)")),
+        (CallStartChoice.AskAndWait, T("Record only after Yes", "Nur nach Ja aufnehmen")),
+        (CallStartChoice.RecordAtOnce, T("Record without asking", "Ohne Frage aufnehmen")),
+        (CallStartChoice.Never, T("Record by hand only", "Nur von Hand aufnehmen")),
+    ], settings => CallStart.Read(settings), (settings, choice) => choice.ApplyTo(settings));
+
+    private enum Tones { None, Done, All }
+
+    private Grid SoundChoice() => Choice<Tones>("\uE767", SettingsSchema.Find("dock.sounds")!.Label!, null,
+    [
+        (Tones.None, T("None (default)", "Keine (Standard)")),
+        (Tones.Done, T("When the transcript is done", "Bei fertigem Transkript")),
+        (Tones.All, T("At start, stop and transcript", "Bei Start, Stopp und Transkript")),
+    ], settings => settings.Dock switch
+    {
+        { Sounds: false } => Tones.None,
+        { SoundStart: true, SoundStop: true, SoundDone: true } => Tones.All,
+        { SoundStart: false, SoundStop: false, SoundDone: true } => Tones.Done,
+        _ => null,
+    }, (settings, tones) =>
+    {
+        settings.Dock.Sounds = tones != Tones.None;
+        if (tones == Tones.None) return;
+        settings.Dock.SoundStart = settings.Dock.SoundStop = tones == Tones.All;
+        settings.Dock.SoundDone = true;
+    });
+
+    // MARK: transcription
+
+    private enum Transcriber { Computer, AssemblyAi, OpenAi, ElevenLabs, Off }
+
+    private static string? Provider(AppSettings settings) =>
+        settings.Transcription.Enabled && TranscriptionSettings.CloudEngines.Contains(settings.Transcription.Engine) ? settings.Transcription.Engine : null;
+
+    private Grid Transcription()
+    {
+        var detail = Ui.Detail("");
+        var download = Ui.Button(T("Download speech model", "Sprachmodell laden"), () => _ = DownloadAsync(TranscriptionSettings.OnThisComputer), accent: page == SettingsPage.Setup);
+        download.Margin = new Thickness(0, 8, 0, 0);
+        download.HorizontalAlignment = HorizontalAlignment.Left;
+        var row = Choice<Transcriber>("\uE8D2", SettingsSchema.Find("transcription.engine")!.Label!, detail,
+        [
+            (Transcriber.Computer, T("On this computer (default)", "Auf diesem Rechner (Standard)")),
+            (Transcriber.AssemblyAi, T("AssemblyAI, cloud", "AssemblyAI, Cloud")),
+            (Transcriber.OpenAi, T("OpenAI, cloud", "OpenAI, Cloud")),
+            (Transcriber.ElevenLabs, T("ElevenLabs, cloud", "ElevenLabs, Cloud")),
+            (Transcriber.Off, T("Off", "Aus")),
+        ], settings => !settings.Transcription.Enabled ? Transcriber.Off : settings.Transcription.Engine switch
+        {
+            TranscriptionSettings.OnThisComputer => Transcriber.Computer,
+            "assemblyai" => Transcriber.AssemblyAi,
+            "openai" => Transcriber.OpenAi,
+            "elevenlabs" => Transcriber.ElevenLabs,
+            _ => null,
+        }, (settings, choice) =>
+        {
+            settings.Transcription.Enabled = choice != Transcriber.Off;
+            if (choice == Transcriber.Off) return;
+            settings.Transcription.Engine = choice switch
+            {
+                Transcriber.AssemblyAi => "assemblyai",
+                Transcriber.OpenAi => "openai",
+                Transcriber.ElevenLabs => "elevenlabs",
+                _ => TranscriptionSettings.OnThisComputer,
+            };
+        });
+        ((StackPanel)detail.Parent).Children.Add(download);
+        refreshers.Add(() =>
+        {
+            var settings = runtime.Settings;
+            var model = TranscriptionSettings.OnThisComputer;
+            var ready = runtime.IsLocalModelReady(model);
+            var here = settings.Transcription.Enabled && Provider(settings) is null;
+            detail.Text = !settings.Transcription.Enabled ? T("Recordings stay without a text", "Aufnahmen bleiben ohne Text")
+                : !here ? T("The service receives the audio of the meeting", "Der Dienst erhält den Ton des Meetings")
+                : ready ? T("The audio stays on this computer", "Der Ton bleibt auf diesem Rechner")
+                : DownloadState(model) ?? T($"Needs the speech model once, {Ui.Megabytes(runtime.LocalModelSize(model))}", $"Braucht einmalig das Sprachmodell, {Ui.Megabytes(runtime.LocalModelSize(model))}");
+            download.Visibility = here && !ready ? Visibility.Visible : Visibility.Collapsed;
+            download.IsEnabled = !runtime.IsLocalModelDownloading(model);
+        });
+        return row;
+    }
+
+    /// <summary>The optional second model for a computer with an Intel NPU; there is no such row on others.</summary>
+    private Grid Accelerator()
+    {
+        var detail = Ui.Detail("");
+        var download = Ui.Button(T("Download", "Laden"), () => _ = DownloadAsync(SpeechModels.ParakeetNpu));
+        var row = Ui.Row(Ui.Symbol("\uE945"), Ui.Title(T("Faster on the NPU", "Schneller über den KI-Chip")), detail, download);
+        refreshers.Add(() =>
+        {
+            var state = runtime.Accelerator;
+            var here = runtime.Settings.Transcription.Enabled && Provider(runtime.Settings) is null;
+            row.Visibility = here && state != AcceleratorState.None ? Visibility.Visible : Visibility.Collapsed;
+            detail.Text = state switch
+            {
+                AcceleratorState.Ready => T("Transcribes on the NPU of this computer and leaves the processor alone", "Transkribiert auf dem KI-Chip dieses Rechners und schont den Prozessor"),
+                AcceleratorState.Preparing => T("Being set up for this computer, takes a few minutes", "Wird für diesen Rechner eingerichtet, dauert ein paar Minuten"),
+                AcceleratorState.Failed => T("This NPU could not load the model, the processor transcribes as before", "Dieser KI-Chip konnte das Modell nicht laden, der Prozessor transkribiert wie bisher"),
+                _ => DownloadState(SpeechModels.ParakeetNpu)
+                    ?? T($"Extra model of {Ui.Megabytes(runtime.LocalModelSize(SpeechModels.ParakeetNpu))}, tested on Intel Core Ultra 7 155U",
+                        $"Zusätzliches Modell mit {Ui.Megabytes(runtime.LocalModelSize(SpeechModels.ParakeetNpu))}, getestet auf Intel Core Ultra 7 155U"),
+            };
+            download.Visibility = state == AcceleratorState.Available ? Visibility.Visible : Visibility.Collapsed;
+            download.IsEnabled = !runtime.IsLocalModelDownloading(SpeechModels.ParakeetNpu);
+        });
+        return row;
+    }
+
+    private FrameworkElement CloudKey()
+    {
+        var key = new KeyField(this);
+        var row = Below(key.View);
+        refreshers.Add(() =>
+        {
+            var provider = Provider(runtime.Settings);
+            row.Visibility = provider is null ? Visibility.Collapsed : Visibility.Visible;
+            if (provider is null) return;
+            key.Show(provider, provider switch
+            {
+                "openai" => "https://platform.openai.com/api-keys",
+                "elevenlabs" => "https://elevenlabs.io/app/developers/api-keys",
+                _ => "https://www.assemblyai.com/dashboard/signup",
+            });
+        });
+        return row;
+    }
+
+    private Grid CloudLanguage()
+    {
+        var entry = SettingsSchema.Find("transcription.language")!;
+        var combo = Combo(entry.Label!);
+        combo.Items.Add(new ComboBoxItem { Content = T("Automatic (default)", "Automatisch (Standard)"), Tag = "" });
+        foreach (var code in MeetingLanguages.Menu) combo.Items.Add(new ComboBoxItem { Content = MeetingLanguages.Names[code], Tag = code });
+        var row = Ui.Row(Ui.Symbol("\uE774"), Ui.Title(entry.Label!), Ui.Detail(entry.Help!), combo);
+        refreshers.Add(() =>
+        {
+            row.Visibility = Provider(runtime.Settings) is null ? Visibility.Collapsed : Visibility.Visible;
+            var code = runtime.Settings.Transcription.Language ?? "";
+            combo.SelectedItem = combo.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == code);
+        });
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (combo.SelectedItem is ComboBoxItem { Tag: string code }) Change(settings => settings.Transcription.Language = code.Length == 0 ? null : code);
+        };
+        return row;
+    }
+
+    // MARK: downloads
+
+    private readonly Dictionary<string, string> downloads = [];
+
+    private string? DownloadState(string model) => downloads.GetValueOrDefault(model);
+
+    private async Task DownloadAsync(string model)
+    {
+        downloads[model] = T("Download starting…", "Download startet…");
+        var running = runtime.EnsureLocalModelAsync(model);
+        Refresh();
+        try
+        {
+            await running;
+            downloads.Remove(model);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException or InvalidDataException or InvalidOperationException or TaskCanceledException)
+        {
+            downloads[model] = T("Download failed: ", "Download fehlgeschlagen: ") + exception.Message;
+        }
+        Refresh();
+    }
+
+    private void OnDownload(object? sender, DownloadProgress progress) => View.Dispatcher.InvokeAsync(() =>
+    {
+        downloads[progress.Item] = T($"{Ui.Megabytes(progress.Received)} of {Ui.Megabytes(progress.Total)} downloaded",
+            $"{Ui.Megabytes(progress.Received)} von {Ui.Megabytes(progress.Total)} geladen");
+        if (progress.Received >= progress.Total) downloads.Remove(progress.Item);
+        Refresh();
+    });
+
+    // MARK: files
+
+    private Grid RecordingsFolder()
+    {
+        var detail = Ui.Detail("");
+        refreshers.Add(() => detail.Text = runtime.Settings.RecordingsDirectory);
+        var label = SettingsSchema.Find("recordings_dir")!.Label!;
+        return Ui.Row(Ui.Symbol("\uE8B7"), Ui.Title(label), detail, Ui.Button(T("Choose…", "Auswählen…"), () =>
+        {
+            if (PickFolder(label, runtime.Settings.RecordingsDirectory) is { } folder) Change(settings => settings.RecordingsDirectory = folder);
+        }));
+    }
+
+    private Grid CopiesFolder()
+    {
+        var entry = SettingsSchema.Find("export.folder")!;
+        var toggle = Ui.Switch(entry.Label!);
+        var detail = Ui.Detail("");
+        refreshers.Add(() =>
+        {
+            var folder = runtime.Settings.Export.Folder;
+            toggle.IsChecked = !string.IsNullOrWhiteSpace(folder);
+            detail.Text = string.IsNullOrWhiteSpace(folder) ? entry.Help! : folder;
+        });
+        void Choose()
+        {
+            if (PickFolder(entry.Label!, runtime.Settings.Export.Folder) is { } folder) Change(settings => settings.Export.Folder = folder);
+            else Refresh();
+        }
+        toggle.Click += (_, _) =>
+        {
+            if (toggle.IsChecked == true) Choose();
+            else Change(settings => settings.Export.Folder = null);
+        };
+        return Ui.Row(toggle, Ui.Title(entry.Label!), detail, Ui.Button(T("Choose…", "Auswählen…"), Choose));
+    }
+
+    private string? PickFolder(string title, string? current)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = Ui.Caption(title),
+            InitialDirectory = Directory.Exists(current) ? current : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        };
+        return dialog.ShowDialog(Owner) == true ? dialog.FolderName : null;
+    }
+
+    /// <summary>Only on a computer that has the OneNote app.</summary>
+    private Grid OneNote()
+    {
+        var entry = SettingsSchema.Find("export.onenote")!;
+        var toggle = Ui.Switch(entry.Label!);
+        var sections = Combo(T("OneNote section", "OneNote-Abschnitt"));
+        var detail = Ui.Detail(entry.Help!);
+        var row = Ui.Row(toggle, Ui.Title(entry.Label!), detail, sections);
+        var asked = false;
+        refreshers.Add(() =>
+        {
+            var export = runtime.Settings.Export;
+            row.Visibility = OneNoteNotebook.Installed ? Visibility.Visible : Visibility.Collapsed;
+            toggle.IsChecked = export.OneNote;
+            sections.Visibility = export.OneNote ? Visibility.Visible : Visibility.Collapsed;
+            if (export.OneNoteSection is { } section)
+            {
+                if (!sections.Items.Contains(section)) sections.Items.Add(section);
+                sections.SelectedItem = section;
+            }
+            if (!export.OneNote || !OneNoteNotebook.Installed || asked) return;
+            asked = true;
+            _ = ListAsync();
+        });
+        toggle.Click += (_, _) => Change(settings => settings.Export.OneNote = toggle.IsChecked == true);
+        sections.SelectionChanged += (_, _) =>
+        {
+            if (sections.SelectedItem is string chosen) Change(settings => settings.Export.OneNoteSection = chosen);
+        };
+        // The sections OneNote has open, asked in the background: it may take a moment to start.
+        async Task ListAsync()
+        {
+            try
+            {
+                var found = await OneNoteNotebook.SectionsAsync();
+                await View.Dispatcher.InvokeAsync(() =>
+                {
+                    foreach (var path in found)
+                        if (!sections.Items.Contains(path)) sections.Items.Add(path);
+                });
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                await View.Dispatcher.InvokeAsync(() => detail.Text = T("No answer from OneNote: ", "Keine Antwort von OneNote: ") + exception.Message);
+            }
+        }
+        return row;
+    }
+
+    /// <summary>The way to everything the window leaves out.</summary>
+    private FrameworkElement ConfigFile()
+    {
+        var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(T("Show the settings file", "Einstellungsdatei anzeigen")));
+        link.Click += (_, _) => SettingsWindow.RevealConfig(runtime);
+        return new TextBlock(link) { FontSize = 12, Margin = new Thickness(0, -8, 0, 16), ToolTip = runtime.ConfigPath };
+    }
+
+    // MARK: summary
+
+    private enum Writer { Automatic, ClaudeCode, Codex, Anthropic, OpenAi, OwnServer, Ollama, None }
+
+    private Grid SummaryService()
+    {
+        var detail = Ui.Detail("");
+        var row = Choice<Writer>("\uE8A5", SettingsSchema.Find("summary.backend")!.Label!, detail,
+        [
+            (Writer.Automatic, T("Automatic (default)", "Automatisch (Standard)")),
+            (Writer.ClaudeCode, T("Claude, with a subscription", "Claude, mit Abo")),
+            (Writer.Codex, T("ChatGPT, with a subscription", "ChatGPT, mit Abo")),
+            (Writer.Anthropic, T("Claude, with an API key", "Claude, mit API-Schlüssel")),
+            (Writer.OpenAi, T("OpenAI, with an API key", "OpenAI, mit API-Schlüssel")),
+            (Writer.OwnServer, T("Own OpenAI-compatible server", "Eigener OpenAI-kompatibler Server")),
+            (Writer.Ollama, T("Ollama, on this computer", "Ollama, auf diesem Rechner")),
+            (Writer.None, T("Off", "Aus")),
+        ], settings => !settings.Summary.Enabled ? Writer.None : settings.Summary.Backend switch
+        {
+            "auto" => Writer.Automatic,
+            "claude-cli" => Writer.ClaudeCode,
+            "codex-cli" => Writer.Codex,
+            "anthropic-api" => Writer.Anthropic,
+            "openai-api" => settings.Summary.UsesCompatibleOpenAi ? Writer.OwnServer : Writer.OpenAi,
+            "ollama" => Writer.Ollama,
+            "none" => Writer.None,
+            _ => null,
+        }, (settings, writer) =>
+        {
+            settings.Summary.Enabled = writer != Writer.None;
+            if (writer == Writer.None) return;
+            settings.Summary.Backend = writer switch
+            {
+                Writer.ClaudeCode => "claude-cli",
+                Writer.Codex => "codex-cli",
+                Writer.Anthropic => "anthropic-api",
+                Writer.OpenAi or Writer.OwnServer => "openai-api",
+                Writer.Ollama => "ollama",
+                _ => "auto",
+            };
+            if (writer is Writer.OpenAi or Writer.OwnServer) settings.Summary.OpenAiCompatible = writer == Writer.OwnServer;
+        });
+        refreshers.Add(() => detail.Text = runtime.Settings.Summary switch
+        {
+            { Enabled: false } or { Backend: "none" } => T("Meetings end with the transcript", "Meetings enden mit dem Transkript"),
+            { Backend: "ollama" } summary when Uri.TryCreate(summary.OllamaBaseUrl, UriKind.Absolute, out var server) && KeyRouting.IsLocal(server) =>
+                T("The transcript stays on this computer", "Das Transkript bleibt auf diesem Rechner"),
+            { Backend: "auto" } => T("Takes the first service that is set up, the service receives the transcript", "Nimmt den ersten eingerichteten Dienst, dieser erhält das Transkript"),
+            _ => T("The service receives the transcript", "Der Dienst erhält das Transkript"),
+        });
+        return row;
+    }
+
+    /// <summary>
+    /// Whether the chosen program is here and signed in, with the one next step
+    /// if it is not. Only the chosen one is looked for: each look starts a
+    /// program or knocks on a server.
+    /// </summary>
+    private FrameworkElement ServiceState()
+    {
+        var words = Ui.Status();
+        var install = new ContentControl { Margin = new Thickness(10, 0, 0, 0), Focusable = false };
+        var signIn = Ui.Button(T("Sign in…", "Anmelden…"), () => { });
+        signIn.Margin = new Thickness(10, 0, 0, 0);
+        var line = new StackPanel { Orientation = Orientation.Horizontal };
+        line.Children.Add(words);
+        line.Children.Add(install);
+        line.Children.Add(signIn);
+        var row = Below(line);
+        string? shown = null;
+
+        async Task ShowAsync(string service)
+        {
+            words.Text = T("looking…", "wird gesucht…");
+            words.SetResourceReference(TextBlock.ForegroundProperty, Ui.Secondary);
+            install.Visibility = signIn.Visibility = Visibility.Collapsed;
+            var (good, text) = (false, "");
+            if (service == "ollama") (good, text) = await OllamaAsync();
+            else
+            {
+                var status = await CliProbe.ProbeAsync(Tool(service));
+                (good, text) = (status.State == CliState.Ready, status.Text);
+                if (shown == service) signIn.Visibility = status.State == CliState.SignedOut ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (shown != service) return;
+            words.Text = text;
+            words.SetResourceReference(TextBlock.ForegroundProperty, good ? Ui.Good : Ui.Caution);
+            if (good || signIn.Visibility == Visibility.Visible) return;
+            install.Content = Ui.Link(T("Install it", "Installieren"), service switch
+            {
+                "claude-cli" => "https://claude.com/product/claude-code",
+                "codex-cli" => "https://developers.openai.com/codex/cli/",
+                _ => "https://ollama.com/download/windows",
+            });
+            install.Visibility = Visibility.Visible;
+        }
+
+        signIn.Click += async (_, _) =>
+        {
+            if (shown is not { } service) return;
+            signIn.IsEnabled = false;
+            words.Text = T("sign-in in the browser…", "Anmeldung im Browser…");
+            try { await CliProbe.SignInAsync(Tool(service)); }
+            finally { signIn.IsEnabled = true; }
+            await ShowAsync(service);
+        };
+        refreshers.Add(() =>
+        {
+            var summary = runtime.Settings.Summary;
+            var service = summary is { Enabled: true, Backend: "claude-cli" or "codex-cli" or "ollama" } ? summary.Backend : null;
+            row.Visibility = service is null ? Visibility.Collapsed : Visibility.Visible;
+            if (service == shown) return;
+            shown = service;
+            if (service is not null) _ = ShowAsync(service);
+        });
+        return row;
+    }
+
+    private static string Tool(string service) => service == "codex-cli" ? "codex" : "claude";
+
+    private async Task<(bool Good, string Text)> OllamaAsync()
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            using var response = await runtime.Http.GetAsync(runtime.Settings.Summary.OllamaBaseUrl.TrimEnd('/') + "/api/tags", timeout.Token);
+            return (response.IsSuccessStatusCode, T("running", "läuft"));
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException)
+        {
+            return (false, T("no answer", "keine Antwort"));
+        }
+    }
+
+    private FrameworkElement SummaryKey()
+    {
+        var key = new KeyField(this);
+        var row = Below(key.View);
+        refreshers.Add(() =>
+        {
+            var summary = runtime.Settings.Summary;
+            var slot = !summary.Enabled ? null
+                : summary.Backend == "anthropic-api" ? SecretNames.Anthropic
+                : summary.Backend != "openai-api" ? null
+                : summary.UsesCompatibleOpenAi ? SecretNames.OpenAiCompatible : SecretNames.OpenAi;
+            row.Visibility = slot is null ? Visibility.Collapsed : Visibility.Visible;
+            if (slot is null) return;
+            key.Show(slot, slot == SecretNames.Anthropic ? "https://console.anthropic.com/settings/keys"
+                : slot == SecretNames.OpenAi ? "https://platform.openai.com/api-keys" : null);
+        });
+        return row;
+    }
+
+    private FrameworkElement SummaryServer()
+    {
+        var (view, box) = Ui.Field("https://server.example/v1", 340);
+        System.Windows.Automation.AutomationProperties.SetName(box, SettingsSchema.Find("summary.openai_base_url")!.Label!);
+        var row = Below(view);
+        refreshers.Add(() =>
+        {
+            var summary = runtime.Settings.Summary;
+            row.Visibility = summary is { Enabled: true, Backend: "openai-api", UsesCompatibleOpenAi: true } ? Visibility.Visible : Visibility.Collapsed;
+            if (!box.IsKeyboardFocusWithin) box.Text = summary.EffectiveOpenAiBaseUrl;
+        });
+        OnLeave(box, () =>
+        {
+            var address = box.Text.Trim();
+            if (address == runtime.Settings.Summary.EffectiveOpenAiBaseUrl) return;
+            if (address.Length > 0 && !KeyRouting.AcceptableServer(address))
+            {
+                Ui.ShowError(Owner, T("Address needs https", "Adresse braucht https"),
+                    T("Addresses outside this computer need https because they receive the meeting",
+                      "Adressen außerhalb dieses Rechners brauchen https, weil sie das Meeting erhalten"));
+                return;
+            }
+            Change(settings => settings.Summary.OpenAiBaseUrl = address.Length > 0 ? address : new SummarySettings().OpenAiBaseUrl);
+        });
+        return row;
+    }
+
+    /// <summary>
+    /// The model of the service that writes the notes, picked from what the
+    /// provider offers now: a typed name only showed its typo after the next meeting.
+    /// </summary>
+    private Grid Model()
+    {
+        var label = SettingsSchema.Find(SummaryOptions.ClaudeModel)!.Label!;
+        var combo = Combo(label);
+        combo.DisplayMemberPath = nameof(SettingMenuItem.Label);
+        var row = Ui.Row(Ui.Symbol("\uE950"), Ui.Title(label), null, combo);
+        var path = SummaryOptions.ClaudeModel;
+        refreshers.Add(() =>
+        {
+            row.Visibility = SummariesOn(runtime.Settings) ? Visibility.Visible : Visibility.Collapsed;
+            // A list that arrives while somebody looks through it would move the line under the pointer.
+            if (row.Visibility != Visibility.Visible || combo.IsDropDownOpen) return;
+            path = SummaryOptions.ModelPath(runtime.SummaryService());
+            var (items, selected) = runtime.ModelMenu(path);
+            combo.ItemsSource = items;
+            combo.SelectedIndex = selected;
+        });
+        combo.SelectionChanged += (_, _) => Store(path, combo);
+        return row;
+    }
+
+    /// <summary>One folder on screen; config.json takes more, and single files.</summary>
+    private Grid Background()
+    {
+        var entry = SettingsSchema.Find("summary.context_folders")!;
+        var toggle = Ui.Switch(entry.Label!);
+        var detail = Ui.Detail("");
+        void Choose()
+        {
+            if (PickFolder(entry.Label!, runtime.Settings.Summary.ContextFolders.FirstOrDefault()) is { } folder)
+                Change(settings => settings.Summary.ContextFolders = [folder, .. settings.Summary.ContextFolders.Skip(1).Where(other => other != folder)]);
+            else Refresh();
+        }
+        var row = Ui.Row(toggle, Ui.Title(entry.Label!), detail, Ui.Button(T("Choose…", "Auswählen…"), Choose));
+        refreshers.Add(() =>
+        {
+            row.Visibility = SummariesOn(runtime.Settings) ? Visibility.Visible : Visibility.Collapsed;
+            var folders = runtime.Settings.Summary.ContextFolders;
+            toggle.IsChecked = folders.Count > 0;
+            detail.Text = folders.Count == 0 ? entry.Help! : string.Join(Environment.NewLine, folders);
+        });
+        toggle.Click += (_, _) =>
+        {
+            if (toggle.IsChecked == true) Choose();
+            else Change(settings => settings.Summary.ContextFolders = []);
+        };
+        return row;
+    }
+
+    // MARK: names
+
+    private Grid OwnName()
+    {
+        var label = SettingsSchema.Find("user_name")!.Label!;
+        var (view, box) = Ui.Field(SpeakerNamingService.OwnName(new AppSettings()) ?? SpeakerLabels.Display(SpeakerLabels.Me), 280);
+        System.Windows.Automation.AutomationProperties.SetName(box, label);
+        refreshers.Add(() => { if (!box.IsKeyboardFocusWithin) box.Text = runtime.Settings.UserName ?? ""; });
+        OnLeave(box, () =>
+        {
+            var name = box.Text.Trim();
+            if (name != (runtime.Settings.UserName ?? "")) Change(settings => settings.UserName = name.Length == 0 ? null : name);
+        });
+        return Ui.Row(Ui.Symbol("\uE77B"), Ui.Title(label), null, view);
+    }
+
+    private Grid NamesFromOffice() => Switch("meeting_prompts.outlook_calendar",
+        settings => settings.MeetingPrompts.OutlookCalendar || settings.MeetingPrompts.OutlookAttendees || settings.SpeakerNames.TeamsCaptions,
+        (settings, on) => settings.MeetingPrompts.OutlookCalendar = settings.MeetingPrompts.OutlookAttendees = settings.SpeakerNames.TeamsCaptions = on);
+
+    private static void OnLeave(System.Windows.Controls.TextBox box, Action leave)
+    {
+        box.LostKeyboardFocus += (_, _) => leave();
+        box.KeyDown += (_, args) => { if (args.Key == Key.Enter) leave(); };
+    }
+
+    /// <summary>
+    /// The key of the service just picked: a field while there is none, and one
+    /// line once there is. A key is tried at its service before it is kept, so a
+    /// typo is caught while its owner still looks at the field.
+    /// </summary>
+    private sealed class KeyField
+    {
+        private readonly SettingsForm form;
+        private readonly System.Windows.Controls.PasswordBox box;
+        private readonly FrameworkElement field;
+        private readonly TextBlock status = Ui.Status();
+        private readonly System.Windows.Controls.Button replace;
+        private readonly ContentControl link = new() { Focusable = false };
+        private string? slot;
+        private bool replacing;
+
+        public StackPanel View { get; } = new() { Orientation = Orientation.Horizontal };
+
+        public KeyField(SettingsForm form)
+        {
+            this.form = form;
+            (field, box) = Ui.Secret(T("Paste the API key", "API-Schlüssel einfügen"), 260);
+            replace = Ui.Button(T("Replace…", "Ersetzen…"), () => { replacing = true; form.Refresh(); box.Focus(); });
+            foreach (var part in new FrameworkElement[] { status, replace, link }) part.Margin = new Thickness(10, 0, 0, 0);
+            View.Children.Add(field);
+            View.Children.Add(status);
+            View.Children.Add(replace);
+            View.Children.Add(link);
+            box.KeyDown += (_, args) => { if (args.Key == Key.Enter) _ = SaveAsync(); };
+            box.LostKeyboardFocus += (_, _) => _ = SaveAsync();
+        }
+
+        public void Show(string wanted, string? url)
+        {
+            var saved = !string.IsNullOrWhiteSpace(form.runtime.GetSecret(wanted));
+            if (slot != wanted)
+            {
+                (slot, replacing) = (wanted, false);
+                box.Clear();
+                status.Text = "";
+                link.Content = url is null ? null : Ui.Link(T("Get a key", "Schlüssel holen"), url);
+            }
+            var asks = !saved || replacing;
+            field.Visibility = asks ? Visibility.Visible : Visibility.Collapsed;
+            replace.Visibility = asks ? Visibility.Collapsed : Visibility.Visible;
+            link.Visibility = asks && url is not null ? Visibility.Visible : Visibility.Collapsed;
+            if (asks) return;
+            status.Text = T("Key saved in Windows Credential Manager", "Schlüssel in der Windows-Anmeldeinformationsverwaltung gespeichert");
+            status.SetResourceReference(TextBlock.ForegroundProperty, Ui.Good);
+        }
+
+        private async Task SaveAsync()
+        {
+            var key = box.Password.Trim();
+            if (key.Length == 0 || slot is not { } target) return;
+            box.Clear();
+            Say(T("checking…", "wird geprüft…"), Ui.Secondary);
+            // An own server has no one place to check a key against.
+            if (target != SecretNames.OpenAiCompatible)
+            {
+                var (verdict, message) = await KeyCheck.CheckAsync(form.runtime.Http, target, key, CancellationToken.None);
+                if (verdict == KeyVerdict.Refused)
+                {
+                    Say(message, Ui.Critical);
+                    return;
+                }
+            }
+            try
+            {
+                form.runtime.SetSecret(target, key);
+                replacing = false;
+                form.Refresh();
+            }
+            catch (System.ComponentModel.Win32Exception exception)
+            {
+                Say(T("The key wasn’t saved: ", "Der Schlüssel wurde nicht gespeichert: ") + exception.Message, Ui.Critical);
+            }
+        }
+
+        private void Say(string words, string color)
+        {
+            status.Text = words;
+            status.SetResourceReference(TextBlock.ForegroundProperty, color);
+        }
+    }
+
+    /// <summary>What still stands between this computer and a transcribed, summarized meeting.</summary>
+    public IReadOnlyList<string> Outstanding()
+    {
+        var settings = runtime.Settings;
+        var left = new List<string>();
+        if (MicrophoneBlocked) left.Add(T("the microphone", "das Mikrofon"));
+        if (settings.Transcription.Enabled && !runtime.TranscriptionPlan().Usable)
+            left.Add(Provider(settings) is null ? T("the speech model", "das Sprachmodell") : T("the key for the transcription", "der Schlüssel für die Transkription"));
+        if (SummariesOn(settings) && runtime.LanguageModels.For(EgressPurpose.Summary).Count == 0)
+            left.Add(T("a service for summaries", "ein Dienst für Zusammenfassungen"));
+        return left;
+    }
+}

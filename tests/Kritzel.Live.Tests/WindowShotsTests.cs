@@ -50,8 +50,8 @@ public sealed class WindowShotsTests
                     ("window", window),
                     ("card", card),
                     ("card hovered", Brand.Over(palette.SurfaceHover, window)),
-                    ("choice card", Brand.Over(palette.Inset, card)),
-                    ("choice card hovered", Brand.Over(palette.InsetHover, card)),
+                    ("list button hovered", Brand.Over(palette.Inset, card)),
+                    ("button pressed", Brand.Over(palette.InsetHover, card)),
                 };
                 var words = new (string Name, Color Color)[]
                 {
@@ -61,14 +61,13 @@ public sealed class WindowShotsTests
                 foreach (var surface in surfaces)
                 foreach (var word in words)
                     Check(failures, $"{(dark ? "dark" : "light")}{(glass ? " glass" : "")} over #{backdrop.R:X2}{backdrop.G:X2}{backdrop.B:X2}: {word.Name} on {surface.Name}", word.Color, surface.Color);
-                // Buttons and fields carry plain words and their grey hints; a chosen
-                // card or a selected row only plain words.
+                // Buttons and fields carry plain words and their grey hints; a
+                // selected row only plain words.
                 foreach (var (surface, color, count) in new[]
                 {
                     ("button or field on window", Brand.Over(palette.ControlFill, window), 3),
                     ("button or field on card", Brand.Over(palette.ControlFill, card), 3),
                     ("button hovered on card", Brand.Over(palette.ControlFillHover, card), 3),
-                    ("chosen card", Brand.Over(palette.AccentWash, card), 2),
                     ("selected row", Brand.Over(palette.Selection, card), 2),
                 })
                 foreach (var word in words.Take(count))
@@ -96,7 +95,7 @@ public sealed class WindowShotsTests
     [Fact]
     public void Stock_and_brand_controls_draw_in_brand_colours_in_both_themes()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var dark in new[] { false, true })
             {
@@ -138,7 +137,7 @@ public sealed class WindowShotsTests
     [Fact]
     public void A_glass_window_asks_for_acrylic_and_an_opaque_one_for_none()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var glass in new[] { true, false })
             {
@@ -160,7 +159,7 @@ public sealed class WindowShotsTests
     {
         var shots = Environment.GetEnvironmentVariable("KRITZEL_SHOTS");
         var failures = new List<string>();
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             using var german = Localized.Use(InterfaceLanguage.German);
             WithRuntime(runtime =>
@@ -177,7 +176,7 @@ public sealed class WindowShotsTests
                         ("setup", new SetupWindow(runtime), null),
                     };
                     var settings = new SettingsWindow(runtime);
-                    for (var tab = 0; tab < 3; tab++)
+                    for (var tab = 0; tab < 2; tab++)
                     {
                         var index = tab;
                         windows.Add(($"settings-{tab + 1}", settings, () => settings.ShowTab(index)));
@@ -200,12 +199,6 @@ public sealed class WindowShotsTests
                         // button that says what it imports and why.
                         if (window is StatusWindow && Visible<TextBlock>(root).Any(text => text.Text.Contains("import", StringComparison.OrdinalIgnoreCase)))
                             failures.Add($"{name} {theme}: the start page still offers an import.");
-                        // The first run asks only what a new installation has to
-                        // decide: nothing folded away, no cloud providers to weigh.
-                        if (window is SetupWindow && (Visible<Expander>(root).Any() || Visible<RadioButton>(root).Any(card => card.Tag is "assemblyai")))
-                            failures.Add($"{name} {theme}: the first run shows the advanced part or the cloud providers.");
-                        if (name == "settings-1" && Visible<Expander>(root).Any(expander => expander.IsExpanded))
-                            failures.Add($"{name} {theme}: the advanced part of General starts open.");
                         if (window is RecordingsWindow && !Visible<Button>(root).Any(button => Words(button) == "Audiodatei importieren…" && button.ToolTip is string { Length: > 0 }))
                             failures.Add($"{name} {theme}: no 'Audiodatei importieren…' button with a tooltip.");
                         if (!string.IsNullOrWhiteSpace(shots)) Save(root, Path.Combine(shots, $"{name}-{theme}.png"), Brand.Backdrop(dark));
@@ -234,76 +227,59 @@ public sealed class WindowShotsTests
     }
 
     /// <summary>
-    /// The General, Notes and Storage tabs at their full length, General with its
-    /// advanced part open, at the settings window's width, with Claude writing the
-    /// notes: the window shots above show only what fits before the first scroll,
-    /// and the conservative test config hides the Claude model and thinking depth.
+    /// Every page of the settings at its full length and the window's width: the
+    /// shots above show only what fits before the first scroll. Drawn with
+    /// everything on that brings rows of its own, such as a cloud service.
     /// </summary>
     [Fact]
     public void The_settings_tabs_lay_out_in_full_with_no_dropdown_cut()
     {
         var shots = Environment.GetEnvironmentVariable("KRITZEL_SHOTS");
         var failures = new List<string>();
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             using var german = Localized.Use(InterfaceLanguage.German);
             WithRuntime(runtime =>
             {
                 runtime.Update(settings =>
                 {
-                    settings.Summary.Backend = "claude-cli";
-                    settings.AutoRecord.StartDelaySeconds = 4;
-                    // Cloud and this computer both on, so the providers under the
-                    // cloud switch are drawn and measured too.
-                    settings.Transcription.Engine = "auto";
-                    // Sounds on, so the switches for each tone under it are drawn
-                    // and measured too.
-                    settings.Dock.Sounds = true;
+                    settings.Summary.Enabled = true;
+                    settings.Summary.Backend = "anthropic-api";
+                    settings.Transcription.Engine = "assemblyai";
+                    settings.Export.Folder = @"C:\Transkripte";
                 });
                 foreach (var dark in new[] { false, true })
                 {
                     var theme = dark ? "dark" : "light";
-                    var general = new SetupForm(runtime, FormScope.General);
-                    var notes = new SetupForm(runtime, FormScope.Notes);
-                    var storage = new StorageSettings(runtime);
-                    // Measured opened: what is folded away has to lay out as well
-                    // as what shows.
-                    var advanced = general.View.Children.OfType<Expander>().Single();
-                    if (advanced.IsExpanded) failures.Add($"{theme}: the advanced part of General starts open.");
-                    advanced.IsExpanded = true;
-                    foreach (var (name, view) in new (string, FrameworkElement)[] { ("general", general.View), ("notes", notes.View), ("storage", storage.View) })
+                    var forms = Enum.GetValues<SettingsPage>().Select(page => (Name: page.ToString().ToLowerInvariant(), Form: new SettingsForm(runtime, page))).ToArray();
+                    foreach (var (name, form) in forms)
                     {
                         // The settings window's width less its tab margins and a scroll bar.
                         // A canvas lets it run to its full height, which a window
                         // could not: Windows keeps a window within the screen.
-                        var host = new Border { Width = 860 - 24 - 18, Child = view };
+                        var host = new Border { Width = 860 - 24 - 18, Child = form.View };
                         var window = Themed(new Window { Width = 860, Height = 600, Content = new Canvas { Children = { host } } }, dark);
                         window.Show();
-                        Settle(window);
-                        // The expander slides its content in; the picture is of where it comes to rest.
-                        var rest = DateTime.UtcNow.AddSeconds(1);
-                        while (DateTime.UtcNow < rest) window.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
                         Settle(window);
                         if (!string.IsNullOrWhiteSpace(shots)) Save(host, Path.Combine(shots, $"settings-{name}-full-{theme}.png"), Brand.Backdrop(dark), scale: 1);
                         foreach (var control in Visible<Control>(host).Where(control => control is ComboBox or Button))
                         {
                             var right = control.TranslatePoint(new Point(control.ActualWidth, 0), host).X;
                             if (right > host.ActualWidth + 0.5) failures.Add($"{name} {theme}: '{Words(control)}' runs out of the tab.");
-                            if (control is ComboBox { SelectedItem: SettingMenuItem item } combo)
+                            if (control is ComboBox { IsVisible: true } combo)
                             {
-                                var words = new TextBlock { Text = item.Label, FontSize = combo.FontSize, FontFamily = combo.FontFamily };
+                                var label = combo.SelectedItem switch { SettingMenuItem item => item.Label, ComboBoxItem { Content: string text } => text, _ => combo.SelectedItem as string ?? "" };
+                                var words = new TextBlock { Text = label, FontSize = combo.FontSize, FontFamily = combo.FontFamily };
                                 words.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                                 // About 40 pixels go to the padding and the arrow.
                                 if (words.DesiredSize.Width + 40 > combo.ActualWidth + 0.5)
-                                    failures.Add($"{name} {theme}: '{item.Label}' is cut in its dropdown ({combo.ActualWidth:0}).");
+                                    failures.Add($"{name} {theme}: '{label}' is cut in its dropdown ({combo.ActualWidth:0}).");
                             }
                         }
                         window.Content = null;
                         window.Close();
                     }
-                    general.Detach();
-                    notes.Detach();
-                    storage.Detach();
+                    foreach (var (_, form) in forms) form.Detach();
                 }
             });
         });
@@ -321,7 +297,7 @@ public sealed class WindowShotsTests
     {
         var folder = Environment.GetEnvironmentVariable("KRITZEL_ONSCREEN_SHOTS");
         if (string.IsNullOrWhiteSpace(folder)) return;
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var dark in new[] { false, true })
             {
@@ -373,13 +349,8 @@ public sealed class WindowShotsTests
             Ui.Row(keep, Ui.Title("Ton nach dem Transkribieren behalten"), Ui.Detail("Die Aufnahme bleibt zum Nachhören gespeichert")),
             Ui.Row(Ui.Symbol("\uE8B7"), Ui.Title("Aufnahmeordner"), Ui.Detail(@"C:\Users\Beispiel\Documents\kritzel"), Ui.Button("Ändern…", () => { })),
             Ui.Row(null, Ui.Title("Name"), null, nameField))));
-        var cloudCard = Ui.Card("cloud", "AssemblyAI", "Schnell und genau, braucht einen Schlüssel.", Ui.Status("Schlüssel gespeichert", Ui.Good));
-        cloudCard.IsChecked = true;
-        var localCard = Ui.Card("local", "Parakeet", "Läuft auf diesem Rechner, nichts verlässt ihn.", Ui.Status("Modell fehlt", Ui.Caution));
-        var otherCard = Ui.Card("other", "Whisper", "Langsamer, versteht mehr Sprachen.", Ui.Status("Download fehlgeschlagen", Ui.Critical));
-        var cardsBlock = new StackPanel { Margin = new Thickness(16, 14, 16, 16) };
-        cardsBlock.Children.Add(Ui.Cards(cloudCard, localCard, otherCard));
-        view.Children.Add(Ui.Section("Transkription", Ui.Box(cardsBlock)));
+        view.Children.Add(Ui.Section("Transkription", Ui.Box(
+            Ui.Row(Ui.Symbol("\uE8D2"), Ui.Title("Dienst"), null, Ui.Status("Schlüssel gespeichert", Ui.Good), Ui.Status("Modell fehlt", Ui.Caution), Ui.Status("Download fehlgeschlagen", Ui.Critical)))));
         var tabs = new TabControl { Height = 120 };
         tabs.Items.Add(new TabItem { Header = "Transkript", Content = Ui.Detail("Hier steht das Transkript") });
         tabs.Items.Add(new TabItem { Header = "Sprecher", Content = Ui.Detail("Sprecher") });
@@ -412,7 +383,7 @@ public sealed class WindowShotsTests
     {
         var shots = Environment.GetEnvironmentVariable("KRITZEL_SHOTS");
         var failures = new List<string>();
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             using var german = Localized.Use(InterfaceLanguage.German);
             WithRuntime(runtime =>
@@ -491,7 +462,7 @@ public sealed class WindowShotsTests
             - Turnhalle für den 20.06. anfragen – Anna Schmidt – Frist offen
             """;
         var shots = Environment.GetEnvironmentVariable("KRITZEL_SHOTS");
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var dark in new[] { false, true })
             {
@@ -525,7 +496,7 @@ public sealed class WindowShotsTests
     {
         var shots = Environment.GetEnvironmentVariable("KRITZEL_SHOTS");
         var failures = new List<string>();
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             using var german = Localized.Use(InterfaceLanguage.German);
             WithRuntime(runtime =>
@@ -535,10 +506,10 @@ public sealed class WindowShotsTests
                     var theme = dark ? "dark" : "light";
                     var folder = Path.Combine(Path.GetTempPath(), "kritzel-shots-missing");
                     var progress = RecordingQueueTests.ProgressAt(0.42);
-                    var active = new QueuedSession(Path.Combine(folder, "a"), "Team- und Projekt-Wochenstart");
+                    var active = new QueuedSession(Path.Combine(folder, "a"), "Team- und Projekt-Wochenplanung");
                     var status = new ProcessingStatus(active.Directory, "transcribing", "Transkribiere…", true, progress, 0);
                     var queue = new ProcessingQueue(active, status,
-                        [new(Path.Combine(folder, "b"), "[intern] Falcon & Friends: Stand-up"), new(Path.Combine(folder, "c"), "Aufnahme von Hand")]);
+                        [new(Path.Combine(folder, "b"), "[intern] Website & Webshop: Stand-up"), new(Path.Combine(folder, "c"), "Aufnahme von Hand")]);
 
                     var window = new StatusWindow(runtime) { Queue = () => queue };
                     Themed(window, dark);
@@ -553,11 +524,11 @@ public sealed class WindowShotsTests
                     var header = StatusField<TextBlock>(window, "waitingHeader");
                     var list = StatusField<StackPanel>(window, "waitingList").Children.OfType<TextBlock>()
                         .Select(text => string.Concat(text.Inlines.OfType<System.Windows.Documents.Run>().Select(run => run.Text))).ToList();
-                    if (title.Text != "Team- und Projekt-Wochenstart" || title.Visibility != Visibility.Visible)
+                    if (title.Text != "Team- und Projekt-Wochenplanung" || title.Visibility != Visibility.Visible)
                         failures.Add($"status {theme}: the title over the line is '{title.Text}' ({title.Visibility}).");
                     if (line.Text != "Transkribiere… 42 %") failures.Add($"status {theme}: the line says '{line.Text}'.");
                     if (header.Text != "Warteschlange: 2 Meetings" || !header.IsVisible) failures.Add($"status {theme}: the queue heading says '{header.Text}'.");
-                    if (!list.SequenceEqual(["1   [intern] Falcon & Friends: Stand-up", "2   Aufnahme von Hand"]))
+                    if (!list.SequenceEqual(["1   [intern] Website & Webshop: Stand-up", "2   Aufnahme von Hand"]))
                         failures.Add($"status {theme}: the waiting list reads '{string.Join(" | ", list)}'.");
                     var root = (FrameworkElement)VisualTreeHelper.GetChild(window, 0);
                     if (!string.IsNullOrWhiteSpace(shots)) Save(root, Path.Combine(shots, $"status-queue-{theme}.png"), Brand.Backdrop(dark));
@@ -614,8 +585,8 @@ public sealed class WindowShotsTests
         var now = DateTimeOffset.Now;
         var rows = new[]
         {
-            Activator.CreateInstance(rowType, Item("Team- und Projekt-Wochenstart", now.AddHours(-2)), null)!,
-            Activator.CreateInstance(rowType, Item("[intern] Falcon & Friends: Stand-up", now.AddDays(-1)), null)!,
+            Activator.CreateInstance(rowType, Item("Team- und Projekt-Wochenplanung", now.AddHours(-2)), null)!,
+            Activator.CreateInstance(rowType, Item("[intern] Website & Webshop: Stand-up", now.AddDays(-1)), null)!,
             Activator.CreateInstance(rowType, Item("Aufnahme von Hand", now.AddDays(-3)), null)!,
         };
         var grid = Field<DataGrid>(window, "grid");
@@ -647,7 +618,7 @@ public sealed class WindowShotsTests
         return window;
     }
 
-    private static void WithRuntime(Action<KritzelRuntime> body)
+    internal static void WithRuntime(Action<KritzelRuntime> body)
     {
         var root = Path.Combine(Path.GetTempPath(), "kritzel-shots-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -738,20 +709,5 @@ public sealed class WindowShotsTests
         encoder.Frames.Add(BitmapFrame.Create(flat));
         using var file = File.Create(path);
         encoder.Save(file);
-    }
-
-    private static void OnWindowThread(Action body)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try { body(); }
-            catch (Exception exception) { failure = exception; }
-            finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(120)), "The window check did not finish.");
-        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 }

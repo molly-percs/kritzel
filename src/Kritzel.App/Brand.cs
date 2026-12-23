@@ -17,17 +17,17 @@ namespace Kritzel.App;
 /// </remarks>
 internal static class Brand
 {
-    public static readonly Color Navy = Rgb(0x212B55);
-    public static readonly Color Indigo = Rgb(0x3C4370);
-    public static readonly Color Lavender = Rgb(0x7A7EAA);
-    public static readonly Color Plum = Rgb(0x883369);
-    public static readonly Color Rose = Rgb(0xEF798A);
-    public static readonly Color Orange = Rgb(0xEF7D00);
-    public static readonly Color Magenta = Rgb(0xE50064);
-    public static readonly Color Gray = Rgb(0xD8D8D8);
+    public static readonly Color Navy = Rgb(0x1F2D5C);
+    public static readonly Color Indigo = Rgb(0x3A4678);
+    public static readonly Color Lavender = Rgb(0x7782B0);
+    public static readonly Color Plum = Rgb(0x803673);
+    public static readonly Color Rose = Rgb(0xF08095);
+    public static readonly Color Orange = Rgb(0xF2850F);
+    public static readonly Color Magenta = Rgb(0xE0146E);
+    public static readonly Color Gray = Rgb(0xD9DBE0);
     public static readonly Color White = Rgb(0xFFFFFF);
     /// <summary>Only for the check mark: "done" needs a green, and nothing else does.</summary>
-    public static readonly Color Green = Rgb(0x2FB574);
+    public static readonly Color Green = Rgb(0x2DB37D);
 
     // Words.
     public const string Text = "Brand.Text";
@@ -43,7 +43,6 @@ internal static class Brand
     public const string AccentHover = "Brand.AccentHover";
     public const string AccentPressed = "Brand.AccentPressed";
     public const string OnAccent = "Brand.OnAccent";
-    public const string AccentWash = "Brand.AccentWash";
 
     // State marks: dots, badges, bars. Never text — see Good, Caution, Critical.
     public const string Recording = "Brand.Recording";
@@ -58,7 +57,6 @@ internal static class Brand
     public const string Shadow = "Brand.Shadow";
     public const string Inset = "Brand.Inset";
     public const string InsetHover = "Brand.InsetHover";
-    public const string InsetStroke = "Brand.InsetStroke";
     public const string Divider = "Brand.Divider";
     public const string ControlFill = "Brand.ControlFill";
     public const string ControlFillHover = "Brand.ControlFillHover";
@@ -79,9 +77,9 @@ internal static class Brand
     public sealed record Palette(
         Color Text, Color TextSecondary, Color TextTertiary, Color AccentText,
         Color Good, Color Caution, Color Critical,
-        Color Accent, Color AccentHover, Color AccentPressed, Color OnAccent, Color AccentWash,
+        Color Accent, Color AccentHover, Color AccentPressed, Color OnAccent,
         Color WindowBackground, Color Surface, Color SurfaceHover, Color SurfaceStroke, Color Shadow,
-        Color Inset, Color InsetHover, Color InsetStroke, Color Divider,
+        Color Inset, Color InsetHover, Color Divider,
         Color ControlFill, Color ControlFillHover, Color ControlFillPressed, Color ControlStroke,
         Color Selection, Color ToggleOff, Color Focus, Color DisabledFill, Color DisabledText);
 
@@ -92,70 +90,65 @@ internal static class Brand
     /// </summary>
     public static Palette For(bool dark, bool glass) => dark
         ? new Palette(
-            // On navy the master's rose, green and orange are too dark to read
-            // as words, so words take lighter tints of them; marks keep the
-            // master's own (Recording, Paused, Done).
+            // On navy the rose, green and orange are too dark to read as words,
+            // so words take lighter tints of them (marks do not).
             Text: White,
-            TextSecondary: Rgb(0xD6D8EC),
-            TextTertiary: Rgb(0xC3C6DE),
-            AccentText: Rgb(0xFF9EB0),
-            Good: Rgb(0x6EE0A6),
-            Caution: Rgb(0xFFB060),
-            Critical: Rgb(0xFF9EB0),
+            TextSecondary: Rgb(0xD5DAEE),
+            TextTertiary: Rgb(0xC1C8E0),
+            AccentText: Rgb(0xFF9FB8),
+            Good: Rgb(0x6CDFAD),
+            Caution: Rgb(0xFFB569),
+            Critical: Rgb(0xFF9FB8),
             Accent: Magenta,
-            AccentHover: Rgb(0xD1005B),
-            AccentPressed: Rgb(0xB80050),
+            AccentHover: Rgb(0xCC1064),
+            AccentPressed: Rgb(0xB30D58),
             OnAccent: White,
-            AccentWash: Argb(0x29, Magenta),
             // Dark acrylic over a white desktop is a mid grey; the tint is thick
             // enough that the window stays navy over it.
-            WindowBackground: glass ? Argb(0xE0, Rgb(0x141A35)) : Rgb(0x141A35),
-            Surface: glass ? Argb(0x12, White) : Rgb(0x1F2644),
-            SurfaceHover: glass ? Argb(0x1A, White) : Rgb(0x262D4B),
+            WindowBackground: glass ? Argb(0xE0, Rgb(0x131B3A)) : Rgb(0x131B3A),
+            Surface: glass ? Argb(0x12, White) : Rgb(0x1E274A),
+            SurfaceHover: glass ? Argb(0x1A, White) : Rgb(0x252E51),
             SurfaceStroke: glass ? Argb(0x24, White) : Argb(0x38, White),
             Shadow: Argb(0x59, Rgb(0x000000)),
             Inset: Argb(0x0A, White),
             InsetHover: Argb(0x14, White),
-            InsetStroke: Argb(0x2E, White),
             Divider: Argb(0x1F, White),
             ControlFill: Argb(0x17, White),
             ControlFillHover: Argb(0x1F, White),
             ControlFillPressed: Argb(0x0F, White),
             ControlStroke: Argb(0x33, White),
             Selection: Argb(0x47, Lavender),
-            ToggleOff: Rgb(0xC3C6DE),
+            ToggleOff: Rgb(0xC1C8E0),
             Focus: White,
             DisabledFill: Argb(0x29, White),
             DisabledText: Argb(0x8C, White))
         : new Palette(
             Text: Navy,
-            TextSecondary: Rgb(0x464C7A),
-            TextTertiary: Rgb(0x585C86),
-            AccentText: Rgb(0xC8005A),
+            TextSecondary: Rgb(0x434F80),
+            TextTertiary: Rgb(0x555F8C),
+            AccentText: Rgb(0xC20F62),
             // Green and orange as words are darkened until they read on white glass.
-            Good: Rgb(0x156B40),
-            Caution: Rgb(0x944C00),
-            Critical: Rgb(0xC8005A),
+            Good: Rgb(0x146A48),
+            Caution: Rgb(0x914E05),
+            Critical: Rgb(0xC20F62),
             Accent: Magenta,
-            AccentHover: Rgb(0xCF005A),
-            AccentPressed: Rgb(0xB8004F),
+            AccentHover: Rgb(0xCB1063),
+            AccentPressed: Rgb(0xB40D58),
             OnAccent: White,
-            AccentWash: Argb(0x14, Magenta),
-            WindowBackground: glass ? Argb(0xA6, Rgb(0xF2F3F9)) : Rgb(0xF2F3F9),
+            WindowBackground: glass ? Argb(0xA6, Rgb(0xF1F4FA)) : Rgb(0xF1F4FA),
             Surface: glass ? Argb(0xB8, White) : White,
-            SurfaceHover: glass ? Argb(0xD9, White) : Rgb(0xF8F8FC),
+            SurfaceHover: glass ? Argb(0xD9, White) : Rgb(0xF7F9FD),
             SurfaceStroke: glass ? Argb(0xE6, White) : Argb(0x29, Navy),
             Shadow: Argb(0x1A, Rgb(0x000000)),
             Inset: Argb(0x0A, Navy),
             InsetHover: Argb(0x14, Navy),
-            InsetStroke: Argb(0x24, Navy),
             Divider: Argb(0x1A, Navy),
             ControlFill: Argb(0xD9, White),
             ControlFillHover: White,
             ControlFillPressed: Argb(0xB3, White),
             ControlStroke: Argb(0x33, Navy),
             Selection: Argb(0x38, Lavender),
-            ToggleOff: Rgb(0x585C86),
+            ToggleOff: Rgb(0x555F8C),
             Focus: Navy,
             DisabledFill: Argb(0x1F, Navy),
             DisabledText: Argb(0x8C, Navy));
@@ -176,7 +169,6 @@ internal static class Brand
         AccentHover: SystemColors.HighlightColor,
         AccentPressed: SystemColors.HighlightColor,
         OnAccent: SystemColors.HighlightTextColor,
-        AccentWash: SystemColors.WindowColor,
         WindowBackground: SystemColors.WindowColor,
         Surface: SystemColors.WindowColor,
         SurfaceHover: SystemColors.WindowColor,
@@ -184,7 +176,6 @@ internal static class Brand
         Shadow: Colors.Transparent,
         Inset: SystemColors.WindowColor,
         InsetHover: SystemColors.WindowColor,
-        InsetStroke: SystemColors.WindowTextColor,
         Divider: SystemColors.WindowTextColor,
         ControlFill: SystemColors.ControlColor,
         ControlFillHover: SystemColors.ControlColor,
@@ -201,7 +192,7 @@ internal static class Brand
     /// desktop the acrylic would show: the light and dark extremes the contrast
     /// test checks against are around these.
     /// </summary>
-    public static Color Backdrop(bool dark) => dark ? Rgb(0x1A1F33) : Rgb(0xE3E6EE);
+    public static Color Backdrop(bool dark) => dark ? Rgb(0x1B2136) : Rgb(0xE4E7F0);
 
     /// <summary>One colour painted over another, the way the compositor does.</summary>
     public static Color Over(Color top, Color bottom)
@@ -322,7 +313,6 @@ internal static class BrandTheme
         Put(resources, palette.AccentHover, Brand.AccentHover);
         Put(resources, palette.AccentPressed, Brand.AccentPressed);
         Put(resources, palette.OnAccent, Brand.OnAccent);
-        Put(resources, palette.AccentWash, Brand.AccentWash);
         Put(resources, highContrast ? SystemColors.HighlightColor : Brand.Magenta, Brand.Recording);
         Put(resources, highContrast ? SystemColors.WindowTextColor : Brand.Orange, Brand.Paused);
         Put(resources, highContrast ? SystemColors.WindowTextColor : Brand.Green, Brand.Done);
@@ -333,7 +323,6 @@ internal static class BrandTheme
         Put(resources, palette.Shadow, Brand.Shadow);
         Put(resources, palette.Inset, Brand.Inset);
         Put(resources, palette.InsetHover, Brand.InsetHover);
-        Put(resources, palette.InsetStroke, Brand.InsetStroke);
         Put(resources, palette.Divider, Brand.Divider);
         Put(resources, palette.ControlFill, Brand.ControlFill);
         Put(resources, palette.ControlFillHover, Brand.ControlFillHover);

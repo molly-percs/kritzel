@@ -1,12 +1,12 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace Kritzel.App;
 
 /// <summary>
-/// How kritzel starts the programs it works with in the background: the local
-/// transcriber, claude and codex, Windows PowerShell for OneNote and the live
-/// decoder. None of them may put a window or a console on the screen, not even
+/// How kritzel starts the programs it works with in the background: its own
+/// speech worker, claude and codex, and Windows PowerShell for OneNote. None of them may put a window or a console on the screen, not even
 /// for the moment it takes to start, because the person is in a meeting.
 /// </summary>
 internal static class BackgroundProcess
@@ -45,4 +45,36 @@ internal static class BackgroundProcess
     /// </summary>
     public static IReadOnlyList<string> PowerShellSwitches { get; } =
         ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass"];
+
+    /// <summary>
+    /// Puts a process behind everything else on the computer, or lets it work at
+    /// full speed again. Behind means idle priority and Windows' efficiency mode
+    /// (EcoQoS): the cores that need little power, at low clocks. It changes how
+    /// fast the work is done, never its result.
+    /// </summary>
+    public static void Yield(Process process, bool behind)
+    {
+        try
+        {
+            process.PriorityClass = behind ? ProcessPriorityClass.Idle : ProcessPriorityClass.BelowNormal;
+            var state = new PowerThrottlingState { Version = 1, ControlMask = ExecutionSpeed, StateMask = behind ? ExecutionSpeed : 0 };
+            SetProcessInformation(process.Handle, PowerThrottling, ref state, (uint)Marshal.SizeOf<PowerThrottlingState>());
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+    }
+
+    private const int PowerThrottling = 4;
+    private const uint ExecutionSpeed = 1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PowerThrottlingState
+    {
+        public uint Version;
+        public uint ControlMask;
+        public uint StateMask;
+    }
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetProcessInformation(nint process, int informationClass, ref PowerThrottlingState information, uint size);
 }

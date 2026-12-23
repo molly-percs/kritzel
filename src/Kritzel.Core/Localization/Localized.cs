@@ -56,8 +56,8 @@ public static class Localized
 
     /// <summary>One thing kritzel says, in both languages it can say it in.</summary>
     /// <remarks>
-    /// The pair sits where the words are used rather than in a resource table, as
-    /// on macOS: the sentence a person sees stays visible in the code that puts it
+    /// The pair sits where the words are used rather than in a resource table:
+    /// the sentence a person sees stays visible in the code that puts it
     /// on screen. Names of things (AssemblyAI, Ollama, parakeet) are not translated.
     /// </remarks>
     public static string T(string english, string german) =>

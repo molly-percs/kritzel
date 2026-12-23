@@ -78,15 +78,7 @@ public sealed class SummaryProviderTests
         Assert.Contains("Nichts hinzufügen", SummaryTemplate.Default);
         Assert.Contains("Namen, Zahlen und Begriffe exakt übernehmen", SummaryTemplate.Default);
         Assert.Contains("Abschnitte ohne Inhalt weglassen", SummaryTemplate.Default);
-        // Short enough to be read as the grey text of the empty template field.
         Assert.InRange(SummaryTemplate.Default.Split('\n').Count(line => line.Trim().Length > 0), 5, 12);
-    }
-
-    [Fact]
-    public void The_empty_template_field_shows_the_default_prompt_that_runs_in_its_place()
-    {
-        var entry = SettingsSchema.Find("summary.template")!;
-        Assert.Equal(SummaryTemplate.Default, SettingsSchema.DescribeDefault(entry, "C:\\Docs"));
     }
 
     [Fact]

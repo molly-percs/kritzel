@@ -12,20 +12,18 @@ namespace Kritzel.Live.Tests;
 public sealed class BackgroundProcessTests
 {
     [Theory]
-    [InlineData("transcribe-cli")]
     [InlineData("claude summary")]
     [InlineData("claude probe")]
     [InlineData("OneNote PowerShell")]
-    [InlineData("live decoder")]
+    [InlineData("speech worker")]
     public void A_background_start_shows_no_window_and_no_console(string name)
     {
         var start = name switch
         {
-            "transcribe-cli" => LocalTranscriptionEngine.CliStartInfo(@"C:\kritzel\transcribe-cli.exe", ["--model", "model.bin"]),
             "claude summary" => CommandLineTools.StartInfo(@"C:\npm\claude.cmd", ["-p"], Path.GetTempPath()),
             "claude probe" => CliProbe.ProbeStartInfo(@"C:\npm\claude.cmd", ["--version"]),
             "OneNote PowerShell" => OneNoteNotebook.StartInfo("Write-Output 1", new Dictionary<string, string>()),
-            _ => LiveSpeechWorker.StartInfo(@"C:\kritzel\transcribe.dll", "model.bin", null, 4),
+            _ => BackgroundProcess.StartInfo(@"C:\kritzel\kritzel.exe", ["--speech-worker", "model", ""]),
         };
 
         Assert.False(start.UseShellExecute, name);
@@ -48,11 +46,11 @@ public sealed class BackgroundProcessTests
     }
 
     [Fact]
-    public void Arguments_reach_transcribe_cli_unchanged()
+    public void Arguments_reach_the_speech_worker_unchanged()
     {
-        string[] given = ["-m", "model.bin", "-t", "6", "-f", @"C:\a b\audio.wav"];
+        string[] given = ["--speech-worker", @"C:\a b\models\parakeet", ""];
 
-        Assert.Equal(given, LocalTranscriptionEngine.CliStartInfo("transcribe-cli.exe", given).ArgumentList);
+        Assert.Equal(given, BackgroundProcess.StartInfo("kritzel.exe", given).ArgumentList);
     }
 
     /// <summary>

@@ -1,45 +1,39 @@
 using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
+using Kritzel.Core;
 using Kritzel.Core.Processing;
 
 namespace Kritzel.App;
 
-public sealed record DownloadProgress(string Item, long Received, long Total)
+/// <param name="Item">The model being fetched, by its name in <see cref="SpeechModels"/>.</param>
+public sealed record DownloadProgress(string Item, long Received, long Total);
+
+/// <summary>
+/// The speech models on this computer: each in a folder of its own, fetched
+/// once, checked against its checksum and never touched again.
+/// </summary>
+public sealed class ModelManager(string dataDirectory, HttpClient httpClient, IReadOnlyDictionary<string, SpeechModel>? catalog = null)
 {
-    public int Percentage => Total <= 0 ? 0 : (int)Math.Min(100, Received * 100 / Total);
-}
-
-public sealed class ModelManager(string dataDirectory, HttpClient httpClient, string? applicationDirectory = null)
-{
-    public CpuTranscriptionGate CpuTranscription { get; } = new();
-    public string ModelDirectory { get; } = Path.Combine(dataDirectory, "models");
-    public string LiveRuntimeDirectory => Path.GetFullPath(Path.Combine(applicationDirectory ?? AppContext.BaseDirectory, "live-runtime"));
-    public bool LiveRuntimePresent => File.Exists(Path.Combine(LiveRuntimeDirectory, "transcribe.dll"));
-    public event EventHandler<DownloadProgress>? Progress;
-    public event EventHandler<string>? DownloadStarted;
-    public event EventHandler<string>? DownloadFinished;
-    public event EventHandler<string>? DownloadFailed;
-
-    public string? CliPath
-    {
-        get
-        {
-            var path = Path.GetFullPath(Path.Combine(applicationDirectory ?? AppContext.BaseDirectory, "local-runtime", "transcribe-cli.exe"));
-            return File.Exists(path) ? path : null;
-        }
-    }
-
-    public string ModelPath(string model) => Path.Combine(ModelDirectory, ModelCatalog.Models[model].FileName);
-    public bool IsReady(string model) =>
-        (model == "nemotron-live" ? LiveRuntimePresent : CliPath is not null)
-        && ModelCatalog.Models.ContainsKey(model) && File.Exists(ModelPath(model));
-
-    /// <summary>What the model weighs on this computer, measured rather than quoted; null when it isn't here.</summary>
-    public long? DownloadedBytes(string model) =>
-        ModelCatalog.Models.ContainsKey(model) && File.Exists(ModelPath(model)) ? new FileInfo(ModelPath(model)).Length : null;
-
+    private readonly IReadOnlyDictionary<string, SpeechModel> catalog = catalog ?? SpeechModels.All;
     private readonly HashSet<string> downloading = new(StringComparer.OrdinalIgnoreCase);
+
+    public string ModelDirectory { get; } = Path.Combine(dataDirectory, "models");
+
+    public event EventHandler<DownloadProgress>? Progress;
+    public event EventHandler<string>? DownloadFinished;
+
+    public string PathOf(string model) => Path.Combine(ModelDirectory, model);
+
+    /// <summary>Every file there at its full size. Checksums are checked once, when a file arrives.</summary>
+    public bool IsReady(string model) =>
+        catalog.TryGetValue(model, out var files) && files.Files.All(file => Has(model, file));
+
+    private bool Has(string model, DownloadArtifact file) =>
+        new FileInfo(Path.Combine(PathOf(model), file.FileName)) is { Exists: true } info && info.Length == file.Size;
+
+    /// <summary>What the model weighs, on this computer or still to come.</summary>
+    public long Size(string model) => catalog[model].Size;
 
     public bool IsDownloading(string model)
     {
@@ -48,11 +42,7 @@ public sealed class ModelManager(string dataDirectory, HttpClient httpClient, st
 
     public async Task EnsureReadyAsync(string model, CancellationToken cancellationToken = default)
     {
-        if (!ModelCatalog.Models.TryGetValue(model, out var artifact))
-            throw new InvalidOperationException($"Unknown local model: {model}");
-        if (model == "nemotron-live" ? !LiveRuntimePresent : CliPath is null)
-            throw new InvalidOperationException("The local transcription runtime is missing from this kritzel installation.");
-        Directory.CreateDirectory(ModelDirectory);
+        if (!catalog.TryGetValue(model, out var wanted)) throw new InvalidOperationException($"Unknown model: {model}");
         lock (downloading)
         {
             // A second click while the first download runs would fetch the same
@@ -61,64 +51,65 @@ public sealed class ModelManager(string dataDirectory, HttpClient httpClient, st
         }
         try
         {
-            await DownloadVerifiedAsync($"Model {model}", artifact, ModelPath(model), cancellationToken).ConfigureAwait(false);
+            if (IsReady(model)) return;
+            Directory.CreateDirectory(PathOf(model));
+            long before = 0;
+            foreach (var file in wanted.Files)
+            {
+                if (!Has(model, file))
+                    await DownloadAsync(model, file, before, wanted.Size, cancellationToken).ConfigureAwait(false);
+                before += file.Size;
+            }
         }
         finally
         {
             lock (downloading) downloading.Remove(model);
         }
+        DownloadFinished?.Invoke(this, model);
     }
 
-    private async Task DownloadVerifiedAsync(
-        string item, DownloadArtifact artifact, string destination, CancellationToken cancellationToken)
+    /// <param name="before">What the model's earlier files weigh, so one bar runs through all of them.</param>
+    private async Task DownloadAsync(string model, DownloadArtifact file, long before, long total, CancellationToken cancellationToken)
     {
-        if (File.Exists(destination) && await MatchesHashAsync(destination, artifact.Sha256, cancellationToken).ConfigureAwait(false)) return;
-        DownloadStarted?.Invoke(this, item);
-        try
+        var destination = Path.Combine(PathOf(model), file.FileName);
+        var partial = destination + ".partial";
+        // A download that stopped halfway goes on where it stopped, rather than
+        // starting the better part of a gigabyte again.
+        var have = File.Exists(partial) ? new FileInfo(partial).Length : 0;
+        if (have > file.Size) { File.Delete(partial); have = 0; }
+        if (have < file.Size)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            var partial = destination + ".partial";
-            // A download that stopped halfway resumes where it stopped, rather than
-            // starting the better part of a gigabyte again.
-            var have = File.Exists(partial) ? new FileInfo(partial).Length : 0;
-            if (have >= artifact.Size) { File.Delete(partial); have = 0; }
-            using var request = new HttpRequestMessage(HttpMethod.Get, artifact.Url);
+            using var request = new HttpRequestMessage(HttpMethod.Get, file.Url);
             if (have > 0) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(have, null);
-            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                .ConfigureAwait(false);
+            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var resumed = have > 0 && response.StatusCode == System.Net.HttpStatusCode.PartialContent;
             if (!resumed) have = 0;
-            var total = artifact.Size;
-            await using (var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
-            await using (var output = new FileStream(partial, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 128, true))
+            await using var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using var output = new FileStream(partial, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 128, true);
+            var buffer = new byte[1024 * 128];
+            var received = have;
+            var reported = long.MinValue;
+            int read;
+            while ((read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
             {
-                var buffer = new byte[1024 * 128];
-                var received = have;
-                int read;
-                while ((read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-                {
-                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                    received += read;
-                    Progress?.Invoke(this, new DownloadProgress(item, received, total));
-                }
+                await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                received += read;
+                // Each report redraws a window; every megabyte is often enough.
+                if (received - reported < 1_000_000 && received != file.Size) continue;
+                reported = received;
+                Progress?.Invoke(this, new DownloadProgress(model, before + received, total));
             }
-            if (!await MatchesHashAsync(partial, artifact.Sha256, cancellationToken).ConfigureAwait(false))
-            {
-                File.Delete(partial);
-                throw new InvalidDataException($"Downloaded {item} did not match its pinned SHA-256 checksum.");
-            }
-            File.Move(partial, destination, overwrite: true);
-            DownloadFinished?.Invoke(this, item);
         }
-        catch
+        if (!await MatchesAsync(partial, file.Sha256, cancellationToken).ConfigureAwait(false))
         {
-            DownloadFailed?.Invoke(this, item);
-            throw;
+            File.Delete(partial);
+            throw new InvalidDataException($"{file.FileName} did not match its checksum.");
         }
+        AtomicFiles.Replace(partial, destination);
     }
 
-    private static async Task<bool> MatchesHashAsync(string path, string expected, CancellationToken cancellationToken)
+    private static async Task<bool> MatchesAsync(string path, string expected, CancellationToken cancellationToken)
     {
         await using var stream = File.OpenRead(path);
         var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);

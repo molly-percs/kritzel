@@ -19,7 +19,7 @@ public sealed class SmoothScrollTests
     [Fact]
     public void A_notch_glides_48_pixels_and_a_touchpad_moves_by_the_pixel()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var content = new Border { Height = 3000, Width = 200 };
             var page = Ui.Scroll(content);
@@ -48,7 +48,7 @@ public sealed class SmoothScrollTests
     [Fact]
     public void An_inner_area_at_its_end_hands_the_wheel_to_the_page_around_it()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var inner = new Border { Height = 100, Width = 180 };
             var innerPage = Ui.Scroll(inner);
@@ -87,20 +87,5 @@ public sealed class SmoothScrollTests
     {
         var until = DateTime.UtcNow + TimeSpan.FromSeconds(10);
         while (!arrived() && DateTime.UtcNow < until) Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
-    }
-
-    private static void OnWindowThread(Action body)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try { body(); }
-            catch (Exception exception) { failure = exception; }
-            finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "The scroll check did not finish.");
-        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 }

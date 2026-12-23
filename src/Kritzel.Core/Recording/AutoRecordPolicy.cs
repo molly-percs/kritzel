@@ -75,10 +75,9 @@ public enum AutoRecordPhase
 
 /// <summary>
 /// Decides on its own when a meeting starts and ends, as an explicit state
-/// machine. Timestamps alone used to stand in for the state on macOS, and they
-/// re-armed by themselves: a backstop stop left the mic clock running, so an app
-/// that never let go of the microphone — exactly what the backstops exist for —
-/// was recording again seconds later, for as long as it held on.
+/// machine. Timestamps alone would re-arm by themselves: after a backstop stop an
+/// app that never lets go of the microphone, exactly what the backstops exist
+/// for, would be recorded again seconds later.
 /// </summary>
 /// <remarks>
 /// The duration ceiling applies to every recording, manual ones included and
@@ -312,8 +311,7 @@ public sealed class AutoRecordPolicy(AutoRecordOptions initial)
     /// Whether a finished automatic recording was too short to have been a meeting.
     /// The length compared is the meeting's, not the file's: the recording runs on
     /// for as long as the stop rule waits, and left in terms of the file the
-    /// comparison could never be true — which is how the macOS discard once
-    /// shipped unreachable and kept every nineteen-second join.
+    /// comparison could never be true.
     /// </summary>
     public static bool ShouldDiscard(bool manual, string reason, TimeSpan duration, AutoRecordOptions options)
     {

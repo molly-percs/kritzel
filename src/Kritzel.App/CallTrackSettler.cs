@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Kritzel.Core;
 using Kritzel.Core.Recording;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
@@ -99,12 +100,12 @@ internal static partial class CallTrackSettler
         if (decision.UseEndpoints)
         {
             var chosen = decision.Mixed.Where(endpoints.ContainsKey).Select(name => endpoints[name]).Where(AudioPreprocessor.HasSamples).ToList();
-            if (chosen.Count == 1) File.Move(chosen[0], systemPath, overwrite: true);
+            if (chosen.Count == 1) AtomicFiles.Replace(chosen[0], systemPath);
             else if (chosen.Count > 1)
             {
                 var partial = systemPath + ".mixing";
                 Mix(chosen, partial);
-                File.Move(partial, systemPath, overwrite: true);
+                AtomicFiles.Replace(partial, systemPath);
             }
         }
         // The tracks not chosen are only evidence for the decision file, and

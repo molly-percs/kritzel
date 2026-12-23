@@ -4,10 +4,8 @@ using System.Text.Json.Serialization;
 namespace Kritzel.Core.Configuration;
 
 /// <summary>
-/// Everything in <c>config.json</c>. Key names and meanings follow the macOS
-/// app's config reference wherever the two platforms do the same thing, so one
-/// README describes both; the Windows-only settings (the tray and taskbar icons,
-/// the hook as an executable plus arguments) are named for what they are here.
+/// Everything in <c>config.json</c>. Most of it is set in no window: the
+/// defaults suit nearly everybody, and the README lists the keys.
 /// </summary>
 public sealed class AppSettings
 {
@@ -26,9 +24,6 @@ public sealed class AppSettings
     [JsonPropertyName("keep_audio")]
     public bool KeepAudio { get; set; }
 
-    [JsonPropertyName("analytics")]
-    public bool Analytics { get; set; }
-
     [JsonPropertyName("interface_language")]
     public string InterfaceLanguage { get; set; } = "auto";
 
@@ -38,9 +33,6 @@ public sealed class AppSettings
     /// <summary><c>app</c>: only the call app's process tree. <c>all</c>: everything Windows plays.</summary>
     [JsonPropertyName("system_audio")]
     public string SystemAudio { get; set; } = "app";
-
-    [JsonPropertyName("transcript_echo_filter")]
-    public bool TranscriptEchoFilter { get; set; } = true;
 
     [JsonPropertyName("auto_record")]
     public AutoRecordSettings AutoRecord { get; set; } = new();
@@ -91,7 +83,7 @@ public sealed class AppSettings
     /// travelling to a cloud nobody chose for them.
     /// </summary>
     public static string DefaultRecordingsDirectory(string homeDirectory) =>
-        Path.Combine(homeDirectory, "kritzel Aufnahmen");
+        Path.Combine(homeDirectory, "kritzel");
 
     public static AppSettings CreateDefault(string homeDirectory) => new()
     {
@@ -107,10 +99,7 @@ public sealed class AppSettings
     {
         var settings = CreateDefault(homeDirectory);
         settings.AutoRecord.Enabled = false;
-        settings.Analytics = false;
-        // A local engine by name: anything else, "local" included, reads as auto,
-        // which uploads whenever there is a key.
-        settings.Transcription.Engine = settings.Transcription.LocalEngine;
+        settings.Transcription.Engine = TranscriptionSettings.OnThisComputer;
         settings.Summary.Backend = "none";
         settings.SpeakerNames.Backend = "none";
         settings.LiveTranscription.Enabled = false;
@@ -126,29 +115,6 @@ public sealed class AutoRecordSettings
 {
     [JsonPropertyName("enabled")]
     public bool Enabled { get; set; } = true;
-
-    [JsonPropertyName("mic_activity")]
-    public bool MicrophoneActivity { get; set; } = true;
-
-    /// <summary>
-    /// Whether kritzel records calls by itself: the switch, and the microphone
-    /// watch it depends on. mic_activity is set in no window any more, so every
-    /// switch and checkmark shows this rather than <see cref="Enabled"/> alone,
-    /// and a file with it off reads as automatic recording off.
-    /// </summary>
-    [JsonIgnore]
-    public bool Active => Enabled && MicrophoneActivity;
-
-    /// <summary>
-    /// What every automatic-recording switch does. Turning it on also turns the
-    /// microphone watch back on: with that off in an old file, the switch would
-    /// otherwise flip on and record nothing, with no control left to say why.
-    /// </summary>
-    public void Switch(bool on)
-    {
-        Enabled = on;
-        if (on) MicrophoneActivity = true;
-    }
 
     [JsonPropertyName("start_delay_seconds")]
     public int StartDelaySeconds { get; set; } = 3;
@@ -172,9 +138,6 @@ public sealed class AutoRecordSettings
 
     [JsonPropertyName("apps")]
     public List<string> CallProcesses { get; set; } = [.. DefaultCallProcesses];
-
-    [JsonPropertyName("ignore_apps")]
-    public List<string> IgnoreProcesses { get; set; } = [];
 
     public static readonly IReadOnlyList<string> DefaultCallProcesses =
     [
@@ -200,8 +163,7 @@ public sealed class AutoRecordSettings
 
 /// <summary>
 /// The questions before and after a meeting, in the bar at the screen edge, and the calendar
-/// they take a meeting's name from. Windows only: macOS reads its calendar
-/// through the system and has no such prompts.
+/// they take a meeting's name from.
 /// </summary>
 public sealed class MeetingPromptSettings
 {
@@ -239,37 +201,28 @@ public sealed class MeetingPromptSettings
 public sealed class TranscriptionSettings
 {
     public static readonly IReadOnlyList<string> CloudEngines = ["assemblyai", "openai", "elevenlabs"];
-    public static readonly IReadOnlyList<string> LocalEngines = ["parakeet", "whisper", "gigaam"];
+    /// <summary>The engine that keeps every recording on this computer.</summary>
+    public const string OnThisComputer = "parakeet";
+    public static readonly IReadOnlyList<string> LocalEngines = [OnThisComputer];
 
     [JsonPropertyName("enabled")]
     public bool Enabled { get; set; } = true;
 
     /// <summary>
     /// <c>auto</c>: the cloud engine when there is a key and the network answers,
-    /// the local one otherwise. A cloud engine's name means that service and
-    /// nothing else; a local engine's name means nothing leaves the machine.
+    /// this computer otherwise. A cloud engine's name means that service and
+    /// nothing else, <c>parakeet</c> that nothing leaves the machine.
     /// kritzel starts on Parakeet, on this computer: a meeting recorder that
     /// uploads before anybody chose a service would be the wrong surprise.
     /// </summary>
     [JsonPropertyName("engine")]
-    public string Engine { get; set; } = "parakeet";
+    public string Engine { get; set; } = OnThisComputer;
 
     [JsonPropertyName("cloud")]
     public string Cloud { get; set; } = "assemblyai";
 
-    [JsonPropertyName("local_engine")]
-    public string LocalEngine { get; set; } = "parakeet";
-
     [JsonPropertyName("language")]
     public string? Language { get; set; }
-
-    /// <summary>
-    /// Local transcription in Windows' efficiency mode, for laptops that should
-    /// stay cool and responsive while it runs. It is off by default, because the
-    /// same text then takes a little longer.
-    /// </summary>
-    [JsonPropertyName("performance_mode")]
-    public bool PerformanceMode { get; set; }
 
     [JsonPropertyName("openai")]
     public OpenAiTranscriptionSettings OpenAi { get; set; } = new();
@@ -292,8 +245,12 @@ public sealed class AssemblyAiTranscriptionSettings
 
 public sealed class LiveTranscriptionSettings
 {
+    /// <summary>
+    /// Transcribe while the call runs, so the transcript is nearly done when it
+    /// ends. It yields to everything else on the computer.
+    /// </summary>
     [JsonPropertyName("enabled")]
-    public bool Enabled { get; set; }
+    public bool Enabled { get; set; } = true;
 }
 
 public sealed class SummarySettings
@@ -360,7 +317,7 @@ public sealed class SummarySettings
     /// </summary>
     public const string DefaultAnthropicModel = "claude-sonnet-5-5";
 
-    /// <summary>The Claude models offered on the Notes tab, best default first.</summary>
+    /// <summary>The Claude models known without asking Anthropic, best default first.</summary>
     public static readonly IReadOnlyList<string> ClaudeModels =
         ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
 
@@ -427,10 +384,7 @@ public sealed class SpeakerNameSettings
 public sealed class ExportSettings
 {
     /// <summary>
-    /// A folder the transcript is copied to as "date time name.md". A Teams or
-    /// SharePoint library synced by OneDrive is a folder like any other, which is
-    /// how a transcript reaches a team without any account of kritzel's own.
-    /// Empty: no copy.
+    /// A folder the transcript is copied to as "date time name.md". Empty: no copy.
     /// </summary>
     [JsonPropertyName("folder")]
     public string? Folder { get; set; }

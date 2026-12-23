@@ -77,61 +77,6 @@
     </Setter>
   </Style>
 
-  <!--
-    A choice card sits on a card already, so it is not another sheet of white
-    glass but a faint navy inset; chosen, it takes the magenta edge.
-  -->
-  <Style x:Key="ChoiceCard" TargetType="RadioButton">
-    <Setter Property="Margin" Value="0"/>
-    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-    <Setter Property="VerticalAlignment" Value="Stretch"/>
-    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-    <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="Foreground" Value="{DynamicResource Brand.Text}"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="RadioButton">
-          <Border x:Name="Card" CornerRadius="12" BorderThickness="1" Padding="13,11,13,12"
-                  Background="{DynamicResource Brand.Inset}"
-                  BorderBrush="{DynamicResource Brand.InsetStroke}">
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-              <Grid Width="18" Height="18" VerticalAlignment="Top" Margin="0,1,10,0">
-                <Ellipse x:Name="Ring" StrokeThickness="1.5" Stroke="{DynamicResource Brand.ToggleOff}" Fill="Transparent"/>
-                <Ellipse x:Name="Dot" Width="8" Height="8" Visibility="Collapsed"
-                         Fill="{DynamicResource Brand.OnAccent}"/>
-              </Grid>
-              <ContentPresenter Grid.Column="1"/>
-            </Grid>
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Card" Property="Background" Value="{DynamicResource Brand.InsetHover}"/>
-            </Trigger>
-            <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Card" Property="Background" Value="{DynamicResource Brand.AccentWash}"/>
-              <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Brand.Accent}"/>
-              <Setter TargetName="Card" Property="BorderThickness" Value="2"/>
-              <Setter TargetName="Card" Property="Padding" Value="12,10,12,11"/>
-              <Setter TargetName="Ring" Property="Fill" Value="{DynamicResource Brand.Accent}"/>
-              <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Brand.Accent}"/>
-              <Setter TargetName="Dot" Property="Visibility" Value="Visible"/>
-            </Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Brand.Focus}"/>
-            </Trigger>
-            <Trigger Property="IsEnabled" Value="False">
-              <Setter Property="Opacity" Value="0.5"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
   <!-- The glass sheet: a more solid layer on the see-through window, with a light edge and a soft shadow. -->
   <Style x:Key="Card" TargetType="local:GlassCard">
     <Setter Property="Background" Value="{DynamicResource Brand.Surface}"/>

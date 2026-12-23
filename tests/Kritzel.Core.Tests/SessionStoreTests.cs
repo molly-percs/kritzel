@@ -56,14 +56,14 @@ public sealed class SessionStoreTests
         store.Complete(session, Started.AddMinutes(28), "call-ended", 0, 0);
         File.WriteAllText(System.IO.Path.Combine(session.Directory, "mic.wav"), "sound");
 
-        var renamed = SessionStore.Retitle(session.Directory, "[internal] Falcon & Friends: Stand-up");
+        var renamed = SessionStore.Retitle(session.Directory, "[internal] Website & Webshop: Stand-up");
 
-        Assert.Equal("2026.09.20-1234 [internal] Falcon & Friends Stand-up", System.IO.Path.GetFileName(renamed));
+        Assert.Equal("2026.09.20-1234 [internal] Website & Webshop Stand-up", System.IO.Path.GetFileName(renamed));
         Assert.False(Directory.Exists(session.Directory));
         Assert.True(File.Exists(System.IO.Path.Combine(renamed, "mic.wav")));
         using var meta = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(renamed, "meta.json")));
         // The name as it was said, colon and all: only the folder has to be a file name.
-        Assert.Equal("[internal] Falcon & Friends: Stand-up", meta.RootElement.GetProperty("title").GetString());
+        Assert.Equal("[internal] Website & Webshop: Stand-up", meta.RootElement.GetProperty("title").GetString());
         Assert.Equal("call-ended", meta.RootElement.GetProperty("stop_reason").GetString());
         Assert.Equal(1680, meta.RootElement.GetProperty("duration_seconds").GetInt32());
     }
@@ -77,7 +77,7 @@ public sealed class SessionStoreTests
         store.Complete(session, Started.AddMinutes(5), "manual", 0, 0);
         var transcript = "# 2026.09.20-1234\r\n\r\nengine: parakeet (v3)\r\n\r\n**[0:00] Anna:** # not a heading\r\n";
         File.WriteAllText(System.IO.Path.Combine(session.Directory, "transcript.md"), transcript);
-        File.WriteAllText(System.IO.Path.Combine(session.Directory, "summary.md"), "\n# Wochenstart\n## Kernaussage\nAlles gut.\n");
+        File.WriteAllText(System.IO.Path.Combine(session.Directory, "summary.md"), "\n# Wochenplanung\n## Kernaussage\nAlles gut.\n");
         File.WriteAllText(System.IO.Path.Combine(session.Directory, "transcript.json"), "{}");
         var archived = System.IO.Path.Combine(session.Directory, "transcripts", "abc");
         Directory.CreateDirectory(archived);
@@ -85,16 +85,16 @@ public sealed class SessionStoreTests
         // Somebody's own first line is theirs, not a heading of ours.
         File.WriteAllText(System.IO.Path.Combine(archived, "summary.md"), "Notiz von Hand\n");
 
-        var renamed = SessionStore.Rename(session.Directory, "  Weekly:\nFalcon  ");
+        var renamed = SessionStore.Rename(session.Directory, "  Weekly:\nWebsite  ");
 
-        Assert.Equal("2026.09.20-1234 Weekly Falcon", System.IO.Path.GetFileName(renamed));
-        Assert.Equal(transcript.Replace("# 2026.09.20-1234", "# Weekly: Falcon"), File.ReadAllText(System.IO.Path.Combine(renamed, "transcript.md")));
-        Assert.Equal("\n# Weekly: Falcon\n## Kernaussage\nAlles gut.\n", File.ReadAllText(System.IO.Path.Combine(renamed, "summary.md")));
+        Assert.Equal("2026.09.20-1234 Weekly Website", System.IO.Path.GetFileName(renamed));
+        Assert.Equal(transcript.Replace("# 2026.09.20-1234", "# Weekly: Website"), File.ReadAllText(System.IO.Path.Combine(renamed, "transcript.md")));
+        Assert.Equal("\n# Weekly: Website\n## Kernaussage\nAlles gut.\n", File.ReadAllText(System.IO.Path.Combine(renamed, "summary.md")));
         Assert.Equal("{}", File.ReadAllText(System.IO.Path.Combine(renamed, "transcript.json")));
-        Assert.Equal("# Weekly: Falcon\n\nalt\n", File.ReadAllText(System.IO.Path.Combine(renamed, "transcripts", "abc", "transcript.md")));
+        Assert.Equal("# Weekly: Website\n\nalt\n", File.ReadAllText(System.IO.Path.Combine(renamed, "transcripts", "abc", "transcript.md")));
         Assert.Equal("Notiz von Hand\n", File.ReadAllText(System.IO.Path.Combine(renamed, "transcripts", "abc", "summary.md")));
         using var meta = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(renamed, "meta.json")));
-        Assert.Equal("Weekly: Falcon", meta.RootElement.GetProperty("title").GetString());
+        Assert.Equal("Weekly: Website", meta.RootElement.GetProperty("title").GetString());
         Assert.Throws<ArgumentException>(() => SessionStore.Rename(renamed, " \n "));
     }
 
@@ -112,9 +112,9 @@ public sealed class SessionStoreTests
         // A bold first line without the date is somebody's own and stays.
         File.WriteAllText(System.IO.Path.Combine(archived, "summary.md"), "**Wichtig**\nNotiz\n");
 
-        var renamed = SessionStore.Rename(session.Directory, "Weekly: Falcon");
+        var renamed = SessionStore.Rename(session.Directory, "Weekly: Website");
 
-        Assert.Equal("**Weekly: Falcon | 20.09.2026**\r\n\r\n**Kernbotschaft:** Alles gut\r\n", File.ReadAllText(System.IO.Path.Combine(renamed, "summary.md")));
+        Assert.Equal("**Weekly: Website | 20.09.2026**\r\n\r\n**Kernbotschaft:** Alles gut\r\n", File.ReadAllText(System.IO.Path.Combine(renamed, "summary.md")));
         Assert.Equal("**Wichtig**\nNotiz\n", File.ReadAllText(System.IO.Path.Combine(renamed, "transcripts", "abc", "summary.md")));
     }
 

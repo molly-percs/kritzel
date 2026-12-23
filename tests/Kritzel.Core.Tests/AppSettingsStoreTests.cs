@@ -15,7 +15,7 @@ public sealed class AppSettingsStoreTests
 
         var load = new AppSettingsStore(configPath, Documents).Load();
 
-        Assert.Equal(Path.Combine(Documents, "kritzel Aufnahmen"), load.Settings.RecordingsDirectory);
+        Assert.Equal(Path.Combine(Documents, "kritzel"), load.Settings.RecordingsDirectory);
         Assert.True(load.Settings.AutoRecord.Enabled);
         Assert.Empty(load.Problems);
         Assert.False(File.Exists(configPath));
@@ -32,7 +32,6 @@ public sealed class AppSettingsStoreTests
 
         Assert.True(load.IsUnreadable);
         Assert.False(load.Settings.AutoRecord.Enabled);
-        Assert.False(load.Settings.Analytics);
         Assert.Equal("parakeet", load.Settings.Transcription.Engine);
         Assert.Equal("none", load.Settings.Summary.Backend);
         Assert.Equal("{ definitely not json", File.ReadAllText(configPath));
@@ -44,7 +43,7 @@ public sealed class AppSettingsStoreTests
     {
         using var temporary = new TemporaryDirectory();
         var configPath = Path.Combine(temporary.Path, "config.json");
-        File.WriteAllText(configPath, """{ "summary": { "backend": "ollama" }, "analytics": false }""");
+        File.WriteAllText(configPath, """{ "summary": { "backend": "ollama" } }""");
         var store = new AppSettingsStore(configPath, Documents);
         var good = store.Load().Settings;
 
@@ -53,7 +52,6 @@ public sealed class AppSettingsStoreTests
 
         Assert.True(load.IsUnreadable);
         Assert.Equal("ollama", load.Settings.Summary.Backend);
-        Assert.False(load.Settings.Analytics);
         Assert.True(load.Settings.AutoRecord.Enabled);
     }
 
@@ -143,8 +141,8 @@ public sealed class AppSettingsStoreTests
         using var temporary = new TemporaryDirectory();
         var configPath = Path.Combine(temporary.Path, "config.json");
         File.WriteAllText(configPath, """
-            { "auto_record": { "mic_activity": false, "start_delay_seconds": 9, "stop_delay_seconds": 20, "ignore_apps": ["Spotify.exe"] },
-              "transcript_echo_filter": false, "dock": { "vertical_position": 0.2 },
+            { "auto_record": { "start_delay_seconds": 9, "stop_delay_seconds": 20 },
+              "dock": { "vertical_position": 0.2 },
               "speaker_names": { "backend": "none" },
               "on_stop": { "executable": "C:\\Tools\\sync.exe", "arguments": ["{session}"] } }
             """);
@@ -153,12 +151,8 @@ public sealed class AppSettingsStoreTests
 
         Assert.Empty(load.Problems);
         var settings = load.Settings;
-        Assert.False(settings.AutoRecord.MicrophoneActivity);
-        Assert.False(settings.AutoRecord.Active);
         Assert.Equal(9, settings.AutoRecord.StartDelaySeconds);
         Assert.Equal(20, settings.AutoRecord.StopDelaySeconds);
-        Assert.Equal(["Spotify.exe"], settings.AutoRecord.IgnoreProcesses);
-        Assert.False(settings.TranscriptEchoFilter);
         Assert.Equal(0.2, settings.Dock.VerticalPosition);
         Assert.Equal("none", settings.SpeakerNames.Backend);
         Assert.Equal(@"C:\Tools\sync.exe", settings.OnStop!.Executable);
@@ -169,7 +163,6 @@ public sealed class AppSettingsStoreTests
         var reread = store.Load().Settings;
         Assert.Equal(9, reread.AutoRecord.StartDelaySeconds);
         Assert.Equal(@"C:\Tools\sync.exe", reread.OnStop!.Executable);
-        Assert.False(reread.AutoRecord.MicrophoneActivity);
 
         File.WriteAllText(configPath, """{ "auto_record": { "stop_delay_seconds": "long" }, "on_stop": "sync.exe" }""");
         var wrong = store.Load();

@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -206,17 +205,17 @@ public sealed class RecordingsSelectionTests
             Pump(window, Invoke(window, "ReloadAsync"));
             Assert.Equal(session.Directory, Field<DataGrid>(window, "grid").SelectedItems.Cast<object>().Select(DirectoryOf).Single());
 
-            window.AskTitle = _ => "Team-Wochenstart";
+            window.AskTitle = _ => "Team-Wochenplanung";
             window.RenameSelected();
             Pump(window, Invoke(window, "ReloadAsync"));
 
-            var renamed = Path.Combine(recordings, old + " Team-Wochenstart");
+            var renamed = Path.Combine(recordings, old + " Team-Wochenplanung");
             Assert.False(System.IO.Directory.Exists(session.Directory));
-            Assert.StartsWith("# Team-Wochenstart\n\nengine:", File.ReadAllText(Path.Combine(renamed, "transcript.md")));
-            Assert.StartsWith("# Team-Wochenstart\n## Kernaussage", File.ReadAllText(Path.Combine(renamed, "summary.md")));
-            Assert.Contains("\"Team-Wochenstart\"", File.ReadAllText(Path.Combine(renamed, "meta.json")));
+            Assert.StartsWith("# Team-Wochenplanung\n\nengine:", File.ReadAllText(Path.Combine(renamed, "transcript.md")));
+            Assert.StartsWith("# Team-Wochenplanung\n## Kernaussage", File.ReadAllText(Path.Combine(renamed, "summary.md")));
+            Assert.Contains("\"Team-Wochenplanung\"", File.ReadAllText(Path.Combine(renamed, "meta.json")));
             Assert.Equal(renamed, Field<DataGrid>(window, "grid").SelectedItems.Cast<object>().Select(DirectoryOf).Single());
-            Assert.Equal("Team-Wochenstart", Field<TextBlock>(window, "title").Text);
+            Assert.Equal("Team-Wochenplanung", Field<TextBlock>(window, "title").Text);
         });
     });
 
@@ -283,19 +282,9 @@ public sealed class RecordingsSelectionTests
         }
     }
 
-    private static void OnSta(Action test)
+    private static void OnSta(Action test) => WindowThread.Run(() =>
     {
-        Exception? error = null;
-        var thread = new Thread(() =>
-        {
-            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            try { test(); }
-            catch (Exception exception) { error = exception; }
-            finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The recordings selection test did not finish.");
-        if (error is not null) ExceptionDispatchInfo.Capture(error).Throw();
-    }
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        test();
+    });
 }

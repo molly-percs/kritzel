@@ -1,4 +1,3 @@
-using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -11,7 +10,7 @@ namespace Kritzel.Live.Tests;
 public sealed class MarkdownPreviewTests
 {
     [Fact]
-    public void Existing_transcript_files_render_heading_and_speaker_labels_as_selectable_text() => OnSta(() =>
+    public void Existing_transcript_files_render_heading_and_speaker_labels_as_selectable_text() => WindowThread.Run(() =>
     {
         var markdown = TranscriptWriter.RenderMarkdown("Встреча", new TranscriptDocument("assemblyai", "universal",
             DateTimeOffset.UtcNow, [new TranscriptSegment(3000, 6000, "Привет, мир.", "me")]),
@@ -35,7 +34,7 @@ public sealed class MarkdownPreviewTests
     });
 
     [Fact]
-    public void Lists_quotes_code_and_emphasis_preserve_content_and_structure() => OnSta(() =>
+    public void Lists_quotes_code_and_emphasis_preserve_content_and_structure() => WindowThread.Run(() =>
     {
         var preview = new MarkdownPreview();
         preview.ShowMarkdown("""
@@ -67,7 +66,7 @@ public sealed class MarkdownPreviewTests
     });
 
     [Fact]
-    public void Tables_tasks_and_links_render_without_loading_images_or_activating_custom_protocols() => OnSta(() =>
+    public void Tables_tasks_and_links_render_without_loading_images_or_activating_custom_protocols() => WindowThread.Run(() =>
     {
         var preview = new MarkdownPreview();
         preview.ShowMarkdown("""
@@ -97,7 +96,7 @@ public sealed class MarkdownPreviewTests
     });
 
     [Fact]
-    public void Background_and_text_follow_theme_resources_instead_of_the_default_white_editor() => OnSta(() =>
+    public void Background_and_text_follow_theme_resources_instead_of_the_default_white_editor() => WindowThread.Run(() =>
     {
         var preview = new MarkdownPreview();
         preview.Resources["CardBackgroundFillColorDefaultBrush"] = Brushes.Black;
@@ -117,7 +116,7 @@ public sealed class MarkdownPreviewTests
     });
 
     [Fact]
-    public void Switching_documents_removes_old_text_and_keeps_status_messages_literal() => OnSta(() =>
+    public void Switching_documents_removes_old_text_and_keeps_status_messages_literal() => WindowThread.Run(() =>
     {
         var preview = new MarkdownPreview();
         preview.ShowMarkdown("# Первый\n\n**Старый текст**");
@@ -130,14 +129,4 @@ public sealed class MarkdownPreviewTests
         preview.ShowText("Ошибка: **не Markdown**");
         Assert.Contains("**не Markdown**", new TextRange(preview.Document.ContentStart, preview.Document.ContentEnd).Text);
     });
-
-    private static void OnSta(Action check)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() => { try { check(); } catch (Exception exception) { failure = exception; } });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The Markdown UI check did not finish.");
-        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
-    }
 }

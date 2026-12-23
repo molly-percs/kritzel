@@ -19,10 +19,8 @@ public sealed record EgressRoute(string Preference, string? AnthropicModel);
 /// The summary goes where <c>summary.backend</c> says, and nowhere when summaries
 /// are off or the backend is <c>none</c>. Naming follows the summary unless
 /// <c>speaker_names.backend</c> names a backend of its own; with summaries off and
-/// no backend of its own, naming asks no model at all. On macOS naming used to
-/// default to <c>auto</c> whatever the summary said, so a person who picked
-/// Ollama so that nothing left the computer still had every transcript read by a
-/// cloud model. Anything new that wants to show a model a transcript asks here.
+/// no backend of its own, naming asks no model at all. So with
+/// Ollama for the summary no pass sends a transcript elsewhere. Anything new that wants to show a model a transcript asks here.
 /// </remarks>
 public static class MeetingEgress
 {
@@ -92,14 +90,6 @@ public static class KeyRouting
     /// Whether a server may be sent a meeting: https anywhere, plain http only on
     /// this computer, where nothing crosses a network to be read on the way.
     /// </summary>
-    /// <summary>
-    /// The settings that name a server meeting content is sent to. Wherever one is
-    /// typed — the setup form or Advanced — it must pass <see cref="AcceptableServer"/>
-    /// before it is written; Advanced once let a plain-http LAN address through.
-    /// </summary>
-    public static IReadOnlySet<string> ServerSettings { get; } =
-        new HashSet<string>(StringComparer.Ordinal) { "summary.openai_base_url", "summary.ollama_base_url" };
-
     public static bool AcceptableServer(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri)
         && (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && IsLocal(uri)));

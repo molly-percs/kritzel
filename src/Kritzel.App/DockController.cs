@@ -669,15 +669,13 @@ internal sealed class DockController : IDisposable
     }
 
     /// <summary>
-    /// The line round the pill while a call is being recorded, in the
-    /// The brand purple: a recording kritzel started for a call it detected
-    /// is the one people may not have started themselves and should see at a
+    /// The line round the pill while a call is being recorded: a recording
+    /// kritzel started for a call it detected is the one people may not have started themselves and should see at a
     /// glance. A recording started by hand has no line, nor has anything else.
     /// </summary>
     /// <remarks>
-    /// The master's plum (#883369) is the purple of the house; on the navy glass
-    /// at 70 % it is dark, so the line is drawn in it lifted a third of the way
-    /// toward white, which reads as the same purple and stands off the glass.
+    /// Plum is dark on the navy glass, so the line is drawn in it lifted a third
+    /// of the way toward white, which reads as the same purple and stands out.
     /// </remarks>
     private Color? CallOutline() =>
         shown.Mode is DockMode.Recording or DockMode.Paused && state.Trigger == SessionTrigger.MicrophoneActivity ? CallPurple : null;

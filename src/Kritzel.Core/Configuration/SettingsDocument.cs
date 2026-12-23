@@ -50,7 +50,7 @@ public static class SettingsDocument
     /// Only what differs from the defaults. The file then reads as a list of the
     /// person's decisions, and a default that improves in a later version
     /// reaches them instead of being frozen into their file the first time a
-    /// window saved it — the rule the macOS app follows.
+    /// window saved it.
     /// </summary>
     public static JsonObject Changes(AppSettings settings, AppSettings defaults)
     {

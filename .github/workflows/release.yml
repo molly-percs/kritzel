@@ -1,0 +1,31 @@
+# A tag such as v1.0.0 builds the installer from that commit and publishes it.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Test
+        run: dotnet test tests/Kritzel.Core.Tests --configuration Release
+      # The tests with real windows need a desktop and run before tagging.
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          if ("v$((Get-Content VERSION -Raw).Trim())" -ne $env:GITHUB_REF_NAME) { throw 'The tag and VERSION differ.' }
+          ./scripts/Build-Release.ps1 -SkipTests
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME (Get-ChildItem artifacts/release).FullName --title "kritzel $((Get-Content VERSION -Raw).Trim())" --notes-file docs/release-notes.md

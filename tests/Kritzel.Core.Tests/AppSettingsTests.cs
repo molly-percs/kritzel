@@ -6,28 +6,24 @@ namespace Kritzel.Core.Tests;
 public sealed class AppSettingsTests
 {
     [Fact]
-    public void Windows_defaults_keep_the_product_contract_without_the_macos_calendar_setting()
+    public void Windows_defaults_keep_the_product_contract()
     {
-        var settings = AppSettings.CreateDefault(@"C:\Users\Samat\Documents");
+        var settings = AppSettings.CreateDefault(@"C:\Users\Tester\Documents");
 
-        Assert.Equal(Path.Combine(@"C:\Users\Samat\Documents", "kritzel Aufnahmen"), settings.RecordingsDirectory);
+        Assert.Equal(Path.Combine(@"C:\Users\Tester\Documents", "kritzel"), settings.RecordingsDirectory);
         Assert.Equal("summary", settings.SpeakerNames.Backend);
         Assert.True(settings.AutoRecord.Enabled);
-        Assert.True(settings.AutoRecord.MicrophoneActivity);
         Assert.Contains("Zoom.exe", settings.AutoRecord.CallProcesses);
         // Parakeet on this computer: a fresh install uploads nothing until a cloud engine is picked.
         Assert.Equal("parakeet", settings.Transcription.Engine);
-        Assert.Equal("parakeet", settings.Transcription.LocalEngine);
+        Assert.True(settings.LiveTranscription.Enabled);
         Assert.True(settings.Summary.Enabled);
-        // kritzel sends no statistics; the switch is off even where it has no effect.
-        Assert.False(settings.Analytics);
+        // No folder is chosen for anybody: copies go nowhere until somebody picks one.
+        Assert.Null(settings.Export.Folder);
+        Assert.Null(settings.Export.SummaryFolder);
+        Assert.Empty(settings.Summary.ContextFolders);
 
-        // macOS's top-level "calendar" means the system calendar and its
-        // participants; a config file shared between the two must not have
-        // Windows read it as something else. The Outlook calendar is a setting
-        // of its own, under the prompts that use it.
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(settings, AppSettings.JsonOptions));
-        Assert.False(json.RootElement.TryGetProperty("calendar", out _));
         Assert.True(json.RootElement.GetProperty("meeting_prompts").GetProperty("outlook_calendar").GetBoolean());
         // The bar stays out of shared screens and makes no sound unless asked to.
         Assert.True(json.RootElement.GetProperty("dock").GetProperty("hide_from_screen_share").GetBoolean());

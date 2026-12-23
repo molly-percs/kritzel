@@ -338,20 +338,8 @@ public static class AttendeeFile
     public static IReadOnlyList<Attendee> ReadIfEnabled(string directory, Configuration.AppSettings settings) =>
         settings.MeetingPrompts.OutlookAttendees ? Read(directory) : [];
 
-    public static void Write(string directory, IReadOnlyList<Attendee> attendees)
-    {
-        var path = Path.Combine(directory, FileName);
-        var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(new Contents("outlook", attendees), Options), new UTF8Encoding(false));
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporary)) File.Delete(temporary);
-        }
-    }
+    public static void Write(string directory, IReadOnlyList<Attendee> attendees) =>
+        AtomicFiles.Write(Path.Combine(directory, FileName), JsonSerializer.Serialize(new Contents("outlook", attendees), Options));
 
     /// <summary>
     /// Asks the calendar for the people of the appointment a recording over

@@ -120,9 +120,8 @@ public sealed class ProcessingQueueTests
     {
         private readonly string root = Path.Combine(Path.GetTempPath(), "kritzel-queue-order-tests", Guid.NewGuid().ToString("N"));
         private readonly HttpClient http = new();
-        private AnalyticsService analytics = null!;
         public GatedEngine Engine { get; } = new();
-        public ProcessingCoordinator Processor { get; private set; } = null!;
+        internal ProcessingCoordinator Processor { get; private set; } = null!;
         public IReadOnlyList<string> Names { get; private set; } = [];
         private string Recordings => Path.Combine(root, "recordings");
 
@@ -146,13 +145,8 @@ public sealed class ProcessingQueueTests
                 await File.WriteAllBytesAsync(Path.Combine(directory, "source.wav"), [1]);
                 await File.WriteAllTextAsync(Path.Combine(directory, "processing.json"), "{\"hook_ran\":true}");
             }
-            var models = new ModelManager(fixture.root, fixture.http, fixture.root);
-            Directory.CreateDirectory(models.ModelDirectory);
-            Directory.CreateDirectory(Path.Combine(fixture.root, "local-runtime"));
-            await File.WriteAllBytesAsync(Path.Combine(fixture.root, "local-runtime", "transcribe-cli.exe"), []);
-            await File.WriteAllBytesAsync(models.ModelPath("parakeet"), []);
-            fixture.analytics = new AnalyticsService(fixture.root, () => settings, () => false, fixture.http);
-            fixture.Processor = new(() => settings, () => true, new SecretStore(), models, fixture.http, fixture.analytics,
+            var models = TestSpeech.Models(fixture.root, fixture.http);
+            fixture.Processor = new(() => settings, () => true, new SecretStore(), models, fixture.http, new TestSpeech.Unused(),
                 (_, _) => fixture.Engine);
             return fixture;
         }
@@ -172,7 +166,6 @@ public sealed class ProcessingQueueTests
         {
             Engine.FinishAll();
             await Processor.DisposeAsync();
-            await analytics.DisposeAsync();
             http.Dispose();
             try { Directory.Delete(root, true); }
             catch (IOException) { }

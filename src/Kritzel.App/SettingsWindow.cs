@@ -6,18 +6,12 @@ using HorizontalAlignment = System.Windows.HorizontalAlignment;
 
 namespace Kritzel.App;
 
-/// <summary>
-/// Settings in three tabs: General for recording, transcription and display with
-/// the rarely needed rest folded under it, Notes for everything about the
-/// summary, and Storage for where files go. Problems with config.json are said
-/// once below all three.
-/// </summary>
+/// <summary>Settings in two tabs, with problems in config.json said once below both.</summary>
 internal sealed class SettingsWindow : Window
 {
     private readonly KritzelRuntime runtime;
-    private readonly SetupForm general;
-    private readonly SetupForm notes;
-    private readonly StorageSettings storage;
+    private readonly SettingsForm general;
+    private readonly SettingsForm notes;
     private readonly TextBlock problems = Ui.Status("", Ui.Caution);
     private readonly TabControl tabs = new() { Margin = new Thickness(12, 8, 12, 0) };
 
@@ -33,15 +27,11 @@ internal sealed class SettingsWindow : Window
         Icon = App.WindowIcon;
         Glass.Apply(this);
 
-        general = new SetupForm(runtime, FormScope.General);
-        notes = new SetupForm(runtime, FormScope.Notes);
-        storage = new StorageSettings(runtime);
+        general = new SettingsForm(runtime, SettingsPage.General);
+        notes = new SettingsForm(runtime, SettingsPage.Notes);
         tabs.Items.Add(new TabItem { Header = T("General", "Allgemein"), Content = Ui.Scroll(general.View) });
-        tabs.Items.Add(new TabItem { Header = T("Notes", "Notizen"), Content = Ui.Scroll(notes.View) });
-        tabs.Items.Add(new TabItem { Header = T("Storage", "Ablage"), Content = Ui.Scroll(storage.View) });
+        tabs.Items.Add(new TabItem { Header = T("Summary", "Zusammenfassung"), Content = Ui.Scroll(notes.View) });
 
-        // The footer is there only while something is wrong with the file: the
-        // file itself is named under General › Advanced, where it is looked for.
         problems.Margin = new Thickness(Ui.Gutter, 10, Ui.Gutter, 14);
 
         var root = new DockPanel();
@@ -56,10 +46,8 @@ internal sealed class SettingsWindow : Window
             runtime.SettingsChanged -= OnSettingsChanged;
             general.Detach();
             notes.Detach();
-            storage.Detach();
         };
         ShowProblems();
-        runtime.TrackSettingsOpened();
     }
 
     public void ShowTab(int index) => tabs.SelectedIndex = index;
@@ -90,7 +78,7 @@ internal sealed class SettingsWindow : Window
 /// </summary>
 internal sealed class SetupWindow : Window
 {
-    private readonly SetupForm form;
+    private readonly SettingsForm form;
     private readonly TextBlock remaining = Ui.Status();
 
     public SetupWindow(KritzelRuntime runtime)
@@ -102,7 +90,7 @@ internal sealed class SetupWindow : Window
         Icon = App.WindowIcon;
         Glass.Apply(this);
 
-        form = new SetupForm(runtime, FormScope.FirstRun);
+        form = new SettingsForm(runtime, SettingsPage.Setup);
         var footer = new DockPanel { Margin = new Thickness(Ui.Gutter, 12, Ui.Gutter, 14) };
         var done = Ui.Button(T("Done", "Fertig"), async () =>
         {

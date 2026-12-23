@@ -2,21 +2,18 @@ namespace Kritzel.Core.Recording;
 
 /// <summary>
 /// Which process holding the microphone counts as a call. An empty list of call
-/// apps means any process at all, as on macOS; the ignore list wins over both.
+/// apps means any process at all, except kritzel itself.
 /// </summary>
-public sealed class CallProcessMatcher(IEnumerable<string> callProcesses, IEnumerable<string> ignoreProcesses)
+public sealed class CallProcessMatcher(IEnumerable<string> callProcesses)
 {
     private readonly Dictionary<string, string> calls = callProcesses.Select(Normalize).Where(name => name.Length > 0)
         .Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(name => name, name => name, StringComparer.OrdinalIgnoreCase);
-
-    private readonly HashSet<string> ignored = ignoreProcesses.Select(Normalize)
-        .Append("kritzel").ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// <returns>The process as "Name.exe" when it counts as a call, otherwise null.</returns>
     public string? Match(string observedProcess)
     {
         var normalized = Normalize(observedProcess);
-        if (normalized.Length == 0 || ignored.Contains(normalized)) return null;
+        if (normalized.Length == 0 || normalized.Equals("kritzel", StringComparison.OrdinalIgnoreCase)) return null;
         if (calls.Count == 0) return normalized + ".exe";
         return calls.TryGetValue(normalized, out var configured) ? configured + ".exe" : null;
     }

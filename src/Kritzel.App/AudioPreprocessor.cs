@@ -7,42 +7,6 @@ namespace Kritzel.App;
 
 public static class AudioPreprocessor
 {
-    public sealed record ContextChunk(string Path, long OffsetMs, long StartMs, long EndMs);
-
-    /// <summary>Bound Parakeet's attention memory while retaining context on each side of a cut.</summary>
-    public static IReadOnlyList<ContextChunk> SplitWithContext(string wave, string directory, int seconds, int contextSeconds)
-    {
-        if (seconds <= 0 || contextSeconds < 0) throw new ArgumentOutOfRangeException(nameof(seconds));
-        using var reader = new WaveFileReader(wave);
-        var format = reader.WaveFormat;
-        var coreBytes = checked(format.AverageBytesPerSecond * seconds);
-        var contextBytes = checked(format.AverageBytesPerSecond * contextSeconds);
-        var buffer = new byte[checked(coreBytes + 2 * contextBytes)];
-        var result = new List<ContextChunk>();
-        for (long start = 0; start < reader.Length; start += coreBytes)
-        {
-            var end = Math.Min(reader.Length, start + coreBytes);
-            var from = Math.Max(0, start - contextBytes);
-            var through = Math.Min(reader.Length, end + contextBytes);
-            reader.Position = from;
-            var path = Path.Combine(directory, $"context-{result.Count:0000}.wav");
-            using (var writer = new WaveFileWriter(path, format))
-            {
-                var remaining = through - from;
-                while (remaining > 0)
-                {
-                    var read = reader.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
-                    if (read == 0) throw new EndOfStreamException("Audio ended before its declared length.");
-                    writer.Write(buffer, 0, read);
-                    remaining -= read;
-                }
-            }
-            result.Add(new ContextChunk(path, from * 1000 / format.AverageBytesPerSecond,
-                start * 1000 / format.AverageBytesPerSecond, end * 1000 / format.AverageBytesPerSecond));
-        }
-        return result;
-    }
-
     public static int DurationSeconds(string source)
     {
         try
@@ -121,31 +85,6 @@ public static class AudioPreprocessor
     {
         using var reader = new AudioFileReader(source);
         WaveFileWriter.CreateWaveFile16(destination, Mono16k(reader));
-    }
-
-    /// <summary>
-    /// A 16 kHz track cut into pieces of at most <paramref name="seconds"/>, as
-    /// `chunk-0000.wav`, `chunk-0001.wav`… in <paramref name="directory"/>, each with
-    /// where it starts and ends in the track.
-    /// </summary>
-    public static IReadOnlyList<(string Path, long StartMs, long EndMs)> Split(string wave, string directory, int seconds)
-    {
-        using var reader = new WaveFileReader(wave);
-        var format = reader.WaveFormat;
-        var bytesPerChunk = format.AverageBytesPerSecond * seconds / format.BlockAlign * format.BlockAlign;
-        var buffer = new byte[bytesPerChunk];
-        var pieces = new List<(string, long, long)>();
-        long bytesBefore = 0;
-        int read;
-        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
-        {
-            var path = Path.Combine(directory, $"chunk-{pieces.Count:0000}.wav");
-            using (var writer = new WaveFileWriter(path, format)) writer.Write(buffer, 0, read);
-            var start = bytesBefore * 1000 / format.AverageBytesPerSecond;
-            bytesBefore += read;
-            pieces.Add((path, start, bytesBefore * 1000 / format.AverageBytesPerSecond));
-        }
-        return pieces;
     }
 
     private static ISampleProvider Mono16k(ISampleProvider samples)

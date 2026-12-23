@@ -16,7 +16,7 @@ public static partial class MeetingExport
 {
     public const string UntitledMeeting = "Meeting";
 
-    /// <summary>"2026-11-09 0901 Team- und Projekt-Wochenstart.md": sorted by when, read by what.</summary>
+    /// <summary>"2026-11-09 0901 Team- und Projekt-Wochenplanung.md": sorted by when, read by what.</summary>
     public static string FileName(DateTimeOffset started, string? title)
     {
         var name = InvalidFileNameCharacters().Replace(string.IsNullOrWhiteSpace(title) ? UntitledMeeting : title, " ");
@@ -27,7 +27,7 @@ public static partial class MeetingExport
     }
 
     /// <summary>
-    /// "2026-11-09 0901 Team- und Projekt-Wochenstart Zusammenfassung.md": the
+    /// "2026-11-09 0901 Team- und Projekt-Wochenplanung Zusammenfassung.md": the
     /// transcript's name and a word more, so a summary filed into the transcript
     /// folder sorts beside its transcript and is told from it at a glance.
     /// </summary>

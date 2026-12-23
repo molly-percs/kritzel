@@ -121,21 +121,7 @@ public sealed class SummaryContextTests
         var settings = AppSettings.CreateDefault("C:\\Docs");
         Assert.Empty(settings.Summary.ContextFiles);
         Assert.Empty(settings.Summary.ContextFolders);
-        foreach (var path in new[] { "summary.context_files", "summary.context_folders" })
-        {
-            var entry = SettingsSchema.NotesSections.SelectMany(section => section.Entries).Single(entry => entry.Path == path);
-            Assert.Equal(SettingKind.List, entry.Kind);
-            Assert.Equal("summary.enabled", SettingsSchema.Governor(path));
-        }
-        using var german = Localized.Use(InterfaceLanguage.German);
-        Assert.Equal("Kontextdateien", SettingsSchema.Find("summary.context_files")!.Label);
-        Assert.Equal("Kontextordner", SettingsSchema.Find("summary.context_folders")!.Label);
-        foreach (var path in new[] { "summary.context_files", "summary.context_folders" })
-        {
-            var help = SettingsSchema.Find(path)!.Help;
-            Assert.False(help.EndsWith('.'));
-            Assert.DoesNotContain(";", help);
-        }
+        Assert.All(["summary.context_files", "summary.context_folders"], path => Assert.Equal(SettingKind.List, SettingsSchema.Find(path)!.Kind));
     }
 
     private static int Count(string text, string part)

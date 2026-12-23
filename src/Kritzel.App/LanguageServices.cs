@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Kritzel.Core;
 using Kritzel.Core.Calendar;
 using Kritzel.Core.Configuration;
 using Kritzel.Core.Processing;
@@ -511,32 +512,5 @@ public sealed class SummaryService(LanguageModels models, Func<AppSettings> sett
             return;
         }
         await AtomicFiles.WriteTextAsync(path, SummaryContext.Report(context), cancellationToken).ConfigureAwait(false);
-    }
-}
-
-public static class AtomicFiles
-{
-    /// <summary>
-    /// camelCase, as <see cref="WriteJsonAsync"/> writes it — and what must read
-    /// it back: System.Text.Json's own default is PascalCase and case-sensitive,
-    /// and reads every field of these files as null.
-    /// </summary>
-    public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-
-    public static Task WriteJsonAsync(string path, object value, CancellationToken cancellationToken) =>
-        WriteTextAsync(path, JsonSerializer.Serialize(value, JsonOptions), cancellationToken);
-
-    public static async Task WriteTextAsync(string path, string value, CancellationToken cancellationToken)
-    {
-        var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            await File.WriteAllTextAsync(temporary, value, cancellationToken).ConfigureAwait(false);
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporary)) File.Delete(temporary);
-        }
     }
 }

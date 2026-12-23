@@ -28,16 +28,14 @@ public sealed class ProcessingHookTests
         var settings = AppSettings.CreateDefault(root);
         settings.RecordingsDirectory = root;
         settings.Transcription.Enabled = false;
-        settings.Analytics = false;
         settings.OnStop = new CommandHook
         {
             Executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"),
             Arguments = ["-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script))],
         };
         using var http = new HttpClient();
-        await using var analytics = new AnalyticsService(root, () => settings, () => false, http);
         var processor = new ProcessingCoordinator(() => settings, () => true,
-            new SecretStore(), new ModelManager(root, http), http, analytics);
+            new SecretStore(), TestSpeech.Models(root, http, ready: false), http, new TestSpeech.Unused());
         var completed = new ConcurrentDictionary<string, bool>();
         var bothDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var repeated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -98,16 +96,16 @@ public sealed class ProcessingHookTests
         var root = Path.Combine(Path.GetTempPath(), "kritzel-export-tests", Guid.NewGuid().ToString("N"));
         var recordings = Path.Combine(root, "recordings");
         var team = Path.Combine(root, "Beispiel GmbH", "Team - Protokolle");
-        var session = Path.Combine(recordings, "2026.11.09-0901 Team- und Projekt-Wochenstart");
+        var session = Path.Combine(recordings, "2026.11.09-0901 Team- und Projekt-Wochenplanung");
         Directory.CreateDirectory(session);
         var started = new DateTimeOffset(2026, 11, 9, 9, 1, 19, TimeSpan.FromHours(1));
         await File.WriteAllTextAsync(Path.Combine(session, "meta.json"), JsonSerializer.Serialize(new
         {
-            started, ended = started.AddMinutes(21), duration_seconds = 1256, title = "Team- und Projekt-Wochenstart", trigger = "mic-activity",
+            started, ended = started.AddMinutes(21), duration_seconds = 1256, title = "Team- und Projekt-Wochenplanung", trigger = "mic-activity",
         }));
         await File.WriteAllTextAsync(Path.Combine(session, "transcript.json"),
             """{"engine":"parakeet","model":"parakeet","created_at":"2026-11-09T08:30:18Z","segments":[{"start_ms":0,"end_ms":2000,"text":"Guten Morgen.","speaker":"me"}]}""");
-        const string transcript = "# Team- und Projekt-Wochenstart\n\nengine: parakeet (parakeet)\n\n**[0:00] ich:** Guten Morgen.\n";
+        const string transcript = "# Team- und Projekt-Wochenplanung\n\nengine: parakeet (parakeet)\n\n**[0:00] ich:** Guten Morgen.\n";
         await File.WriteAllTextAsync(Path.Combine(session, "transcript.md"), transcript);
 
         var settings = AppSettings.CreateDefault(root);
@@ -117,8 +115,7 @@ public sealed class ProcessingHookTests
         // The folder does not exist yet, as a library not synced before would not.
         settings.Export.Folder = team;
         using var http = new HttpClient();
-        await using var analytics = new AnalyticsService(root, () => settings, () => false, http);
-        var processor = new ProcessingCoordinator(() => settings, () => true, new SecretStore(), new ModelManager(root, http), http, analytics);
+        var processor = new ProcessingCoordinator(() => settings, () => true, new SecretStore(), TestSpeech.Models(root, http, ready: false), http, new TestSpeech.Unused());
         var completions = 0;
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         processor.StatusChanged += (_, status) =>
@@ -130,7 +127,7 @@ public sealed class ProcessingHookTests
             processor.Start();
             await done.Task.WaitAsync(TimeSpan.FromSeconds(20));
             var filed = Assert.Single(Directory.GetFiles(team));
-            Assert.Equal($"{started.LocalDateTime:yyyy-MM-dd HHmm} Team- und Projekt-Wochenstart.md", Path.GetFileName(filed));
+            Assert.Equal($"{started.LocalDateTime:yyyy-MM-dd HHmm} Team- und Projekt-Wochenplanung.md", Path.GetFileName(filed));
             Assert.Equal(transcript, await File.ReadAllTextAsync(filed));
 
             // Processed again, a meeting is not filed twice.
@@ -175,8 +172,7 @@ public sealed class ProcessingHookTests
         settings.Export.Folder = transcripts;
         settings.Export.SummaryFolder = summaries;
         using var http = new HttpClient();
-        await using var analytics = new AnalyticsService(root, () => settings, () => false, http);
-        var processor = new ProcessingCoordinator(() => settings, () => true, new SecretStore(), new ModelManager(root, http), http, analytics);
+        var processor = new ProcessingCoordinator(() => settings, () => true, new SecretStore(), TestSpeech.Models(root, http, ready: false), http, new TestSpeech.Unused());
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         processor.StatusChanged += (_, status) => { if (status.Stage == "complete") done.TrySetResult(); };
         try

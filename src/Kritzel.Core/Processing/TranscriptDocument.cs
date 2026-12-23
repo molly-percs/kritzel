@@ -35,9 +35,9 @@ public static class TranscriptWriter
     {
         Directory.CreateDirectory(directory);
         var markdown = RenderMarkdown(title, transcript, speakerNames, attendees);
-        await WriteAtomicallyAsync(Path.Combine(directory, "transcript.md"), markdown, cancellationToken)
+        await AtomicFiles.WriteTextAsync(Path.Combine(directory, "transcript.md"), markdown, cancellationToken)
             .ConfigureAwait(false);
-        await WriteAtomicallyAsync(
+        await AtomicFiles.WriteTextAsync(
                 Path.Combine(directory, "transcript.json"),
                 JsonSerializer.Serialize(transcript, JsonOptions),
                 cancellationToken)
@@ -77,19 +77,5 @@ public static class TranscriptWriter
                 .AppendLine(segment.Text.Trim()).AppendLine();
         }
         return result.ToString();
-    }
-
-    private static async Task WriteAtomicallyAsync(string path, string contents, CancellationToken cancellationToken)
-    {
-        var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            await File.WriteAllTextAsync(temporary, contents, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporary)) File.Delete(temporary);
-        }
     }
 }

@@ -18,27 +18,26 @@ public static class EngineResolver
     /// choice when somebody asked to re-transcribe it with a particular engine,
     /// and the setting otherwise: a queue draining in the background never
     /// substitutes its own engine for the one a session asked for. A named cloud
-    /// engine never falls back to this computer's model and a named local model
-    /// never uploads; only <c>auto</c> has both.
+    /// engine never falls back to this computer and the local one never uploads,
+    /// only <c>auto</c> has both.
     /// </summary>
     public static EnginePlan Plan(
         string engine,
         string cloudProvider,
-        string localEngine,
         Func<string, bool> hasKey,
         Func<string, bool> localReady)
     {
         if (TranscriptionSettings.CloudEngines.Contains(engine))
             return hasKey(engine) ? new(engine, null, null) : new(null, null, MissingKey(engine));
         if (TranscriptionSettings.LocalEngines.Contains(engine))
-            return localReady(engine) ? new(null, engine, null) : new(null, null, MissingModel(engine));
+            return localReady(engine) ? new(null, engine, null) : new(null, null, MissingModel);
 
         var cloud = hasKey(cloudProvider) ? cloudProvider : null;
-        var local = localReady(localEngine) ? localEngine : null;
+        var local = localReady(TranscriptionSettings.OnThisComputer) ? TranscriptionSettings.OnThisComputer : null;
         return cloud is null && local is null
             ? new(null, null, Localization.Localized.T(
-                "Add a cloud key or download a local model in Settings.",
-                "Füge in den Einstellungen einen Cloud-Schlüssel hinzu oder lade ein lokales Modell herunter."))
+                "Settings needs a speech model or a cloud key",
+                "In den Einstellungen fehlt noch das Sprachmodell oder ein Cloud-Schlüssel"))
             : new(cloud, local, null);
     }
 
@@ -48,18 +47,16 @@ public static class EngineResolver
         "openai" => "OpenAI",
         "elevenlabs" => "ElevenLabs",
         "parakeet" => "Parakeet v3",
-        "whisper" => "Whisper large-v3-turbo",
-        "gigaam" => "GigaAM v3",
         _ => engine,
     };
 
     private static string MissingKey(string engine) => Localization.Localized.T(
-        $"{DisplayName(engine)} needs a key — add it in Settings.",
-        $"{DisplayName(engine)} braucht einen Schlüssel — füge ihn in den Einstellungen hinzu.");
+        $"{DisplayName(engine)} needs a key from Settings",
+        $"{DisplayName(engine)} braucht einen Schlüssel aus den Einstellungen");
 
-    private static string MissingModel(string engine) => Localization.Localized.T(
-        $"{DisplayName(engine)} isn't downloaded — download it in Settings.",
-        $"{DisplayName(engine)} ist nicht heruntergeladen — lade es in den Einstellungen herunter.");
+    private static string MissingModel => Localization.Localized.T(
+        "The speech model still has to be downloaded in Settings",
+        "Das Sprachmodell muss noch in den Einstellungen geladen werden");
 }
 
 public static class SpeakerNameValidator
@@ -92,35 +89,5 @@ public static class SummaryChunker
             position += length;
         }
         return chunks;
-    }
-}
-
-public static class TranscriptEchoFilter
-{
-    public static IReadOnlyList<TranscriptSegment> Filter(IReadOnlyList<TranscriptSegment> segments)
-    {
-        var result = new List<TranscriptSegment>();
-        foreach (var segment in segments)
-        {
-            if (segment.Speaker?.Equals("me", StringComparison.OrdinalIgnoreCase) == true &&
-                segments.Any(other => other.Speaker?.StartsWith("them", StringComparison.OrdinalIgnoreCase) == true &&
-                    Overlaps(segment, other) && SameWords(segment.Text, other.Text)))
-                continue;
-            result.Add(segment);
-        }
-        return result;
-    }
-
-    private static bool Overlaps(TranscriptSegment left, TranscriptSegment right) =>
-        Math.Max(left.StartMs, right.StartMs) <= Math.Min(left.EndMs, right.EndMs) + 500;
-
-    private static bool SameWords(string left, string right)
-    {
-        static string Normalize(string value) => new(value.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
-        var a = Normalize(left);
-        var b = Normalize(right);
-        if (a.Length < 6 || b.Length < 6) return false;
-        return a == b || (Math.Min(a.Length, b.Length) >= Math.Max(a.Length, b.Length) * 0.8 &&
-                          (a.Contains(b, StringComparison.Ordinal) || b.Contains(a, StringComparison.Ordinal)));
     }
 }

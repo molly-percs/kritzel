@@ -3,6 +3,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Kritzel.App.Speech;
 using Velopack;
 using static Kritzel.Core.Localization.Localized;
 
@@ -30,9 +31,9 @@ public partial class App : System.Windows.Application
     private static void Main()
     {
         var arguments = Environment.GetCommandLineArgs()[1..];
-        if (arguments.Length == 5 && arguments[0] == "--live-worker")
+        if (SpeechWorker.Run(arguments) is { } code)
         {
-            Environment.ExitCode = LiveSpeechWorker.Main(arguments);
+            Environment.ExitCode = code;
             return;
         }
         // An update replaces current\kritzel.exe under the same path, and Explorer

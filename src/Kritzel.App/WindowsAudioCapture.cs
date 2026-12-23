@@ -3,25 +3,15 @@ using System.IO;
 using System.Runtime.InteropServices;
 using Kritzel.Core.Recording;
 using Kritzel.Core.Sessions;
+using Kritzel.App.Speech;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
 namespace Kritzel.App;
 
-public delegate void LiveAudioHandler(bool microphone, ReadOnlySpan<byte> data, WaveFormat format, bool silent, long offsetMs);
-
-public interface ILiveAudioSource
-{
-    bool IsRunning { get; }
-    long ElapsedMs { get; }
-    event LiveAudioHandler? LiveAudioAvailable;
-    event EventHandler? CaptureStarted;
-    Func<Task>? LiveStopping { get; set; }
-}
-
 /// <summary>
 /// The microphone and the call, captured by WASAPI into crash-tolerant WAV
-/// files. Live recognition receives packets independently of the durable files.
+/// files, from which the call is also transcribed while it runs.
 /// </summary>
 /// <remarks>
 /// The call side is recorded twice: once from the call app's own processes
@@ -32,7 +22,7 @@ public interface ILiveAudioSource
 /// out of the speakers; the second recording is what the transcript falls back
 /// to then, chosen by <see cref="CallTrackChoice"/> when the recording stops.
 /// </remarks>
-public sealed class WindowsAudioCapture : IAudioCapture, ILiveAudioSource
+public sealed class WindowsAudioCapture : IAudioCapture, ICallTracks
 {
     private readonly Lock watchGate = new();
     private WasapiRecorder? microphone;
@@ -54,10 +44,7 @@ public sealed class WindowsAudioCapture : IAudioCapture, ILiveAudioSource
     private volatile bool callFromEndpoints;
 
     public bool IsRunning => running;
-    public long ElapsedMs => (TrackWriter.Now100ns() - startedAt100ns) / 10_000;
-    public event LiveAudioHandler? LiveAudioAvailable;
     public event EventHandler? CaptureStarted;
-    public Func<Task>? LiveStopping { get; set; }
 
     /// <summary>A track stopped delivering audio because its device went away; the recording carries on with the other.</summary>
     public event EventHandler<string>? TrackLost;
@@ -129,7 +116,6 @@ public sealed class WindowsAudioCapture : IAudioCapture, ILiveAudioSource
             }
 
             endpoints = new EndpointLoopbacks(session.Directory, startedAt100ns, processFamily, () => paused);
-            endpoints.DataAvailable += OnEndpointData;
             endpoints.Refresh();
             if (system is null && endpoints.Count == 0)
                 throw new InvalidOperationException(appFailure ?? "No output device could be recorded.");
@@ -161,12 +147,14 @@ public sealed class WindowsAudioCapture : IAudioCapture, ILiveAudioSource
         try
         {
             if (!running || endpoints is not { } loopbacks || watch is null) return;
+            microphoneTrack?.CatchUp();
+            systemTrack?.CatchUp();
+            loopbacks.CatchUp();
             if (++ticks % 2 == 0) loopbacks.Refresh();
             var now = TrackWriter.Now100ns();
             var appLevels = systemTrack?.Levels ?? TrackLevels.Silent;
             var change = watch.Update(now, appLevels, microphoneTrack?.Levels ?? TrackLevels.Silent, loopbacks.Combined());
             callFromEndpoints = watch.UsingEndpoints;
-            loopbacks.ForwardLive = watch.UsingEndpoints;
             if (change is null) return;
             var at = (now - startedAt100ns) / 10_000_000;
             switches.Add(new { at_seconds = at, to = watch.UsingEndpoints ? "endpoints" : "app", why = change });
@@ -179,6 +167,25 @@ public sealed class WindowsAudioCapture : IAudioCapture, ILiveAudioSource
         finally
         {
             watchGate.Exit();
+        }
+    }
+
+    /// <summary>
+    /// The files to transcribe from while the call runs. The call side is chosen
+    /// as it will be at the end, from what has been heard so far; when that
+    /// changes on the way, its transcript starts over by itself.
+    /// </summary>
+    public (string Directory, IReadOnlyList<string> Microphone, IReadOnlyList<string> Call)? CallTracks()
+    {
+        lock (watchGate)
+        {
+            if (!running || session is not { } current || endpoints is not { } loopbacks) return null;
+            var devices = loopbacks.Tracks();
+            var decision = CallTrackChoice.Choose(systemTrack?.Levels, devices.Select(item => item.Track).ToList(), wholeSystem);
+            IReadOnlyList<string> call = decision.UseEndpoints
+                ? devices.Where(item => decision.Mixed.Contains(item.Track.Name)).Select(item => item.Path).ToList()
+                : systemTrack is null ? [] : [current.SystemTrack];
+            return (current.Directory, microphoneTrack is null ? [] : [current.MicrophoneTrack], call);
         }
     }
 
@@ -269,8 +276,6 @@ public sealed class WindowsAudioCapture : IAudioCapture, ILiveAudioSource
         var silent = paused || flags.HasFlag(AudioClientBufferFlags.Silent);
         var invalidTime = flags.HasFlag(AudioClientBufferFlags.TimestampError);
         microphoneTrack?.Write(buffer, silent, qpcPosition, invalidTime);
-        if (microphone is not null) LiveAudioAvailable?.Invoke(true, buffer, microphone.WaveFormat, silent,
-            ((qpcPosition > 0 && !invalidTime ? qpcPosition : TrackWriter.Now100ns()) - startedAt100ns) / 10_000);
     }
 
     private void OnSystemData(ReadOnlySpan<byte> buffer, AudioClientBufferFlags flags, long devicePosition, long qpcPosition)
@@ -278,15 +283,7 @@ public sealed class WindowsAudioCapture : IAudioCapture, ILiveAudioSource
         var silent = paused || flags.HasFlag(AudioClientBufferFlags.Silent);
         var invalidTime = flags.HasFlag(AudioClientBufferFlags.TimestampError);
         systemTrack?.Write(buffer, silent, qpcPosition, invalidTime);
-        // While the live check takes the call from the devices, live recognition
-        // hears them instead of the silent app.
-        if (system is not null && !callFromEndpoints) LiveAudioAvailable?.Invoke(false, buffer, system.WaveFormat, silent,
-            ((qpcPosition > 0 && !invalidTime ? qpcPosition : TrackWriter.Now100ns()) - startedAt100ns) / 10_000);
     }
-
-    private void OnEndpointData(ReadOnlySpan<byte> buffer, WaveFormat format, bool silent, long qpcPosition, bool invalidTime) =>
-        LiveAudioAvailable?.Invoke(false, buffer, format, silent,
-            ((qpcPosition > 0 && !invalidTime ? qpcPosition : TrackWriter.Now100ns()) - startedAt100ns) / 10_000);
 
     /// <summary>
     /// The process whose sound is the other side of the call: one of the call
@@ -368,7 +365,6 @@ public sealed class WindowsAudioCapture : IAudioCapture, ILiveAudioSource
         watchTimer = null;
         // A tick under way finishes before the loopbacks it uses go.
         lock (watchGate) { }
-        if (LiveStopping is { } stopLive) await stopLive().ConfigureAwait(false);
         if (microphone is not null)
         {
             microphone.DataAvailable -= OnMicrophoneData;
@@ -381,7 +377,6 @@ public sealed class WindowsAudioCapture : IAudioCapture, ILiveAudioSource
         }
         if (endpoints is not null)
         {
-            endpoints.DataAvailable -= OnEndpointData;
             await endpoints.DisposeAsync();
         }
         microphoneTrack?.Dispose();
@@ -440,6 +435,7 @@ internal sealed class TrackWriter : IDisposable
     private readonly Task drain;
     private long framesWritten;
     private long lastFlush100ns;
+    private bool closed;
     private readonly LevelMeter? meter;
 
     private readonly record struct Packet(byte[] Data, int Length, bool Silent, long At100ns);
@@ -563,6 +559,36 @@ internal sealed class TrackWriter : IDisposable
         }
     }
 
+    /// <summary>How long a packet may take from the device to here; what is older and missing was silence.</summary>
+    private static readonly long Patience100ns = TimeSpan.FromSeconds(2).Ticks;
+
+    /// <summary>
+    /// Writes the silence a device does not send packets for, up to two seconds
+    /// ago, so that both files of a running call grow alike and can be
+    /// transcribed while they do.
+    /// </summary>
+    public void CatchUp()
+    {
+        // Packets still waiting come first; they fill their own gaps.
+        if (packets.Reader.TryPeek(out _)) return;
+        lock (gate)
+        {
+            if (closed) return;
+            var now = Now100ns();
+            var missing = (now - Patience100ns - origin100ns) * format.SampleRate / 10_000_000 - framesWritten;
+            if (missing < format.SampleRate) return;
+            try
+            {
+                WriteSilence(missing * format.BlockAlign);
+                writer.Flush();
+            }
+            catch (IOException) { return; }
+            meter?.AddSilence(missing);
+            framesWritten += missing;
+            lastFlush100ns = now;
+        }
+    }
+
     private void WriteSilence(long bytes)
     {
         while (bytes > 0)
@@ -579,6 +605,7 @@ internal sealed class TrackWriter : IDisposable
         drain.Wait(TimeSpan.FromSeconds(30));
         lock (gate)
         {
+            closed = true;
             writer.Dispose();
         }
     }

@@ -1,4 +1,3 @@
-using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -15,8 +14,7 @@ public sealed class ClickCheckBoxThemeTests
     [Fact]
     public void Status_checkbox_labels_follow_native_light_dark_and_live_theme_changes()
     {
-        Exception? failure = null;
-        var thread = new Thread(() =>
+        WindowThread.Run(() =>
         {
             Window? window = null;
             try
@@ -47,12 +45,7 @@ public sealed class ClickCheckBoxThemeTests
                     }
                 }
             }
-            catch (Exception exception) { failure = exception; }
             finally { window?.Close(); }
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "Native checkbox theme check did not finish.");
-        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 }

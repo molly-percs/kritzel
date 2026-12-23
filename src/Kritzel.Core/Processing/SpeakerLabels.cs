@@ -1,7 +1,7 @@
 namespace Kritzel.Core.Processing;
 
 /// <summary>
-/// The speaker labels a transcript carries, in the macOS vocabulary: <c>me</c>
+/// The speaker labels a transcript carries: <c>me</c>
 /// for the microphone, <c>them</c> for the call, and a letter after either when
 /// diarization heard more than one voice on that side — "them A", "them B". A
 /// side with one voice keeps the bare word: "them" beats "them A" when there is

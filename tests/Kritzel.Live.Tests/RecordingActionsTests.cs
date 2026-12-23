@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Runtime.ExceptionServices;
 using System.Windows.Controls;
 using Kritzel.App;
 using Kritzel.Core.Configuration;
@@ -12,7 +11,7 @@ namespace Kritzel.Live.Tests;
 public sealed class RecordingActionsTests
 {
     [Fact]
-    public void A_recording_without_audio_explains_disabled_audio_actions_in_its_details() => OnSta(() =>
+    public void A_recording_without_audio_explains_disabled_audio_actions_in_its_details() => WindowThread.Run(() =>
     {
         WithWindow((window, root) =>
         {
@@ -25,7 +24,7 @@ public sealed class RecordingActionsTests
     });
 
     [Fact]
-    public void Selecting_an_idle_completed_recording_enables_its_audio_actions_while_another_is_busy() => OnSta(() =>
+    public void Selecting_an_idle_completed_recording_enables_its_audio_actions_while_another_is_busy() => WindowThread.Run(() =>
     {
         WithWindow((window, root) =>
         {
@@ -79,15 +78,5 @@ public sealed class RecordingActionsTests
             runtime.DisposeAsync().AsTask().GetAwaiter().GetResult();
             Directory.Delete(root, true);
         }
-    }
-
-    private static void OnSta(Action test)
-    {
-        Exception? error = null;
-        var thread = new Thread(() => { try { test(); } catch (Exception exception) { error = exception; } });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(20)), "The recordings UI test did not finish.");
-        if (error is not null) ExceptionDispatchInfo.Capture(error).Throw();
     }
 }

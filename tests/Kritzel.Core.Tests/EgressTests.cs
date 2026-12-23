@@ -69,15 +69,6 @@ public sealed class EgressTests
     {
         Assert.Equal(acceptable, KeyRouting.AcceptableServer(url));
     }
-
-    [Fact]
-    public void Every_server_setting_is_one_the_notes_page_can_edit()
-    {
-        var notes = SettingsSchema.NotesSections.SelectMany(section => section.Entries).Select(entry => entry.Path).ToHashSet();
-        Assert.Equal(["summary.ollama_base_url", "summary.openai_base_url"], KeyRouting.ServerSettings.Order());
-        Assert.All(KeyRouting.ServerSettings, path => Assert.Contains(path, notes));
-        Assert.All(KeyRouting.ServerSettings, path => Assert.NotEqual(SettingPlace.FileOnly, SettingsSchema.Find(path)!.Place));
-    }
 }
 
 public sealed class CliArgumentsTests

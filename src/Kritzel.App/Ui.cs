@@ -9,15 +9,13 @@ using CheckBox = System.Windows.Controls.CheckBox;
 using HorizontalAlignment = System.Windows.HorizontalAlignment;
 using Orientation = System.Windows.Controls.Orientation;
 using PasswordBox = System.Windows.Controls.PasswordBox;
-using RadioButton = System.Windows.Controls.RadioButton;
 using TextBox = System.Windows.Controls.TextBox;
 using static Kritzel.Core.Localization.Localized;
 
 namespace Kritzel.App;
 
 /// <summary>
-/// The parts every kritzel window is built from, in the macOS app's arrangement: a
-/// section is a heading over a glass card; a card holds rows divided by hairlines;
+/// The parts every kritzel window is built from: a section is a heading over a glass card; a card holds rows divided by hairlines;
 /// a row is an optional control on the left, a title with a line of detail, and
 /// whatever sits on the right. One set of measurements, so no two rows that
 /// ought to match come out a few pixels apart.
@@ -27,7 +25,6 @@ internal static class Ui
     public const double Gutter = 24;
     public const double SectionGap = 28;
     public const double HeaderGap = 8;
-    public const double CardGap = 10;
     /// <summary>A switch's width plus its gap: what options under a switched row are indented by.</summary>
     public const double Indent = 56;
 
@@ -84,51 +81,13 @@ internal static class Ui
         return toggle;
     }
 
-    /// <summary>A section: a heading, optionally with a switch before it, over its content.</summary>
-    public static FrameworkElement Section(string title, UIElement content, CheckBox? leading = null)
+    /// <summary>A section: a heading over its content.</summary>
+    public static FrameworkElement Section(string title, UIElement content)
     {
         var stack = new StackPanel { Margin = new Thickness(0, 0, 0, SectionGap) };
-        if (leading is null) stack.Children.Add(Heading(title));
-        else
-        {
-            var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, HeaderGap) };
-            leading.Margin = new Thickness(0, 0, 12, 0);
-            header.Children.Add(leading);
-            var heading = Heading(title);
-            heading.Margin = new Thickness(0);
-            heading.VerticalAlignment = VerticalAlignment.Center;
-            header.Children.Add(heading);
-            stack.Children.Add(header);
-        }
+        stack.Children.Add(Heading(title));
         stack.Children.Add(content);
         return stack;
-    }
-
-    /// <summary>
-    /// A part of a page that stays folded until asked for: a heading, a line
-    /// under it only when the heading alone does not say enough, and the content
-    /// below once opened. The settings almost nobody needs go here, so the page
-    /// reads as the few that matter and the rest are still one click away rather
-    /// than in a file.
-    /// </summary>
-    public static Expander Disclosure(string title, string? detail, UIElement content)
-    {
-        var heading = Heading(title);
-        heading.Margin = new Thickness(0);
-        var header = new StackPanel { Margin = new Thickness(0, 2, 0, 2) };
-        header.Children.Add(heading);
-        if (detail is not null) header.Children.Add(Detail(detail));
-        var expander = new Expander
-        {
-            Header = header,
-            Content = content,
-            IsExpanded = false,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Margin = new Thickness(0, 0, 0, SectionGap),
-        };
-        System.Windows.Automation.AutomationProperties.SetName(expander, title);
-        return expander;
     }
 
     /// <summary>
@@ -147,18 +106,6 @@ internal static class Ui
         var box = new GlassCard { Child = stack };
         box.SetResourceReference(FrameworkElement.StyleProperty, "Card");
         return box;
-    }
-
-    public static StackPanel Group(double spacing, params UIElement[] items)
-    {
-        var stack = new StackPanel();
-        for (var index = 0; index < items.Length; index++)
-        {
-            if (items[index] is FrameworkElement element && index > 0)
-                element.Margin = new Thickness(element.Margin.Left, element.Margin.Top + spacing, element.Margin.Right, element.Margin.Bottom);
-            stack.Children.Add(items[index]);
-        }
-        return stack;
     }
 
     /// <summary>
@@ -216,107 +163,6 @@ internal static class Ui
         Width = 40,
         TextAlignment = TextAlignment.Center,
     }.Brush(TextBlock.ForegroundProperty, Secondary);
-
-    /// <summary>
-    /// A small info symbol after a label that shows a setting's longer
-    /// explanation: on hover, as any tooltip, and on a click or a key press for
-    /// people who do not hover or cannot.
-    /// </summary>
-    public static Button Info(string details)
-    {
-        TextBlock Words() => new() { Text = details, TextWrapping = TextWrapping.Wrap, MaxWidth = 320, FontSize = 12 };
-        // The hover tooltip and the click popup are two elements: a ToolTip set as
-        // a control's ToolTip refuses StaysOpen=false, and clicking the symbol
-        // ended in an error dialog instead of the explanation.
-        var tip = new System.Windows.Controls.ToolTip { Content = Words() };
-        var card = new Border { Child = Words(), Padding = new Thickness(10, 8, 10, 8), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1) };
-        card.SetResourceReference(Border.BackgroundProperty, Brand.WindowBackground);
-        card.SetResourceReference(Border.BorderBrushProperty, Brand.SurfaceStroke);
-        card.SetResourceReference(TextBlock.ForegroundProperty, Primary);
-        var popup = new System.Windows.Controls.Primitives.Popup { Child = card, StaysOpen = false, AllowsTransparency = true, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-        var button = new Button
-        {
-            Content = new TextBlock
-            {
-                Text = "",
-                FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                FontSize = 16,
-            }.Brush(TextBlock.ForegroundProperty, Secondary),
-            Background = System.Windows.Media.Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(4, 2, 4, 2),
-            MinWidth = 0,
-            MinHeight = 0,
-            VerticalAlignment = VerticalAlignment.Center,
-            Cursor = Cursors.Hand,
-            ToolTip = tip,
-        };
-        ToolTipService.SetInitialShowDelay(button, 200);
-        ToolTipService.SetShowDuration(button, int.MaxValue);
-        System.Windows.Automation.AutomationProperties.SetName(button, T("More about this", "Mehr dazu"));
-        System.Windows.Automation.AutomationProperties.SetHelpText(button, details);
-        button.Click += (_, _) =>
-        {
-            tip.IsOpen = false;
-            popup.PlacementTarget = button;
-            popup.IsOpen = !popup.IsOpen;
-        };
-        return button;
-    }
-
-    /// <summary>A label with its info symbol after it, or the bare label when there is nothing more to say.</summary>
-    public static FrameworkElement Labelled(TextBlock label, string? details)
-    {
-        if (details is null) return label;
-        var line = new StackPanel { Orientation = Orientation.Horizontal };
-        label.VerticalAlignment = VerticalAlignment.Center;
-        line.Children.Add(label);
-        var info = Info(details);
-        // Overhanging above and below so the symbol never makes the line taller
-        // than the bare label and two labels side by side stay level.
-        info.Margin = new Thickness(4, -6, 0, -6);
-        line.Children.Add(info);
-        return line;
-    }
-
-    /// <remarks>
-    /// The title and description sit at the top and everything else at the
-    /// bottom, so cards side by side — all as tall as the tallest — line their
-    /// buttons and statuses up whatever length their descriptions are.
-    /// </remarks>
-    public static RadioButton Card(string id, string title, string detail, params UIElement[] accessories)
-    {
-        var content = new DockPanel { LastChildFill = true };
-        var bottom = new StackPanel();
-        foreach (var accessory in accessories)
-        {
-            if (accessory is FrameworkElement element) element.Margin = new Thickness(0, 6, 0, 0);
-            bottom.Children.Add(accessory);
-        }
-        DockPanel.SetDock(bottom, Dock.Bottom);
-        content.Children.Add(bottom);
-        var top = new StackPanel();
-        top.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap }
-            .Brush(TextBlock.ForegroundProperty, Primary));
-        top.Children.Add(Detail(detail));
-        content.Children.Add(top);
-        var card = new ClickRadioButton { Tag = id, Content = content };
-        card.SetResourceReference(FrameworkElement.StyleProperty, "ChoiceCard");
-        System.Windows.Automation.AutomationProperties.SetName(card, title);
-        return card;
-    }
-
-    /// <summary>Cards side by side, all as tall as the tallest.</summary>
-    public static UniformGrid Cards(params RadioButton[] cards)
-    {
-        var grid = new UniformGrid { Rows = 1, Columns = cards.Length };
-        for (var index = 0; index < cards.Length; index++)
-        {
-            cards[index].Margin = new Thickness(index == 0 ? 0 : CardGap / 2, 0, index == cards.Length - 1 ? 0 : CardGap / 2, 0);
-            grid.Children.Add(cards[index]);
-        }
-        return grid;
-    }
 
     public static TextBlock Link(string text, string url)
     {

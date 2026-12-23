@@ -12,8 +12,8 @@ namespace Kritzel.App;
 /// ends, never in the middle of a meeting.
 /// </summary>
 /// <remarks>
-/// The request names nothing but the repository, and the switch under Advanced
-/// ends it.
+/// The request names nothing but the repository, and a switch in
+/// the settings ends it.
 /// </remarks>
 internal sealed class UpdateService : IDisposable
 {

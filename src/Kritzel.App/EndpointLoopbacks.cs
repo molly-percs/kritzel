@@ -6,8 +6,6 @@ using NAudio.Wave;
 
 namespace Kritzel.App;
 
-internal delegate void EndpointAudioHandler(ReadOnlySpan<byte> data, WaveFormat format, bool silent, long qpcPosition, bool invalidTime);
-
 /// <summary>
 /// A loopback of every output device the call could be heard on, each into a
 /// file of its own beside the call app's track: the default device for media,
@@ -40,14 +38,7 @@ internal sealed class EndpointLoopbacks(string directory, long origin100ns, stri
     private readonly Lock gate = new();
     private readonly List<Track> tracks = [];
     private MMDeviceEnumerator? devices;
-    private volatile Track? live;
     private bool disposed;
-
-    /// <summary>Packets of the device that live recognition hears while <see cref="ForwardLive"/> is set.</summary>
-    public event EndpointAudioHandler? DataAvailable;
-
-    /// <summary>Set by the live check while the call is taken from the devices rather than the app.</summary>
-    public bool ForwardLive { get; set; }
 
     public int Count
     {
@@ -93,7 +84,6 @@ internal sealed class EndpointLoopbacks(string directory, long origin100ns, stri
                 current ??= TryStart(id, name);
                 if (current is not null) current.Roles.UnionWith(roles);
             }
-            ChooseLive();
         }
     }
 
@@ -108,13 +98,11 @@ internal sealed class EndpointLoopbacks(string directory, long origin100ns, stri
             var trackName = $"endpoint-{tracks.Count + 1}";
             var writer = new TrackWriter(Path.Combine(directory, trackName + ".wav"), recorder.WaveFormat, origin100ns);
             var track = new Track(trackName, id, name ?? SafeName(device), device, recorder, writer);
-            var format = recorder.WaveFormat;
             recorder.DataAvailable += (buffer, flags, _, qpc) =>
             {
                 var silent = paused() || flags.HasFlag(AudioClientBufferFlags.Silent);
                 var invalidTime = flags.HasFlag(AudioClientBufferFlags.TimestampError);
                 writer.Write(buffer, silent, qpc, invalidTime);
-                if (ForwardLive && ReferenceEquals(live, track)) DataAvailable?.Invoke(buffer, format, silent, qpc, invalidTime);
             };
             // A device pulled out ends its track; the next look starts a new one
             // if it comes back.
@@ -132,17 +120,20 @@ internal sealed class EndpointLoopbacks(string directory, long origin100ns, stri
         }
     }
 
-    /// <summary>The device live recognition hears: the one with the most recent sound, among those of the call app first.</summary>
-    private void ChooseLive()
-    {
-        var preferred = Preferred(tracks.Select(track => (track, levels: track.Writer.Levels)).ToList());
-        live = preferred.OrderByDescending(item => item.levels.LastActive100ns).Select(item => item.track).FirstOrDefault();
-    }
-
     private static List<(Track track, TrackLevels levels)> Preferred(List<(Track track, TrackLevels levels)> all)
     {
         var call = all.Where(item => item.track.Roles.Contains("call app")).ToList();
         return call.Count > 0 ? call : all;
+    }
+
+    /// <summary>Has every file grow through the silence, see <see cref="TrackWriter.CatchUp"/>.</summary>
+    public void CatchUp()
+    {
+        lock (gate)
+        {
+            if (disposed) return;
+            foreach (var track in tracks) track.Writer.CatchUp();
+        }
     }
 
     /// <summary>

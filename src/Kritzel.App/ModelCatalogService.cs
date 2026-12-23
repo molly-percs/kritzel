@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
+using Kritzel.Core;
 using Kritzel.Core.Configuration;
 using Kritzel.Core.Processing;
 using static Kritzel.Core.Localization.Localized;
@@ -176,9 +177,7 @@ public sealed class ModelCatalogService(HttpClient http, SecretStore secrets, st
             try
             {
                 Directory.CreateDirectory(dataDirectory);
-                var temporary = SavedPath + ".tmp";
-                File.WriteAllText(temporary, JsonSerializer.Serialize(saved, AtomicFiles.JsonOptions));
-                File.Move(temporary, SavedPath, overwrite: true);
+                AtomicFiles.Write(SavedPath, JsonSerializer.Serialize(saved, AtomicFiles.JsonOptions));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -187,25 +186,4 @@ public sealed class ModelCatalogService(HttpClient http, SecretStore secrets, st
         }
     }
 
-    /// <summary>One plain sentence on where the list in a dropdown came from.</summary>
-    public static string Describe(string service, ModelList list) => list.Source switch
-    {
-        ModelListSource.Live => service switch
-        {
-            "claude-cli" or "anthropic-api" => T("Current list from Anthropic", "Aktuelle Liste von Anthropic"),
-            "ollama" => T("The models installed in your Ollama", "Die in deinem Ollama installierten Modelle"),
-            "codex-cli" => T("Current list from OpenAI", "Aktuelle Liste von OpenAI"),
-            _ => T("Current list from the server", "Aktuelle Liste vom Server"),
-        },
-        ModelListSource.Saved => T($"List saved on {list.FetchedAt:d} for times without a connection",
-            $"Gespeicherte Liste vom {list.FetchedAt:d} für Zeiten ohne Verbindung"),
-        ModelListSource.CommandLine => T("Claude Code resolves Sonnet, Opus and Haiku to the newest model itself and a key in kritzel brings Anthropic’s full list",
-            "Claude Code löst Sonnet, Opus und Haiku selbst zum neuesten Modell auf und ein Schlüssel in kritzel bringt die volle Liste von Anthropic"),
-        _ => service switch
-        {
-            "codex-cli" => T("Codex’s own model and the built-in list", "Das eigene Modell von Codex und die eingebaute Liste"),
-            "ollama" => T("Ollama is offline right now and its models appear once it runs", "Ollama ist gerade offline und seine Modelle erscheinen, sobald es läuft"),
-            _ => T("Built-in list", "Eingebaute Liste"),
-        },
-    };
 }

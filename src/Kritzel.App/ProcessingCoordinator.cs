@@ -4,10 +4,11 @@ using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading.Channels;
-using Kritzel.Core.Analytics;
+using Kritzel.Core;
 using Kritzel.Core.Calendar;
 using Kritzel.Core.Configuration;
 using Kritzel.Core.Processing;
+using Kritzel.App.Speech;
 using static Kritzel.Core.Localization.Localized;
 
 namespace Kritzel.App;
@@ -90,7 +91,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
     private readonly SecretStore secrets;
     private readonly ModelManager models;
     private readonly HttpClient httpClient;
-    private readonly AnalyticsService analytics;
+    private readonly ISpeechService speech;
     private readonly LanguageModels languageModels;
     private readonly Func<string, AppSettings, ITranscriptionEngine>? localEngineFactory;
     private readonly Channel<string> queue = Channel.CreateUnbounded<string>();
@@ -128,13 +129,13 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
     /// </summary>
     public const string CancelledMarker = "transcribe.cancelled";
 
-    public ProcessingCoordinator(
+    internal ProcessingCoordinator(
         Func<AppSettings> settings,
         Func<bool> configReadable,
         SecretStore secrets,
         ModelManager models,
         HttpClient httpClient,
-        AnalyticsService analytics,
+        ISpeechService speech,
         Func<string, AppSettings, ITranscriptionEngine>? localEngineFactory = null)
     {
         this.settings = settings;
@@ -142,7 +143,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         this.secrets = secrets;
         this.models = models;
         this.httpClient = httpClient;
-        this.analytics = analytics;
+        this.speech = speech;
         this.localEngineFactory = localEngineFactory;
         languageModels = new LanguageModels(httpClient, secrets, settings);
     }
@@ -385,8 +386,8 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
     }
 
     /// <summary>
-    /// Stops the transcription of one session — the one being worked on when
-    /// none is named — and kills its transcribe-cli. Nothing is deleted: the
+    /// Stops the transcription of one session, the one being worked on when none
+    /// is named. Nothing is deleted: the
     /// recording stays, the session is marked so the queue does not take it up
     /// again by itself, and Finish resumes it. The sessions after it go on.
     /// </summary>
@@ -427,7 +428,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
     }
 
     private static string CancelledMessage =>
-        T("Transcription cancelled; Finish resumes it", "Transkription abgebrochen; Fertigstellen setzt sie fort");
+        T("Transcription cancelled, Finish resumes it", "Transkription abgebrochen, Fertigstellen setzt sie fort");
 
     /// <summary>
     /// Transcribes a session again, optionally with a particular engine, which is
@@ -443,17 +444,18 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         {
             if (queued.Contains(directory) || !preparing.Add(directory))
                 throw new InvalidOperationException(T(
-                    "This recording is being processed right now; try again when it finishes.",
-                    "Diese Aufnahme wird gerade verarbeitet; versuch es noch einmal, wenn sie fertig ist."));
+                    "This recording is being processed right now, try again when it is done",
+                    "Diese Aufnahme wird gerade verarbeitet, versuch es noch einmal, wenn sie fertig ist"));
         }
         try
         {
             var audio = await LoadAudioAsync(directory, cancellationToken).ConfigureAwait(false);
             if (!audio.HasAudio)
                 throw new InvalidOperationException(T(
-                    "This session's audio was not kept, so there is nothing to transcribe again.",
-                    "Der Ton dieser Aufnahme wurde nicht behalten, es gibt also nichts neu zu transkribieren."));
+                    "The audio of this recording was not kept",
+                    "Der Ton dieser Aufnahme wurde nach dem Transkript gelöscht"));
             ProviderCache.Clear(directory);
+            File.Delete(Path.Combine(directory, CallTranscriber.NotesFile));
             foreach (var file in new[] { "transcribe.failed", "transcribe.deferred", "transcribe.off", CancelledMarker,
                          "speakers.failed", "speakers.deferred", "summary.failed", "summary.deferred" })
                 File.Delete(Path.Combine(directory, file));
@@ -627,7 +629,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         }
 
         var engine = ReadText(directory, "transcribe.engine") ?? current.Transcription.Engine;
-        var plan = EngineResolver.Plan(engine, current.Transcription.Cloud, current.Transcription.LocalEngine,
+        var plan = EngineResolver.Plan(engine, current.Transcription.Cloud,
             provider => !string.IsNullOrWhiteSpace(secrets.Get(provider)), models.IsReady);
         if (!plan.Usable)
         {
@@ -638,7 +640,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         try
         {
             var transcript = await RunPlanAsync(plan, audio, current, cancellationToken).ConfigureAwait(false);
-            if (current.TranscriptEchoFilter && audio.BothSides)
+            if (audio.BothSides)
                 transcript = transcript with { Segments = TranscriptEchoFilter.Filter(transcript.Segments) };
             if (transcript.Segments.All(segment => string.IsNullOrWhiteSpace(segment.Text)))
             {
@@ -668,11 +670,6 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
             File.Delete(Path.Combine(directory, "transcribe.deferred"));
             SessionsChanged?.Invoke(this, EventArgs.Empty);
             WriteLedger(directory, ReadLedger(directory) with { LastError = null });
-            _ = analytics.RecordAsync("transcript_finished", new Dictionary<string, object?>
-            {
-                ["engine"] = transcript.Engine,
-                ["model"] = KnownModel(transcript.Engine, transcript.Model),
-            });
             try
             {
                 await SettleAudioAsync(audio, current.KeepAudio, cancellationToken).ConfigureAwait(false);
@@ -692,19 +689,11 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
             if (failure.Kind != FailureKind.Recording)
             {
                 await DeferAsync(directory, "transcribe.deferred", failure.Message, cancellationToken).ConfigureAwait(false);
-                _ = analytics.RecordAsync("transcript_failed", new Dictionary<string, object?>
-                {
-                    ["engine"] = engine, ["reason"] = Reason(failure), ["outcome"] = "deferred",
-                });
                 if (failure.Kind == FailureKind.Transient) ScheduleRetry(directory, TimeSpan.FromMinutes(2));
                 return false;
             }
             var attempts = ledger.TranscribeAttempts + 1;
             WriteLedger(directory, ReadLedger(directory) with { TranscribeAttempts = attempts, LastError = failure.Message });
-            _ = analytics.RecordAsync("transcript_failed", new Dictionary<string, object?>
-            {
-                ["engine"] = engine, ["reason"] = Reason(failure), ["outcome"] = attempts >= TranscribeAttemptLimit ? "gave_up" : "deferred",
-            });
             if (attempts >= TranscribeAttemptLimit)
             {
                 await GiveUpAsync(directory, failure.Message, cancellationToken).ConfigureAwait(false);
@@ -734,10 +723,6 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
             }
             catch (ProcessingFailure failure) when (plan.Local is not null && failure.Kind != FailureKind.Recording)
             {
-                _ = analytics.RecordAsync("transcript_fallback", new Dictionary<string, object?>
-                {
-                    ["from_engine"] = cloud, ["to_engine"] = plan.Local, ["reason"] = Reason(failure),
-                });
                 await File.AppendAllTextAsync(Path.Combine(audio.Directory, "transcribe.log"),
                     $"{DateTimeOffset.UtcNow:O} {cloud} → {plan.Local}: {failure.Message}{Environment.NewLine}", cancellationToken).ConfigureAwait(false);
             }
@@ -746,10 +731,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         if (engine is not LocalTranscriptionEngine local || progress is null)
             return await engine.TranscribeAsync(audio, cancellationToken).ConfigureAwait(false);
         local.Progress = progress;
-        // Before anything is measured, about a second per second of audio:
-        // the slow end of what a busy laptop takes, so the first chunk creeps
-        // rather than runs ahead and waits.
-        local.SecondsPerUnitGuess = secondsPerUnit.GetValueOrDefault(plan.Local!, 1.0);
+        if (secondsPerUnit.TryGetValue(plan.Local!, out var known)) local.SecondsPerUnitGuess = known;
         var transcript = await local.TranscribeAsync(audio, cancellationToken).ConfigureAwait(false);
         if (progress.MeasuredSecondsPerUnit is { } measured and > 0) secondsPerUnit[plan.Local!] = measured;
         return transcript;
@@ -774,8 +756,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
 
     public ITranscriptionEngine CreateLocal(string model, AppSettings current) =>
         localEngineFactory?.Invoke(model, current)
-        ?? new LocalTranscriptionEngine(models, model, MeetingLanguages.Pin(MeetingLanguages.Expected(current.Transcription.Language)),
-            current.Transcription.PerformanceMode);
+        ?? new LocalTranscriptionEngine(speech);
 
     /// <returns>Whether naming is done, off, or given up on — anything but waiting.</returns>
     private async Task<bool> NameSpeakersAsync(string directory, string title, TranscriptDocument transcript, CancellationToken cancellationToken)
@@ -804,15 +785,12 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
             await TranscriptWriter.WriteAsync(directory, title, transcript, result.Names, cancellationToken, AttendeeFile.ReadIfEnabled(directory, settings())).ConfigureAwait(false);
             File.Delete(Path.Combine(directory, "speakers.deferred"));
             if (result.AskedModel) WriteLedger(directory, ReadLedger(directory) with { NamesAsked = true });
-            if (result.AskedModel)
-                _ = analytics.RecordAsync("speaker_names_finished", new Dictionary<string, object?> { ["backend"] = current.SpeakerNames.Backend });
             return true;
         }
         catch (ProcessingFailure failure)
         {
             return await LanguageModelFailedAsync(directory, "speakers", failure,
-                ledger => ledger.NamesAttempts, (ledger, attempts) => ledger with { NamesAttempts = attempts },
-                "speaker_names_failed", current.SpeakerNames.Backend, cancellationToken).ConfigureAwait(false);
+                ledger => ledger.NamesAttempts, (ledger, attempts) => ledger with { NamesAttempts = attempts }, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -833,19 +811,14 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         try
         {
             var markdown = await File.ReadAllTextAsync(Path.Combine(directory, "transcript.md"), cancellationToken).ConfigureAwait(false);
-            var answer = await new SummaryService(languageModels, settings).GenerateAsync(directory, markdown, cancellationToken).ConfigureAwait(false);
+            await new SummaryService(languageModels, settings).GenerateAsync(directory, markdown, cancellationToken).ConfigureAwait(false);
             File.Delete(Path.Combine(directory, "summary.deferred"));
-            _ = analytics.RecordAsync("summary_finished", new Dictionary<string, object?>
-            {
-                ["backend"] = answer.Backend, ["model"] = answer.Model,
-            });
             return true;
         }
         catch (ProcessingFailure failure)
         {
             return await LanguageModelFailedAsync(directory, "summary", failure,
-                ledger => ledger.SummaryAttempts, (ledger, attempts) => ledger with { SummaryAttempts = attempts },
-                "summary_failed", current.Summary.Backend, cancellationToken).ConfigureAwait(false);
+                ledger => ledger.SummaryAttempts, (ledger, attempts) => ledger with { SummaryAttempts = attempts }, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -856,23 +829,17 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
     private async Task<bool> LanguageModelFailedAsync(
         string directory, string prefix, ProcessingFailure failure,
         Func<ProcessingLedger, int> attemptsOf, Func<ProcessingLedger, int, ProcessingLedger> withAttempts,
-        string analyticsEvent, string backend, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         var ledger = ReadLedger(directory);
         if (failure.Kind == FailureKind.Environmental)
         {
             await DeferAsync(directory, $"{prefix}.deferred", failure.Message, cancellationToken).ConfigureAwait(false);
-            _ = analytics.RecordAsync(analyticsEvent, new Dictionary<string, object?> { ["backend"] = backend, ["reason"] = Reason(failure), ["outcome"] = "deferred" });
             return false;
         }
         var attempts = attemptsOf(ledger) + 1;
         WriteLedger(directory, withAttempts(ledger, attempts) with { LastError = failure.Message });
-        var gaveUp = attempts >= LanguageModelAttemptLimit;
-        _ = analytics.RecordAsync(analyticsEvent, new Dictionary<string, object?>
-        {
-            ["backend"] = backend, ["reason"] = Reason(failure), ["outcome"] = gaveUp ? "gave_up" : "deferred",
-        });
-        if (gaveUp)
+        if (attempts >= LanguageModelAttemptLimit)
         {
             File.Delete(Path.Combine(directory, $"{prefix}.deferred"));
             await AtomicFiles.WriteTextAsync(Path.Combine(directory, $"{prefix}.failed"), failure.Message, cancellationToken).ConfigureAwait(false);
@@ -980,7 +947,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
                     AudioPreprocessor.CreateAlignedStereo16k(audio.Microphone, audio.System, audio.MicrophoneOffsetMs, audio.SystemOffsetMs, temp);
                     AudioPreprocessor.EncodeAac(temp, partial);
                 }, cancellationToken).ConfigureAwait(false);
-                File.Move(partial, archive);
+                AtomicFiles.Replace(partial, archive);
             }
             finally
             {
@@ -988,11 +955,9 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
                 File.Delete(partial);
             }
         }
-        foreach (var name in new[] { "mic.wav", "system.wav", ".archive-mic.wav", ".archive-system.wav" }) File.Delete(Path.Combine(audio.Directory, name));
+        foreach (var name in new[] { "mic.wav", "system.wav", ".archive-mic.wav", ".archive-system.wav", CallTranscriber.NotesFile }) File.Delete(Path.Combine(audio.Directory, name));
         foreach (var path in CallTrackSettler.EndpointFiles(audio.Directory).ToList()) File.Delete(path);
         if (!keep && audio.Single is not null) File.Delete(audio.Single);
-        var live = Path.Combine(audio.Directory, ".live");
-        if (Directory.Exists(live)) Directory.Delete(live, recursive: true);
     }
 
     /// <summary>
@@ -1131,13 +1096,8 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         catch (JsonException) { return new ProcessingLedger(); }
     }
 
-    private static void WriteLedger(string directory, ProcessingLedger ledger)
-    {
-        var path = Path.Combine(directory, "processing.json");
-        var temporary = path + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(ledger, LedgerOptions));
-        File.Move(temporary, path, overwrite: true);
-    }
+    private static void WriteLedger(string directory, ProcessingLedger ledger) =>
+        AtomicFiles.Write(Path.Combine(directory, "processing.json"), JsonSerializer.Serialize(ledger, LedgerOptions));
 
     public static ProcessingLedger Ledger(string directory) => ReadLedger(directory);
 
@@ -1169,27 +1129,6 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         StatusChanged?.Invoke(this, status);
         SessionsChanged?.Invoke(this, EventArgs.Empty);
     }
-
-    private static string KnownModel(string engine, string model) => (engine, model) switch
-    {
-        ("assemblyai", _) => "universal-3-pro",
-        ("openai", "gpt-4o-transcribe-diarize") => "gpt-4o-transcribe-diarize",
-        ("elevenlabs", _) => "scribe_v2",
-        ("parakeet", _) => "parakeet-v3",
-        ("gigaam", _) => "gigaam-v3",
-        ("whisper", _) => "whisper-large-v3-turbo",
-        _ => "custom",
-    };
-
-    private static string Reason(ProcessingFailure failure) => failure.Kind switch
-    {
-        FailureKind.Environmental when failure.Unreachable => "no_network",
-        FailureKind.Environmental when failure.Message.Contains("key", StringComparison.OrdinalIgnoreCase)
-                                       || failure.Message.Contains("Schlüssel", StringComparison.OrdinalIgnoreCase) => "no_key",
-        FailureKind.Environmental => "no_model",
-        FailureKind.Transient => "usage_limit",
-        _ => "unknown",
-    };
 
     public async ValueTask DisposeAsync()
     {

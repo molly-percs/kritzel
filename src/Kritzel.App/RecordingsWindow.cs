@@ -142,7 +142,6 @@ internal sealed class RecordingsWindow : Window
             "Eine Aufnahme oder ein Video von woanders wird wie ein Meeting transkribiert");
         var openRoot = Ui.Button(T("Recordings folder", "Aufnahmeordner"), () =>
         {
-            runtime.TrackArtifact("recordings_root");
             KritzelRuntime.Open(runtime.Settings.RecordingsDirectory);
         });
         openRoot.Margin = new Thickness(8, 0, 0, 0);
@@ -228,7 +227,6 @@ internal sealed class RecordingsWindow : Window
         Loaded += (_, _) => progressClock.Start();
         Closed += (_, _) => progressClock.Stop();
         Loaded += async (_, _) => await ReloadAsync();
-        runtime.TrackArtifact("recordings_window");
     }
 
     private readonly System.Windows.Threading.DispatcherTimer progressClock = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -802,13 +800,11 @@ internal sealed class RecordingsWindow : Window
         var audio = new[] { "audio.m4a", "mic.wav" }.Select(name => Path.Combine(row.Item.Directory, name)).FirstOrDefault(File.Exists)
                     ?? Directory.EnumerateFiles(row.Item.Directory, "source.*").FirstOrDefault();
         if (audio is null) return;
-        runtime.TrackArtifact("session_folder");
         KritzelRuntime.Open(audio);
     }
 
     private void OpenFolder(Row row)
     {
-        runtime.TrackArtifact("session_folder");
         KritzelRuntime.Open(row.Item.Directory);
     }
 

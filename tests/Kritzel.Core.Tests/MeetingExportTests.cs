@@ -12,8 +12,8 @@ public sealed class MeetingExportTests
     [Fact]
     public void A_transcript_is_filed_by_when_and_by_what()
     {
-        Assert.Equal($"{Nine.LocalDateTime:yyyy-MM-dd HHmm} Team- und Projekt-Wochenstart.md", MeetingExport.FileName(Nine, "Team- und Projekt-Wochenstart"));
-        Assert.Equal($"{Nine.LocalDateTime:yyyy-MM-dd HHmm} [internal] Falcon & Friends Stand-up.md", MeetingExport.FileName(Nine, "[internal] Falcon & Friends: Stand-up"));
+        Assert.Equal($"{Nine.LocalDateTime:yyyy-MM-dd HHmm} Team- und Projekt-Wochenplanung.md", MeetingExport.FileName(Nine, "Team- und Projekt-Wochenplanung"));
+        Assert.Equal($"{Nine.LocalDateTime:yyyy-MM-dd HHmm} [internal] Website & Webshop Stand-up.md", MeetingExport.FileName(Nine, "[internal] Website & Webshop: Stand-up"));
         Assert.Equal($"{Nine.LocalDateTime:yyyy-MM-dd HHmm} Meeting.md", MeetingExport.FileName(Nine, null));
         Assert.Equal($"{Nine.LocalDateTime:yyyy-MM-dd HHmm} Meeting.md", MeetingExport.FileName(Nine, " ::: "));
     }

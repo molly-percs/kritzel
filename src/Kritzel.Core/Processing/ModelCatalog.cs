@@ -217,13 +217,16 @@ public static partial class ModelCatalogParser
 public static class SummaryOptions
 {
     public const string ClaudeModel = "summary.model";
-    public const string Effort = "summary.effort";
     public const string OpenAiModel = "summary.openai_model";
-    public const string OpenAiServer = "summary.openai_base_url";
     public const string OllamaModel = "summary.ollama_model";
-    public const string OllamaServer = "summary.ollama_base_url";
 
-    public static readonly IReadOnlyList<string> ModelPaths = [ClaudeModel, OpenAiModel, OllamaModel];
+    /// <summary>The model setting of a service, Claude's for one without a setting of its own.</summary>
+    public static string ModelPath(string service) => service switch
+    {
+        "codex-cli" or "openai-api" => OpenAiModel,
+        "ollama" => OllamaModel,
+        _ => ClaudeModel,
+    };
 
     /// <summary>
     /// The service <c>auto</c> would hand the notes to: the first backend of the
@@ -237,20 +240,6 @@ public static class SummaryOptions
     /// <summary>The service whose settings to show: the chosen one, or what <c>auto</c> resolves to, Claude when unknown.</summary>
     public static string Shown(string backend, string? resolvedAuto) =>
         backend == "auto" ? resolvedAuto ?? "claude-cli" : backend;
-
-    /// <summary>
-    /// Whether a summary setting belongs on screen for this service. Settings of
-    /// other services are hidden so the section reads as what this service needs;
-    /// the server address shows only for somebody's own OpenAI-compatible server.
-    /// </summary>
-    public static bool Visible(string path, string service, bool ownServer) => path switch
-    {
-        ClaudeModel or Effort => service is "claude-cli" or "anthropic-api",
-        OpenAiModel => service is "codex-cli" or "openai-api",
-        OpenAiServer => service == "openai-api" && ownServer,
-        OllamaModel or OllamaServer => service == "ollama",
-        _ => true,
-    };
 
     /// <summary>
     /// A model dropdown: the provider's models, the default marked and stored as
@@ -277,10 +266,4 @@ public static class SummaryOptions
         return (items, selected);
     }
 
-    /// <summary>What a typed model id stores: nothing for the default or an empty field, the id otherwise.</summary>
-    public static JsonNode? Typed(string text, string defaultId)
-    {
-        var id = text.Trim();
-        return id.Length == 0 || id == defaultId ? null : JsonValue.Create(id);
-    }
 }

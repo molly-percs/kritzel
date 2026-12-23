@@ -57,7 +57,7 @@ public sealed partial class SessionStore(string rootDirectory, int processId)
             trigger,
             processFamily);
 
-        WriteJsonAtomically(Path.Combine(directory, MarkerName), Marker(handle));
+        WriteJson(Path.Combine(directory, MarkerName), Marker(handle));
         return handle;
     }
 
@@ -69,7 +69,7 @@ public sealed partial class SessionStore(string rootDirectory, int processId)
         int systemOffsetMs,
         int pausedSeconds = 0)
     {
-        WriteJsonAtomically(
+        WriteJson(
             Path.Combine(session.Directory, MetaName),
             Meta(session, endedAt, stopReason, micOffsetMs, systemOffsetMs, pausedSeconds));
         File.Delete(Path.Combine(session.Directory, MarkerName));
@@ -163,7 +163,7 @@ public sealed partial class SessionStore(string rootDirectory, int processId)
         var metaPath = Path.Combine(directory, MetaName);
         if (JsonNode.Parse(File.ReadAllText(metaPath)) is not JsonObject meta) return directory;
         meta["title"] = title;
-        WriteTextAtomically(metaPath, meta.ToJsonString(JsonOptions));
+        AtomicFiles.Write(metaPath, meta.ToJsonString(JsonOptions));
 
         var suffix = SanitizeTitle(title);
         var prefix = TimestampPrefix().Match(Path.GetFileName(directory));
@@ -240,7 +240,7 @@ public sealed partial class SessionStore(string rootDirectory, int processId)
             if (!match.Success) return;
             updated = text[..start] + "**" + title + match.Groups["date"].Value + "**" + text[end..];
         }
-        if (updated != text) WriteTextAtomically(path, updated);
+        if (updated != text) AtomicFiles.Write(path, updated);
     }
 
     private string UniqueDirectory(string baseName)
@@ -297,25 +297,8 @@ public sealed partial class SessionStore(string rootDirectory, int processId)
         },
     };
 
-    private static void WriteJsonAtomically(string path, object value) =>
-        WriteTextAtomically(path, JsonSerializer.Serialize(value, JsonOptions));
-
-    private static void WriteTextAtomically(string path, string text)
-    {
-        var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            File.WriteAllText(temporary, text);
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporary))
-            {
-                File.Delete(temporary);
-            }
-        }
-    }
+    private static void WriteJson(string path, object value) =>
+        AtomicFiles.Write(path, JsonSerializer.Serialize(value, JsonOptions));
 
     private static string SanitizeTitle(string? title)
     {

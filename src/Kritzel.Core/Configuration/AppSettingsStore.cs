@@ -110,16 +110,7 @@ public sealed class AppSettingsStore(string configPath, string homeDirectory)
         var directory = Path.GetDirectoryName(configPath);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
         var changes = SettingsDocument.Changes(settings, Defaults);
-        var temporary = configPath + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            File.WriteAllText(temporary, changes.ToJsonString(AppSettings.JsonOptions) + Environment.NewLine);
-            File.Move(temporary, configPath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporary)) File.Delete(temporary);
-        }
+        AtomicFiles.Write(configPath, changes.ToJsonString(AppSettings.JsonOptions) + Environment.NewLine);
     }
 
     private SettingsLoad Unreadable(string reason, AppSettings? lastGood) =>

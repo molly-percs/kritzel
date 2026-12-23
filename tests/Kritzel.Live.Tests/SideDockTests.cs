@@ -79,7 +79,7 @@ public sealed class SideDockTests
     [Fact]
     public void Switched_on_a_quiet_strip_stays_on_the_edge_and_opens_to_record_open_and_settings()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World(alwaysVisible: true);
             world.Settings.Dock.VerticalPosition = 0.5;
@@ -141,7 +141,7 @@ public sealed class SideDockTests
     [Fact]
     public void The_finished_transcript_opens_by_itself_with_the_copy_button_and_stays_open_while_pointed_at()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World();
             var controller = new DockController(world.Actions, new SideDock(OffScreen),
@@ -183,7 +183,7 @@ public sealed class SideDockTests
     [Fact]
     public void A_call_question_is_answered_once_whatever_is_pressed_after()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World();
             var controller = new DockController(world.Actions, new SideDock(OffScreen));
@@ -208,7 +208,7 @@ public sealed class SideDockTests
     [Fact]
     public void A_question_nobody_answers_takes_its_own_answer_and_a_withdrawn_one_takes_none()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World();
             world.Settings.MeetingPrompts.StartIfUnanswered = false;
@@ -237,18 +237,18 @@ public sealed class SideDockTests
     [Fact]
     public void A_meeting_takes_the_calendars_name_unless_another_was_given_and_closing_keeps_it()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
-            var world = new World { Meeting = new CalendarEvent("Team- und Projekt-Wochenstart", DateTimeOffset.Now.AddHours(-1), DateTimeOffset.Now) };
+            var world = new World { Meeting = new CalendarEvent("Team- und Projekt-Wochenplanung", DateTimeOffset.Now.AddHours(-1), DateTimeOffset.Now) };
             var controller = new DockController(world.Actions, new SideDock(OffScreen));
 
             controller.Finished(Finished("C:\\meetings\\named"));
             Pump(controller.Dock);
             var field = Visible<TextBox>(controller.Dock.Surface).Single();
-            Assert.Equal("Team- und Projekt-Wochenstart", field.Text);
+            Assert.Equal("Team- und Projekt-Wochenplanung", field.Text);
             Labelled(controller.Dock, "Keep").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Until(() => !world.Kept.IsEmpty);
-            Assert.Equal(("C:\\meetings\\named", "Team- und Projekt-Wochenstart"), Assert.Single(world.Kept));
+            Assert.Equal(("C:\\meetings\\named", "Team- und Projekt-Wochenplanung"), Assert.Single(world.Kept));
 
             controller.Finished(Finished("C:\\meetings\\renamed"));
             Pump(controller.Dock);
@@ -275,7 +275,7 @@ public sealed class SideDockTests
     [Fact]
     public void The_line_under_the_buttons_runs_down_with_the_time()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World();
             var controller = new DockController(world.Actions, new SideDock(OffScreen),
@@ -295,7 +295,7 @@ public sealed class SideDockTests
     [Fact]
     public void Quitting_takes_open_questions_away_without_answering_them()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World();
             var controller = new DockController(world.Actions, new SideDock(OffScreen), Quick);
@@ -312,11 +312,11 @@ public sealed class SideDockTests
     [Fact]
     public void News_goes_to_the_check_and_trouble_opens_the_bar()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World();
             var controller = new DockController(world.Actions, new SideDock(OffScreen));
-            controller.Notified("kritzel", "Fertig: Wochenstart", NotificationKind.Information);
+            controller.Notified("kritzel", "Fertig: Wochenplanung", NotificationKind.Information);
             Pump(controller.Dock);
             Assert.Equal(DockMode.Done, controller.Shown.Mode);
             Assert.True(controller.Shown.Expanded);
@@ -347,10 +347,10 @@ public sealed class SideDockTests
         var session = Directory.CreateTempSubdirectory("kritzel-copy-").FullName;
         try
         {
-            File.WriteAllText(Path.Combine(session, "transcript.md"), "# Wochenstart\n\n**Anna** (00:01): Guten Morgen\n");
+            File.WriteAllText(Path.Combine(session, "transcript.md"), "# Wochenplanung\n\n**Anna** (00:01): Guten Morgen\n");
             File.WriteAllText(Path.Combine(session, "transcript.json"), "{\"segments\":[]}");
             File.WriteAllText(Path.Combine(session, "summary.md"), "# Zusammenfassung\n");
-            OnWindowThread(() =>
+            WindowThread.Run(() =>
             {
                 var world = new World();
                 var controller = new DockController(world.Actions, new SideDock(OffScreen));
@@ -359,8 +359,8 @@ public sealed class SideDockTests
                 Pump(controller.Dock);
                 Assert.DoesNotContain(Buttons(controller.Dock.Surface), button => Name(button) == "Copy transcript");
 
-                controller.Processing(new ProcessingStatus(session, "complete", "Fertig: Wochenstart", false));
-                controller.Notified("kritzel", "Fertig: Wochenstart", NotificationKind.Information);
+                controller.Processing(new ProcessingStatus(session, "complete", "Fertig: Wochenplanung", false));
+                controller.Notified("kritzel", "Fertig: Wochenplanung", NotificationKind.Information);
                 Pump(controller.Dock);
                 var copy = Buttons(controller.Dock.Surface).Single(button => Name(button) == "Copy transcript");
                 copy.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -385,7 +385,7 @@ public sealed class SideDockTests
     [Fact]
     public void While_transcribing_the_quiet_strip_fills_and_opens_to_a_longer_bar_and_a_cancel_button()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             using var german = Localized.Use(InterfaceLanguage.German);
             foreach (var edge in DockGeometry.Edges)
@@ -443,7 +443,7 @@ public sealed class SideDockTests
     [Fact]
     public void The_fill_moves_on_with_the_work_never_back_and_is_full_when_done()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World(alwaysVisible: false);
             var controller = new DockController(world.Actions, new SideDock(OffScreen));
@@ -491,7 +491,7 @@ public sealed class SideDockTests
     public void The_progress_bar_on_every_edge_in_pictures_when_asked()
     {
         var shots = Environment.GetEnvironmentVariable("KRITZEL_SHOTS");
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             using var german = Localized.Use(InterfaceLanguage.German);
             foreach (var edge in DockGeometry.Edges)
@@ -528,7 +528,7 @@ public sealed class SideDockTests
     public void The_progress_bar_is_the_first_in_the_queue_and_the_pill_counts_the_others()
     {
         var shots = Environment.GetEnvironmentVariable("KRITZEL_SHOTS");
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             using var german = Localized.Use(InterfaceLanguage.German);
             foreach (var edge in new[] { DockEdge.Right, DockEdge.Bottom })
@@ -623,12 +623,12 @@ public sealed class SideDockTests
     [Fact]
     public void The_recording_is_a_pill_that_grows_along_its_edge_to_the_meter_pause_and_stop()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             using var german = Localized.Use(InterfaceLanguage.German);
             foreach (var edge in DockGeometry.Edges)
             {
-                var world = new World { Meeting = new CalendarEvent("[intern] Falcon & Friends: Stand-up Extended – Quartalsplanung", Today(9, 0), Today(10, 0)) };
+                var world = new World { Meeting = new CalendarEvent("[intern] Website & Webshop: Stand-up Extended – Quartalsplanung", Today(9, 0), Today(10, 0)) };
                 world.Settings.Dock.Edge = DockGeometry.Name(edge);
                 var controller = new DockController(world.Actions, new SideDock(OffScreen));
                 var dock = controller.Dock;
@@ -668,7 +668,7 @@ public sealed class SideDockTests
     [Fact]
     public void Only_a_recorded_call_has_the_purple_line()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World();
             var controller = new DockController(world.Actions, new SideDock(OffScreen));
@@ -728,7 +728,7 @@ public sealed class SideDockTests
     [Fact]
     public void Dragging_moves_the_bar_along_the_edge_and_a_press_that_does_not_move_is_a_click()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World();
             world.Settings.Dock.VerticalPosition = 0.5;
@@ -842,7 +842,7 @@ public sealed class SideDockTests
     [Fact]
     public void Pulling_the_bar_away_shows_the_whole_edges_and_a_drop_on_one_docks_it_there()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             // Where each drop goes, and the share along the edge it is dropped at.
             foreach (var (target, drop, share) in new[]
@@ -920,7 +920,7 @@ public sealed class SideDockTests
     [Fact]
     public void A_drop_that_misses_every_zone_snaps_to_the_nearest_edge()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var (nearest, drop, share) in new[]
             {
@@ -957,7 +957,7 @@ public sealed class SideDockTests
     [Fact]
     public void Esc_or_a_lost_capture_while_carried_puts_the_bar_back_and_saves_nothing()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var viaEscape in new[] { true, false })
             {
@@ -1005,7 +1005,7 @@ public sealed class SideDockTests
     [Fact]
     public void A_drag_along_the_edge_still_slides_the_bar_on_every_edge_and_never_detaches_it()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var edge in DockGeometry.Edges)
             {
@@ -1030,7 +1030,7 @@ public sealed class SideDockTests
     [Fact]
     public void The_quiet_strips_buttons_run_record_first_and_open_inward_on_every_edge()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var edge in DockGeometry.Edges)
             {
@@ -1066,7 +1066,7 @@ public sealed class SideDockTests
     [Fact]
     public void Pointing_away_folds_the_bar_back_on_every_edge()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var edge in DockGeometry.Edges)
             foreach (var quiet in new[] { true, false })
@@ -1157,7 +1157,7 @@ public sealed class SideDockTests
     [Fact]
     public void Pointing_away_always_folds_the_bar_back_however_the_pointer_left()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var quiet in new[] { true, false })
             {
@@ -1286,7 +1286,7 @@ public sealed class SideDockTests
     [Fact]
     public void A_hover_opens_and_folds_the_glass_in_one_motion_each_and_leaves_the_window_alone()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var edge in DockGeometry.Edges)
             foreach (var quiet in new[] { true, false })
@@ -1385,7 +1385,7 @@ public sealed class SideDockTests
     [Fact]
     public void A_bar_at_the_end_of_its_edge_opens_under_the_pointer_and_stays_open()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var edge in DockGeometry.Edges)
             foreach (var quiet in new[] { true, false })
@@ -1441,7 +1441,7 @@ public sealed class SideDockTests
     [Fact]
     public void A_pointer_pushed_against_the_edge_beside_the_strip_opens_it_and_clicks_there_pass_through()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var edge in DockGeometry.Edges)
             {
@@ -1504,7 +1504,7 @@ public sealed class SideDockTests
     public void The_see_through_room_around_the_glass_lets_the_pointer_through()
     {
         if (Environment.GetEnvironmentVariable("KRITZEL_ONSCREEN_HIT") != "1") return;
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var area = SystemParameters.WorkArea;
             foreach (var edge in DockGeometry.Edges)
@@ -1572,7 +1572,7 @@ public sealed class SideDockTests
     [Fact]
     public void Without_animations_a_hover_opens_and_folds_in_one_step()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var edge in DockGeometry.Edges)
             {
@@ -1615,7 +1615,7 @@ public sealed class SideDockTests
     [Fact]
     public void A_click_on_a_button_folds_the_bar_until_the_pointer_has_left_and_come_back()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var quiet in new[] { true, false })
             {
@@ -1663,7 +1663,7 @@ public sealed class SideDockTests
     [Fact]
     public void The_watchdog_folds_a_bar_held_open_by_stale_state()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var quiet in new[] { true, false })
             {
@@ -1707,7 +1707,7 @@ public sealed class SideDockTests
     [Fact]
     public void Keyboard_focus_holds_a_question_open_but_never_the_quiet_strip_or_the_recording()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World(alwaysVisible: true);
             var controller = new DockController(world.Actions, new SideDock(OffScreen));
@@ -1741,7 +1741,7 @@ public sealed class SideDockTests
     [Fact]
     public void An_announced_recording_folds_after_three_seconds_or_at_a_click()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World();
             world.Settings.MeetingPrompts.AskBeforeRecording = false;
@@ -1781,7 +1781,7 @@ public sealed class SideDockTests
     public void The_real_pointer_opens_and_folds_the_quiet_strip_every_time_when_asked()
     {
         if (Environment.GetEnvironmentVariable("KRITZEL_REAL_POINTER") != "1") return;
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World(alwaysVisible: true);
             world.Settings.Dock.VerticalPosition = 0.5;
@@ -1851,7 +1851,7 @@ public sealed class SideDockTests
         var folder = Environment.GetEnvironmentVariable("KRITZEL_DOCK_PROBE");
         if (string.IsNullOrWhiteSpace(folder)) return;
         var held = Environment.GetEnvironmentVariable("KRITZEL_DOCK_PROBE_HOLD") == "1";
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             foreach (var quiet in new[] { true, false })
             {
@@ -2029,7 +2029,7 @@ public sealed class SideDockTests
     [Fact]
     public void The_bar_is_hidden_from_screen_capture_unless_switched_off()
     {
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World();
             var controller = new DockController(world.Actions, new SideDock(OffScreen));
@@ -2053,15 +2053,15 @@ public sealed class SideDockTests
     {
         var shots = Environment.GetEnvironmentVariable("KRITZEL_SHOTS");
         var failures = new List<string>();
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             using var german = Localized.Use(InterfaceLanguage.German);
             foreach (var (name, setUp, pose) in States())
             {
                 var world = new World(alwaysVisible: name.StartsWith("idle"))
                 {
-                    Meeting = name == "call-question" ? new CalendarEvent("[intern] Falcon & Friends: Stand-up Extended – Quartalsplanung aller Standorte", Today(15, 30), Today(16, 0))
-                        : name == "keep-question" ? new CalendarEvent("Team- und Projekt-Wochenstart", Today(9, 0), Today(10, 0))
+                    Meeting = name == "call-question" ? new CalendarEvent("[intern] Website & Webshop: Stand-up Extended – Quartalsplanung aller Standorte", Today(15, 30), Today(16, 0))
+                        : name == "keep-question" ? new CalendarEvent("Team- und Projekt-Wochenplanung", Today(9, 0), Today(10, 0))
                         : null,
                 };
                 var controller = new DockController(world.Actions, new SideDock(OffScreen));
@@ -2090,7 +2090,7 @@ public sealed class SideDockTests
     {
         var shots = Environment.GetEnvironmentVariable("KRITZEL_SHOTS");
         var failures = new List<string>();
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             using var german = Localized.Use(InterfaceLanguage.German);
             var wanted = new[] { "idle", "idle-hovered", "recording-quiet", "recording-speaking", "recording-loud", "recording-hovered", "paused", "processing", "processing-hovered", "keep-question", "done", "warning" };
@@ -2288,7 +2288,7 @@ public sealed class SideDockTests
     {
         var report = Environment.GetEnvironmentVariable("KRITZEL_FRAME_COST");
         if (string.IsNullOrWhiteSpace(report)) return;
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var world = new World();
             var controller = new DockController(world.Actions, new SideDock(OffScreen));
@@ -2334,7 +2334,7 @@ public sealed class SideDockTests
     {
         if (Environment.GetEnvironmentVariable("KRITZEL_CAPTURE_TEST") != "1") return;
         var shots = Environment.GetEnvironmentVariable("KRITZEL_SHOTS");
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             var area = SystemParameters.WorkArea;
             // Behind the bar a plain green square, so that what a capture finds
@@ -2393,7 +2393,7 @@ public sealed class SideDockTests
     {
         var folder = Environment.GetEnvironmentVariable("KRITZEL_ONSCREEN_SHOTS");
         if (string.IsNullOrWhiteSpace(folder)) return;
-        OnWindowThread(() =>
+        WindowThread.Run(() =>
         {
             using var german = Localized.Use(InterfaceLanguage.German);
             var area = SystemParameters.WorkArea;
@@ -2407,7 +2407,7 @@ public sealed class SideDockTests
             backdrop.Show();
             try
             {
-                var world = new World { Meeting = new CalendarEvent("Team- und Projekt-Wochenstart", Today(9, 0), Today(10, 0)) };
+                var world = new World { Meeting = new CalendarEvent("Team- und Projekt-Wochenplanung", Today(9, 0), Today(10, 0)) };
                 world.Settings.Dock.HideFromScreenShare = false;
                 var controller = new DockController(world.Actions, new SideDock());
                 var dock = controller.Dock;
@@ -2525,13 +2525,13 @@ public sealed class SideDockTests
         }, null);
         yield return ("done", controller =>
         {
-            controller.Processing(new ProcessingStatus(@"C:x", "complete", "Fertig: Team- und Projekt-Wochenstart", false));
-            controller.Notified("kritzel", "Fertig: Team- und Projekt-Wochenstart", NotificationKind.Information);
+            controller.Processing(new ProcessingStatus(@"C:x", "complete", "Fertig: Team- und Projekt-Wochenplanung", false));
+            controller.Notified("kritzel", "Fertig: Team- und Projekt-Wochenplanung", NotificationKind.Information);
         }, null);
         yield return ("done-hovered", controller =>
         {
-            controller.Processing(new ProcessingStatus(@"C:x", "complete", "Fertig: Team- und Projekt-Wochenstart", false));
-            controller.Notified("kritzel", "Fertig: Team- und Projekt-Wochenstart", NotificationKind.Information);
+            controller.Processing(new ProcessingStatus(@"C:x", "complete", "Fertig: Team- und Projekt-Wochenplanung", false));
+            controller.Notified("kritzel", "Fertig: Team- und Projekt-Wochenplanung", NotificationKind.Information);
             controller.Dock.HeldOverride = true;
         }, null);
         yield return ("done-without-transcript", controller => controller.Notified("kritzel", "Aufnahme gespeichert", NotificationKind.Information), null);
@@ -2692,19 +2692,4 @@ public sealed class SideDockTests
     private static void Save(SideDock dock, string path, bool dark) =>
         // The picture is of the glass with a piece of desktop around it, the bar standing on its right edge as on the screen.
         SaveOn(dock, path, DockEdge.Right, dark);
-
-    private static void OnWindowThread(Action body)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try { body(); }
-            catch (Exception exception) { failure = exception; }
-            finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(120)), "The bar check did not finish.");
-        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
-    }
 }

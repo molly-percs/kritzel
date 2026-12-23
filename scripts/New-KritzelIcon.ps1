@@ -21,11 +21,6 @@ The sizes below 256 are stored as 32-bit bitmaps and 256 as PNG, the layout
 every reader of .ico files understands. Running the script again gives the
 same file.
 
-.PARAMETER Variant
-The background. Plum, the one kritzel ships, runs corner to corner from navy
-through indigo into plum. The other two, kept for comparison, run from indigo
-at the top into navy at the bottom; Magenta adds a magenta glow at the top right, Quiet adds none.
-
 .PARAMETER Preview
 A folder to also write each size to as PNG, and the sizes up to 24 blown up
 eight times, for looking at.
@@ -33,8 +28,6 @@ eight times, for looking at.
 [CmdletBinding()]
 param(
     [string]$Output = (Join-Path $PSScriptRoot "..\src\Kritzel.App\Assets\kritzel.ico"),
-    [ValidateSet("Quiet", "Plum", "Magenta")]
-    [string]$Variant = "Plum",
     [string]$Preview
 )
 
@@ -42,10 +35,9 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
 
 # The colours of Brand.cs.
-$navy = [System.Drawing.Color]::FromArgb(255, 0x21, 0x2B, 0x55)
-$indigo = [System.Drawing.Color]::FromArgb(255, 0x3C, 0x43, 0x70)
-$plum = [System.Drawing.Color]::FromArgb(255, 0x88, 0x33, 0x69)
-$magenta = [System.Drawing.Color]::FromArgb(255, 0xE5, 0x00, 0x64)
+$navy = [System.Drawing.Color]::FromArgb(255, 0x1F, 0x2D, 0x5C)
+$indigo = [System.Drawing.Color]::FromArgb(255, 0x3A, 0x46, 0x78)
+$plum = [System.Drawing.Color]::FromArgb(255, 0x80, 0x36, 0x73)
 $white = [System.Drawing.Color]::White
 $sizes = 16, 20, 24, 32, 40, 48, 64, 256
 
@@ -93,46 +85,18 @@ function New-Feather([bool]$vane) {
 }
 
 function New-Background([System.Drawing.Graphics]$g, [System.Drawing.Drawing2D.GraphicsPath]$tile, [System.Drawing.RectangleF]$bounds) {
-    if ($Variant -eq "Plum") {
-        # Corner to corner, navy through indigo into plum. The first plum was a
-        # glow at half strength over navy, and at taskbar size nobody saw it: a
-        # change of colour across the whole tile is what still reads at 32.
-        $diagonal = [System.Drawing.Drawing2D.LinearGradientBrush]::new($bounds, $navy, $plum, [System.Drawing.Drawing2D.LinearGradientMode]::ForwardDiagonal)
-        $colors = [System.Drawing.Drawing2D.ColorBlend]::new(5)
-        $colors.Colors = [System.Drawing.Color[]]@($navy, $navy, $indigo, $plum, $plum)
-        # Full plum arrives before the corner, which the rounding cuts off, so
-        # the tile's lower right is plainly plum and not just a hint of it.
-        $colors.Positions = [float[]](0, 0.1, 0.45, 0.88, 1)
-        $diagonal.InterpolationColors = $colors
-        $g.FillPath($diagonal, $tile)
-        $diagonal.Dispose()
-        return
-    }
-    # Light from above: indigo at the top, navy from just past the middle down.
-    $fall = [System.Drawing.Drawing2D.LinearGradientBrush]::new($bounds, $indigo, $navy, [System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
-    $blend = [System.Drawing.Drawing2D.Blend]::new(3)
-    $blend.Positions = [float[]](0, 0.6, 1)
-    $blend.Factors = [float[]](0, 0.8, 1)
-    $fall.Blend = $blend
-    $g.FillPath($fall, $tile)
-    $fall.Dispose()
-    if ($Variant -eq "Quiet") { return }
-
-    # A glow from one corner, clipped to the tile, fading to nothing before the middle.
-    $color, $alpha, $cx, $cy = $magenta, 64, ($bounds.Right), ($bounds.Top)
-    $reach = $bounds.Width * 0.85
-    $glow = [System.Drawing.Drawing2D.GraphicsPath]::new()
-    $glow.AddEllipse($cx - $reach, $cy - $reach, 2 * $reach, 2 * $reach)
-    $brush = [System.Drawing.Drawing2D.PathGradientBrush]::new($glow)
-    $brush.CenterPoint = [System.Drawing.PointF]::new($cx, $cy)
-    $brush.CenterColor = [System.Drawing.Color]::FromArgb($alpha, $color)
-    $brush.SurroundColors = [System.Drawing.Color[]]@([System.Drawing.Color]::FromArgb(0, $color))
-    $state = $g.Save()
-    $g.SetClip($tile)
-    $g.FillPath($brush, $glow)
-    $g.Restore($state)
-    $brush.Dispose()
-    $glow.Dispose()
+    # Corner to corner, navy through indigo into plum. The first plum was a
+    # glow at half strength over navy, and at taskbar size nobody saw it: a
+    # change of colour across the whole tile is what still reads at 32.
+    $diagonal = [System.Drawing.Drawing2D.LinearGradientBrush]::new($bounds, $navy, $plum, [System.Drawing.Drawing2D.LinearGradientMode]::ForwardDiagonal)
+    $colors = [System.Drawing.Drawing2D.ColorBlend]::new(5)
+    $colors.Colors = [System.Drawing.Color[]]@($navy, $navy, $indigo, $plum, $plum)
+    # Full plum arrives before the corner, which the rounding cuts off, so
+    # the tile's lower right is plainly plum and not just a hint of it.
+    $colors.Positions = [float[]](0, 0.1, 0.45, 0.88, 1)
+    $diagonal.InterpolationColors = $colors
+    $g.FillPath($diagonal, $tile)
+    $diagonal.Dispose()
 }
 
 function New-IconImage([int]$size) {
@@ -220,12 +184,11 @@ function Get-PngBytes([System.Drawing.Bitmap]$image) {
     , $stream.ToArray()
 }
 
-$name = if ($Variant -eq "Plum") { "kritzel" } else { "kritzel-$($Variant.ToLowerInvariant())" }
 $frames = foreach ($size in $sizes) {
     $image = New-IconImage $size
     if ($Preview) {
         New-Item -ItemType Directory -Force $Preview | Out-Null
-        $image.Save((Join-Path $Preview "$name-$size.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $image.Save((Join-Path $Preview "kritzel-$size.png"), [System.Drawing.Imaging.ImageFormat]::Png)
         if ($size -le 24) {
             $blown = [System.Drawing.Bitmap]::new($size * 8, $size * 8)
             $g = [System.Drawing.Graphics]::FromImage($blown)
@@ -233,7 +196,7 @@ $frames = foreach ($size in $sizes) {
             $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::Half
             $g.DrawImage($image, [System.Drawing.Rectangle]::new(0, 0, $size * 8, $size * 8))
             $g.Dispose()
-            $blown.Save((Join-Path $Preview "$name-$size-x8.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+            $blown.Save((Join-Path $Preview "kritzel-$size-x8.png"), [System.Drawing.Imaging.ImageFormat]::Png)
             $blown.Dispose()
         }
     }

@@ -14,7 +14,8 @@ namespace Kritzel.App;
 /// </summary>
 public static class TeamsCaptionNaming
 {
-    public static bool Enabled(AppSettings settings) => settings.SpeakerNames.Enabled && settings.SpeakerNames.TeamsCaptions;
+    /// <summary>On its own switch: these names come from Teams itself and need no language model, so they work with name guessing off too.</summary>
+    public static bool Enabled(AppSettings settings) => settings.SpeakerNames.TeamsCaptions;
 
     /// <summary>The transcript with caption names, or as it came when there is no caption log or nothing in it was clear.</summary>
     public static CaptionNaming Apply(string directory, TranscriptDocument transcript, IReadOnlyDictionary<string, string> existingNames, AppSettings settings)
