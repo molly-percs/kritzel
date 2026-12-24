@@ -68,6 +68,7 @@ public sealed class BackgroundProcessTests
             ["KritzelRuntime.cs"] = 1, // Open: a file, folder or link the person clicked.
             ["SettingsWindow.cs"] = 1, // RevealConfig: Explorer at the config file, on a click.
             ["ProcessingCoordinator.cs"] = 1, // The person's own on_stop hook, console hidden.
+            ["Program.cs"] = 1, // Kritzel.Setup: the installer for this processor, which the person asked for.
             ["BackgroundProcess.cs"] = 1,
         };
         var source = Path.Combine(RepositoryWindowsFolder(), "src");
