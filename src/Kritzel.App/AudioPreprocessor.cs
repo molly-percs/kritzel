@@ -5,7 +5,7 @@ using NAudio.Wave.SampleProviders;
 
 namespace Kritzel.App;
 
-public static class AudioPreprocessor
+public static partial class AudioPreprocessor
 {
     public static int DurationSeconds(string source)
     {
