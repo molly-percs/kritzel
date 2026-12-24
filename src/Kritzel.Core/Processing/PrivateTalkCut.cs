@@ -24,22 +24,26 @@ public static class PrivateTalkCut
     /// channel. A line that belongs to neither side, as in an import, stays on both,
     /// so for one track without sides either list will do.
     /// </remarks>
-    public static PrivateTalkSilences Silences(TranscriptDocument transcript, IReadOnlyList<PrivatePassage> passages)
+    public static PrivateTalkSilences Silences(TranscriptDocument transcript, IReadOnlyList<PrivatePassage> passages) =>
+        Silences(Apply(transcript, passages).Segments, passages.Select(passage => new Silence(passage.FromMs, passage.ToMs)));
+
+    /// <summary>The same from a transcript that is cut already, for finishing what a crash interrupted.</summary>
+    public static PrivateTalkSilences Silences(IReadOnlyList<TranscriptSegment> kept, IEnumerable<Silence> passages)
     {
-        var kept = Apply(transcript, passages).Segments;
+        var all = passages.OrderBy(passage => passage.StartMs).ToArray();
         return new PrivateTalkSilences(
-            Without(passages, kept.Where(line => !SpeakerLabels.IsThem(line.Speaker))),
-            Without(passages, kept.Where(line => !SpeakerLabels.IsMe(line.Speaker))));
+            Without(all, kept.Where(line => !SpeakerLabels.IsThem(line.Speaker))),
+            Without(all, kept.Where(line => !SpeakerLabels.IsMe(line.Speaker))));
     }
 
-    private static IReadOnlyList<Silence> Without(IReadOnlyList<PrivatePassage> passages, IEnumerable<TranscriptSegment> kept)
+    private static IReadOnlyList<Silence> Without(IReadOnlyList<Silence> passages, IEnumerable<TranscriptSegment> kept)
     {
         var silent = new List<Silence>();
-        foreach (var passage in passages.OrderBy(passage => passage.FromMs))
+        foreach (var passage in passages)
         {
             // Two passages can overlap in time when a long line runs beside a short one.
-            if (silent.Count > 0 && passage.FromMs <= silent[^1].EndMs) silent[^1] = silent[^1] with { EndMs = Math.Max(silent[^1].EndMs, passage.ToMs) };
-            else silent.Add(new Silence(passage.FromMs, passage.ToMs));
+            if (silent.Count > 0 && passage.StartMs <= silent[^1].EndMs) silent[^1] = silent[^1] with { EndMs = Math.Max(silent[^1].EndMs, passage.EndMs) };
+            else silent.Add(passage);
         }
         foreach (var line in kept)
             silent = silent.SelectMany(stretch => new[]

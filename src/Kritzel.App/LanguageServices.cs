@@ -66,7 +66,8 @@ public sealed class LanguageModels(HttpClient httpClient, SecretStore secrets, F
                 (system, prompt, token) => OpenAiAsync(openAiKey, summary.EffectiveOpenAiBaseUrl, summary.OpenAiModel, system, prompt, token));
         if (KeyRouting.AcceptableServer(summary.OllamaBaseUrl))
             candidates["ollama"] = new("ollama", summary.OllamaModel, route.Preference != "ollama",
-                (system, prompt, token) => OllamaAsync(summary.OllamaBaseUrl, summary.OllamaModel, system, prompt, token));
+                (system, prompt, token) => OllamaAsync(summary.OllamaBaseUrl, summary.OllamaModel, system, prompt, token,
+                    purpose == EgressPurpose.PrivateTalk ? OllamaContext(system, prompt) : null));
 
         return LanguageModelChain.Allowed(route.Preference, candidates.ContainsKey).Select(name => candidates[name]).ToArray();
     }
@@ -145,19 +146,37 @@ public sealed class LanguageModels(HttpClient httpClient, SecretStore secrets, F
         return json.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString() ?? "";
     }
 
-    private async Task<string> OllamaAsync(string baseUrl, string model, string system, string prompt, CancellationToken cancellationToken)
+    /// <param name="contextLength">The tokens Ollama is to make room for; null leaves that to Ollama.</param>
+    private async Task<string> OllamaAsync(string baseUrl, string model, string system, string prompt, CancellationToken cancellationToken, int? contextLength = null)
     {
         using var response = await Http.SendAsync(httpClient, () => new HttpRequestMessage(HttpMethod.Post, baseUrl.TrimEnd('/') + "/api/chat")
         {
-            Content = JsonContent.Create(new
-            {
-                model,
-                stream = false,
-                messages = new[] { new { role = "system", content = system }, new { role = "user", content = prompt } },
-            }),
+            Content = JsonContent.Create(OllamaRequest(model, system, prompt, contextLength)),
         }, "Ollama", cancellationToken).ConfigureAwait(false);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken).ConfigureAwait(false);
         return json.GetProperty("message").GetProperty("content").GetString() ?? "";
+    }
+
+    internal static object OllamaRequest(string model, string system, string prompt, int? contextLength)
+    {
+        var messages = new[] { new { role = "system", content = system }, new { role = "user", content = prompt } };
+        return contextLength is { } length
+            ? new { model, stream = false, messages, options = new { num_ctx = length } }
+            : new { model, stream = false, messages };
+    }
+
+    /// <summary>
+    /// Room for a request and its answer. Ollama drops the beginning of what does
+    /// not fit without a word, and a transcript read by half would look checked.
+    /// Counted with 2.5 characters a token, fewer than German or English have, and
+    /// 4096 tokens for the thinking and the answer. In steps, because Ollama loads
+    /// the model again for every other length.
+    /// </summary>
+    internal static int OllamaContext(string system, string prompt)
+    {
+        const int step = 4096;
+        var tokens = (int)((system.Length + prompt.Length) / 2.5) + 4096;
+        return (tokens + step - 1) / step * step;
     }
 
     private static async Task<string> ClaudeCliAsync(string path, string model, string effort, string system, string prompt, CancellationToken cancellationToken)

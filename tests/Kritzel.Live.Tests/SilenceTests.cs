@@ -133,6 +133,28 @@ public sealed class SilenceTests : IDisposable
     }
 
     [Fact]
+    public void Of_a_meeting_only_the_kept_sound_is_written_again()
+    {
+        Tone(Path.Combine(directory, "tone.wav"), 3);
+        AudioPreprocessor.EncodeAac(Path.Combine(directory, "tone.wav"), Path.Combine(directory, "audio.m4a"));
+        File.Move(Path.Combine(directory, "tone.wav"), Path.Combine(directory, "Source.WAV"));
+        File.WriteAllText(Path.Combine(directory, "meta.json"), "{}");
+        var before = File.ReadAllBytes(Path.Combine(directory, "audio.m4a"));
+
+        PrivateTalkService.SilenceKept(directory, new PrivateTalkSilences([], []));
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(directory, "audio.m4a")));
+        Assert.Equal(["audio.m4a", "meta.json", "Source.WAV"], Directory.GetFiles(directory).Select(Path.GetFileName).Order(StringComparer.OrdinalIgnoreCase));
+
+        PrivateTalkService.SilenceKept(directory, new PrivateTalkSilences([new(1000, 2000)], [new(1000, 2000)]));
+        Assert.Equal(["audio.m4a", "meta.json", "source.m4a"], Directory.GetFiles(directory).Select(Path.GetFileName).Order(StringComparer.OrdinalIgnoreCase));
+        foreach (var name in new[] { "audio.m4a", "source.m4a" })
+        {
+            Assert.InRange(Loudest(Path.Combine(directory, name), 1, 1060, 1940), 0, 0.01);
+            Assert.InRange(Loudest(Path.Combine(directory, name), 1, 100, 900), 0.2, 1);
+        }
+    }
+
+    [Fact]
     public void A_file_that_cannot_be_read_stays_as_it_is()
     {
         var kept = Path.Combine(directory, "audio.m4a");
