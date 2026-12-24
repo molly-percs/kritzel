@@ -5,7 +5,8 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    # Not just v*, or the tag of the model that tells voices apart would start this too.
+    tags: ['v[0-9]*']
 
 permissions:
   contents: read
