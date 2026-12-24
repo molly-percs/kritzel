@@ -24,7 +24,7 @@ namespace Kritzel.Live.Tests;
 /// how the look is judged — over a flat colour standing in for the blurred
 /// desktop, since a bitmap of the window cannot capture the acrylic behind it.
 /// </summary>
-public sealed class WindowShotsTests
+public sealed partial class WindowShotsTests
 {
     private static readonly Point OffScreen = new(-12000, -12000);
 

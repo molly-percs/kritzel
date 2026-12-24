@@ -94,6 +94,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
     private readonly ISpeechService speech;
     private readonly IVoiceService? voices;
     private readonly LanguageModels languageModels;
+    private readonly string? templates;
     private readonly Func<string, AppSettings, ITranscriptionEngine>? localEngineFactory;
     private readonly Channel<string> queue = Channel.CreateUnbounded<string>();
     private readonly CancellationTokenSource lifetime = new();
@@ -138,8 +139,10 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         HttpClient httpClient,
         ISpeechService speech,
         Func<string, AppSettings, ITranscriptionEngine>? localEngineFactory = null,
-        IVoiceService? voices = null)
+        IVoiceService? voices = null,
+        string? templates = null)
     {
+        this.templates = templates;
         this.settings = settings;
         this.configReadable = configReadable;
         this.secrets = secrets;
@@ -500,6 +503,32 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         SessionsChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>What summary.stale says when the transcript is the same and only the summary is to be another one.</summary>
+    public const string RewriteReason = "type";
+
+    /// <summary>
+    /// The type of meeting somebody chose for a summary, which is then written
+    /// again. The one there is stays readable until the new one is done; copies
+    /// filed elsewhere stay as they are.
+    /// </summary>
+    public void SetMeetingType(string directory, string id)
+    {
+        directory = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar);
+        if (!TryUseIdleSession(directory, () =>
+        {
+            new MeetingTypeChoice(id, ByUser: true).Write(directory);
+            // One already out of date for another reason stays so for that one.
+            if (Has(directory, "summary.md") && !Has(directory, "summary.stale"))
+                AtomicFiles.Write(Path.Combine(directory, "summary.stale"), RewriteReason);
+            foreach (var marker in new[] { "summary.failed", "summary.deferred", "summary.off" }) File.Delete(Path.Combine(directory, marker));
+            WriteLedger(directory, ReadLedger(directory) with { SummaryAttempts = 0 });
+        }))
+            throw new InvalidOperationException(T(
+                "This recording is being processed right now, try again when it is done",
+                "Diese Aufnahme wird gerade verarbeitet, versuch es noch einmal, wenn sie fertig ist"));
+        Enqueue(directory);
+    }
+
     private async Task WorkerAsync(CancellationToken cancellationToken)
     {
         try
@@ -817,11 +846,13 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         if (Has(directory, "summary.failed") || Has(directory, "summary.off")) return true;
         if (Has(directory, "summary.md") && !Has(directory, "summary.stale")) return true;
         currentProgress?.Begin(ProgressStep.Summary);
-        Publish(directory, "summary", T("Writing the summary…", "Schreibe die Zusammenfassung…"), true);
+        Publish(directory, "summary", ReadText(directory, "summary.stale") == RewriteReason
+            ? T("Rewriting the summary…", "Schreibe die Zusammenfassung neu…")
+            : T("Writing the summary…", "Schreibe die Zusammenfassung…"), true);
         try
         {
             var markdown = await File.ReadAllTextAsync(Path.Combine(directory, "transcript.md"), cancellationToken).ConfigureAwait(false);
-            await new SummaryService(languageModels, settings).GenerateAsync(directory, markdown, cancellationToken).ConfigureAwait(false);
+            await new SummaryService(languageModels, settings, templates).GenerateAsync(directory, markdown, cancellationToken).ConfigureAwait(false);
             File.Delete(Path.Combine(directory, "summary.deferred"));
             return true;
         }

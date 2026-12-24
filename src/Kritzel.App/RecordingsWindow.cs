@@ -62,6 +62,9 @@ internal sealed class RecordingsWindow : Window
     private readonly System.Windows.Controls.Button copyTranscript;
     private readonly System.Windows.Controls.Button copySummary;
     private readonly Grid transcriptPanel = new();
+    /// <summary>The type the summary is written after, over the summary while that is switched on.</summary>
+    private readonly System.Windows.Controls.ComboBox types = new() { MinWidth = 160, MaxWidth = 280 };
+    private readonly StackPanel typeLine = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 8, 12, 8), Visibility = Visibility.Collapsed };
     // Set while the list is filled again, so the selection is shown once, when
     // it is complete, and not once for every row put back into it.
     private bool restoringSelection;
@@ -156,7 +159,8 @@ internal sealed class RecordingsWindow : Window
         copySummary = CopyButton(() => summaryMarkdown);
         tabs.Items.Add(new TabItem { Header = T("Transcript", "Transkript"), Content = WithCopy(transcript, copyTranscript) });
         tabs.Items.Add(new TabItem { Header = T("Speakers", "Sprecher"), Content = Ui.Scroll(speakers) });
-        tabs.Items.Add(new TabItem { Header = T("Summary", "Zusammenfassung"), Content = WithCopy(summary, copySummary) });
+        tabs.Items.Add(new TabItem { Header = T("Summary", "Zusammenfassung"), Content = WithType(WithCopy(summary, copySummary)) });
+        types.SelectionChanged += (_, _) => ChooseType();
         engineTabs.SelectionChanged += async (_, args) =>
         {
             if (!updatingChoices && args.Source == engineTabs) await ShowTranscriptAsync();
@@ -567,6 +571,7 @@ internal sealed class RecordingsWindow : Window
     {
         var version = ++transcriptShown;
         speakers.Children.Clear();
+        typeLine.Visibility = Visibility.Collapsed;
         var item = Selected?.Item;
         if (engineTabs.SelectedItem is not TabItem { Tag: TranscriptChoice choice })
         {
@@ -593,13 +598,63 @@ internal sealed class RecordingsWindow : Window
         var storedSummaryText = await ReadAsync(Path.Combine(directory, "summary.md"));
         var summaryText = storedSummaryText
             ?? (item?.Summary == ProcessingStep.Off ? T("Summaries off", "Zusammenfassungen aus") : T("No summary yet", "Noch keine Zusammenfassung"));
-        if (File.Exists(Path.Combine(directory, "summary.stale")))
+        // One that is only written again belongs to this transcript, and needs no such line.
+        if (await ReadAsync(Path.Combine(directory, "summary.stale")) is { } stale && stale.Trim() != ProcessingCoordinator.RewriteReason)
             summaryText = T("Summary of the previous transcript\n\n", "Zusammenfassung des vorherigen Transkripts\n\n") + summaryText;
+        if (version != transcriptShown) return;
+        await ShowTypeAsync(directory, version);
         if (version != transcriptShown) return;
         transcript.ShowMarkdown(text);
         summary.ShowMarkdown(summaryText);
         SetCopySources(storedTranscript, storedSummaryText);
         await ShowSpeakersAsync(directory, item?.Title ?? "", version);
+    }
+
+    private Grid WithType(Grid pane)
+    {
+        var label = Ui.Title(T("Type", "Typ"));
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.Margin = new Thickness(0, 0, 10, 0);
+        System.Windows.Automation.AutomationProperties.SetName(types, label.Text);
+        typeLine.Children.Add(label);
+        typeLine.Children.Add(types);
+        var rows = new Grid();
+        rows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rows.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        rows.Children.Add(typeLine);
+        Grid.SetRow(pane, 1);
+        rows.Children.Add(pane);
+        return rows;
+    }
+
+    /// <summary>The type of the chosen meeting's summary, for its latest transcript only: an earlier one is not written again.</summary>
+    private async Task ShowTypeAsync(string directory, int version)
+    {
+        if (Selected is not { } row || row.Item.Directory != directory || runtime.Settings.Summary is not { IsOn: true, MeetingTypes: true }) return;
+        var (choices, chosen) = await Task.Run(() =>
+        {
+            var all = runtime.MeetingTypes();
+            return (all, MeetingTypes.Find(all, MeetingTypeChoice.Read(directory)?.Type));
+        });
+        if (version != transcriptShown) return;
+        updatingChoices = true;
+        types.ItemsSource = choices.Select(type => new ComboBoxItem { Content = type.Name, Tag = type.Id }).ToList();
+        types.SelectedIndex = choices.ToList().IndexOf(chosen);
+        updatingChoices = false;
+        types.IsEnabled = !IsBusy(row);
+        typeLine.Visibility = Visibility.Visible;
+    }
+
+    private void ChooseType()
+    {
+        if (updatingChoices || Selected is not { } row || types.SelectedItem is not ComboBoxItem { Tag: string id }) return;
+        types.IsEnabled = false;
+        try { runtime.SetMeetingType(row.Item.Directory, id); }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            Ui.ShowError(this, T("Couldn’t change the type", "Typ konnte nicht geändert werden"), exception.Message);
+            _ = ReloadAsync();
+        }
     }
 
     private void SetCopySources(string? transcriptText, string? summaryText)

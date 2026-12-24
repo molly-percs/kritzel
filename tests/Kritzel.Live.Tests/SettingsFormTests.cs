@@ -87,6 +87,25 @@ public sealed class SettingsFormTests
         }
     });
 
+    [Fact]
+    public void Summaries_by_meeting_type_are_offered_once_there_are_summaries() => On(SettingsPage.Notes, (runtime, form) =>
+    {
+        const string name = "Zusammenfassung nach Meeting-Typ";
+        CheckBox[] Toggles() => Visible<CheckBox>(form.View).Where(box => System.Windows.Automation.AutomationProperties.GetName(box) == name).ToArray();
+        Assert.Empty(Toggles());
+        Pick(form, "Dienst", "Automatisch");
+        var toggle = Assert.Single(Toggles());
+        Assert.False(toggle.IsChecked);
+        Assert.Contains(Visible<Button>(form.View), button => button.Content as string == "Vorlagen bearbeiten");
+        toggle.IsChecked = true;
+        toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Assert.True(runtime.Settings.Summary.MeetingTypes);
+        // Without summaries the row goes, and what was switched on is still on when they are back.
+        Pick(form, "Dienst", "Aus (Standard)");
+        Assert.Empty(Toggles());
+        Assert.True(runtime.Settings.Summary.MeetingTypes);
+    });
+
     private static void On(SettingsPage page, Action<KritzelRuntime, SettingsForm> test) => WindowThread.Run(() =>
     {
         using var german = Localized.Use(InterfaceLanguage.German);

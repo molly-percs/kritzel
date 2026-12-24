@@ -453,12 +453,16 @@ public static class SpeakerFile
         AtomicFiles.WriteJsonAsync(Path.Combine(directory, "speakers.json"), new { names, sources }, cancellationToken);
 }
 
-public sealed class SummaryService(LanguageModels models, Func<AppSettings> settings)
+/// <param name="templates">The folder with somebody's own templates for the types of meetings.</param>
+public sealed class SummaryService(LanguageModels models, Func<AppSettings> settings, string? templates = null)
 {
     public async Task<LanguageModelAnswer> GenerateAsync(string sessionDirectory, string transcriptMarkdown, CancellationToken cancellationToken)
     {
         var current = settings().Summary;
-        var template = string.IsNullOrWhiteSpace(current.Template) ? SummaryTemplate.Default : current.Template;
+        var template = current.MeetingTypes
+            ? MeetingTypeChoice.Settle(sessionDirectory, await ProcessingCoordinator.ReadTitleAsync(sessionDirectory, cancellationToken).ConfigureAwait(false),
+                MeetingTypes.Load(templates ?? "", current.Template)).Template
+            : string.IsNullOrWhiteSpace(current.Template) ? SummaryTemplate.Default : current.Template;
         var language = string.IsNullOrWhiteSpace(current.Language)
             ? "Write in the language the meeting was held in."
             : $"Write in {current.Language}.";

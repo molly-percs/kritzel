@@ -63,7 +63,15 @@ internal sealed class DockController : IDisposable
         Action StartRecording,
         Action OpenMain,
         Action OpenSettings,
-        Action<string> DeleteFinished);
+        Action<string> DeleteFinished)
+    {
+        /// <summary>The kinds of meeting to choose from, asked for only while summaries are written by type.</summary>
+        public Func<IReadOnlyList<MeetingType>> Types { get; init; } = () => [];
+        /// <summary>The type the meeting in this folder probably is, by its title.</summary>
+        public Func<string, string, MeetingType?> SuggestType { get; init; } = (_, _) => null;
+        /// <summary>Writes down the type a person chose, before the meeting is kept.</summary>
+        public Action<string, string> ChooseType { get; init; } = (_, _) => { };
+    }
 
     private sealed class CallAsk(long id, RecordingAsk ask)
     {
@@ -84,8 +92,23 @@ internal sealed class DockController : IDisposable
         public CalendarEvent? Meeting { get; set; }
         /// <summary>Whatever the person typed stands, an emptied field included.</summary>
         public bool Typed { get; set; }
+        /// <summary>The line with the type of the meeting, null while summaries are not written by type.</summary>
+        public TypeLine? Type { get; set; }
         public bool Settled { get; set; }
         public Words? View { get; set; }
+    }
+
+    /// <summary>"Type: Weekly ▾" under the name of a meeting that just ended.</summary>
+    private sealed class TypeLine(FrameworkElement row, Button button, TextBlock name)
+    {
+        public FrameworkElement Row { get; } = row;
+        public Button Button { get; } = button;
+        public TextBlock Name { get; } = name;
+        /// <summary>What a person chose. Null as long as only the rules speak, which are asked again before the summary.</summary>
+        public string? Chosen { get; set; }
+        /// <summary>Counts the guesses, so that a slow one for an earlier name does not overwrite a later one.</summary>
+        public int Guess { get; set; }
+        public ContextMenu? Menu { get; set; }
     }
 
     /// <summary>A moment marked with the remember button, for as long as its panel is open.</summary>
@@ -192,7 +215,7 @@ internal sealed class DockController : IDisposable
         Dock.FoldedOnClick += (_, _) =>
         {
             model.EndAnnounce();
-            model.Held = Dock.Held;
+            model.Held = Holding;
             Render();
         };
         // Written off the window's thread: saving the settings writes a file.
@@ -213,6 +236,9 @@ internal sealed class DockController : IDisposable
     internal SideDock Dock { get; }
 
     internal DockView Shown => shown;
+
+    /// <summary>The menu of types, open or closed again; null while none was asked for.</summary>
+    internal ContextMenu? TypeMenu => keeps.GetValueOrDefault(shown.Id)?.Type?.Menu;
 
     internal SoundBars SignBars => signBars;
 
@@ -241,7 +267,12 @@ internal sealed class DockController : IDisposable
         () => App.ShowSettings(0),
         // A finished meeting goes the way a deleted one goes in the recordings
         // window: to the Recycle Bin, from where it can still be got back.
-        runtime.DeleteSession);
+        runtime.DeleteSession)
+    {
+        Types = runtime.MeetingTypes,
+        SuggestType = runtime.SuggestMeetingType,
+        ChooseType = runtime.ChooseMeetingType,
+    };
 
     private void OnRecordingAsked(object? sender, RecordingAsk ask) => dispatcher.InvokeAsync(() => Asked(ask));
     private void OnAskWithdrawn(object? sender, EventArgs e) => dispatcher.InvokeAsync(AskWithdrawn);
@@ -441,6 +472,12 @@ internal sealed class DockController : IDisposable
         var keep = new KeepAsk(model.AskKeep(), finished, field, name, suggestion);
         // Only a field nobody touched takes the calendar's word for it.
         name.TextChanged += (_, _) => { if (name.IsKeyboardFocusWithin) keep.Typed = true; };
+        if (actions.Settings().Summary is { IsOn: true, MeetingTypes: true })
+        {
+            keep.Type = TypeRow(keep);
+            name.TextChanged += (_, _) => _ = SuggestTypeAsync(keep, TimeSpan.FromMilliseconds(300));
+            _ = SuggestTypeAsync(keep, TimeSpan.Zero);
+        }
         keeps[keep.Id] = keep;
         Render();
         _ = SuggestNameAsync(keep);
@@ -459,13 +496,88 @@ internal sealed class DockController : IDisposable
         });
     }
 
+    /// <summary>
+    /// Fills in the type the title speaks for. The question is on the bar long
+    /// before: earlier meetings may have to be read for it, on a slow disk too.
+    /// </summary>
+    private async Task SuggestTypeAsync(KeepAsk keep, TimeSpan after)
+    {
+        if (keep.Type is not { Chosen: null } line) return;
+        var guess = ++line.Guess;
+        // While somebody types, only the name they stop at is looked up.
+        if (after > TimeSpan.Zero) await Task.Delay(after);
+        if (guess != line.Guess || keep.Settled) return;
+        var title = keep.Name.Text;
+        var type = await Task.Run(() => actions.SuggestType(keep.Finished.Directory, title));
+        if (type is not null && guess == line.Guess && line.Chosen is null) SayType(line, type.Name);
+    }
+
+    private static void SayType(TypeLine line, string name)
+    {
+        line.Name.Text = name;
+        System.Windows.Automation.AutomationProperties.SetName(line.Button, T("Type", "Typ") + ": " + name);
+    }
+
+    private TypeLine TypeRow(KeepAsk keep)
+    {
+        var label = Line(T("Type", "Typ"));
+        label.TextWrapping = TextWrapping.NoWrap;
+        label.Margin = new Thickness(0, 0, 8, 0);
+        label.VerticalAlignment = VerticalAlignment.Center;
+        var name = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
+        var arrow = Glyph("\uE70D", Brand.Text, 8);
+        arrow.Margin = new Thickness(6, 1, 0, 0);
+        arrow.VerticalAlignment = VerticalAlignment.Center;
+        var words = new DockPanel();
+        DockPanel.SetDock(arrow, System.Windows.Controls.Dock.Right);
+        words.Children.Add(arrow);
+        words.Children.Add(name);
+        var button = Small("", () => _ = OpenTypesAsync(keep));
+        button.Content = words;
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        // As wide as the name above it, where a type of one's own may have a long name.
+        var row = new Grid { Width = SideDock.MaxOpenWidth - PanelInset, Margin = new Thickness(0, 8, 0, 0) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(label);
+        Grid.SetColumn(button, 1);
+        row.Children.Add(button);
+        var line = new TypeLine(row, button, name);
+        SayType(line, T("Standard", "Standard"));
+        return line;
+    }
+
+    private async Task OpenTypesAsync(KeepAsk keep)
+    {
+        if (keep.Type is not { } line) return;
+        var types = await Task.Run(actions.Types);
+        if (keep.Settled || types.Count == 0) return;
+        var menu = new ContextMenu { PlacementTarget = line.Button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (var type in types)
+        {
+            // As a text block, because the name of somebody's file may have an underscore in it.
+            var item = new MenuItem { Header = new TextBlock { Text = type.Name }, IsChecked = type.Name == line.Name.Text };
+            item.Click += (_, _) =>
+            {
+                line.Chosen = type.Id;
+                SayType(line, type.Name);
+            };
+            menu.Items.Add(item);
+        }
+        line.Menu = menu;
+        menu.IsOpen = true;
+    }
+
     private void Keep(KeepAsk keep)
     {
         if (!Settle(keep)) return;
         var entered = keep.Name.Text.Trim();
         var own = keep.Typed;
+        var type = keep.Type?.Chosen;
         _ = Task.Run(async () =>
         {
+            // Before the folder takes the new name, and long before the summary.
+            if (type is not null) actions.ChooseType(keep.Finished.Directory, type);
             var title = own || entered.Length > 0 ? entered : (await keep.Suggestion)?.Subject;
             actions.Keep(keep.Finished.Directory, title);
         });
@@ -481,6 +593,7 @@ internal sealed class DockController : IDisposable
     {
         if (keep.Settled) return false;
         keep.Settled = true;
+        if (keep.Type?.Menu is { } menu) menu.IsOpen = false;
         model.EndKeep(keep.Id);
         keeps.Remove(keep.Id);
         Render();
@@ -558,9 +671,12 @@ internal sealed class DockController : IDisposable
         Render();
     }
 
+    /// <summary>Somebody choosing from the type menu is not on the bar with the pointer, and still busy with its question.</summary>
+    private bool Holding => Dock.Held || keeps.Values.Any(keep => keep.Type?.Menu is { IsOpen: true });
+
     private void OnTick(TimeSpan elapsed)
     {
-        model.Held = Dock.Held;
+        model.Held = Holding;
         var ranOut = model.Advance(elapsed);
         foreach (var timeout in ranOut.Count == 0 ? Array.Empty<DockTimeout>() : ranOut.ToArray())
         {
@@ -670,9 +786,11 @@ internal sealed class DockController : IDisposable
             case DockMode.KeepQuestion when keeps.TryGetValue(shown.Id, out var keep):
                 sign = Dot(Brand.Accent, 6);
                 SideDock.Detach(keep.Field);
+                UIElement[] below = keep.Type is { } line ? [line.Row] : [];
+                foreach (var row in below) SideDock.Detach((FrameworkElement)row);
                 words = Panel(Dot(Brand.Accent, 8), T("Keep this meeting?", "Meeting anlegen?"), Recorded(keep), true,
-                    keep.Field,
-                    Buttons(Small(T("Keep", "Anlegen"), () => Keep(keep), accent: true), Small(T("Discard", "Verwerfen"), () => Discard(keep))));
+                    [keep.Field, .. below,
+                    Buttons(Small(T("Keep", "Anlegen"), () => Keep(keep), accent: true), Small(T("Discard", "Verwerfen"), () => Discard(keep)))]);
                 keep.View = words;
                 break;
             case DockMode.Recording or DockMode.Paused:

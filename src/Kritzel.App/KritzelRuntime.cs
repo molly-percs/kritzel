@@ -82,7 +82,8 @@ public sealed class KritzelRuntime : IAsyncDisposable
         models = new ModelManager(dataDirectory, httpClient);
         speech = new SpeechService(models, () => capture.IsRunning);
         voices = new VoiceService(models, () => Settings.Transcription.TellVoicesApart, () => capture.IsRunning);
-        processing = new ProcessingCoordinator(() => Settings, () => !ConfigUnreadable, secrets, models, httpClient, speech, voices: voices);
+        processing = new ProcessingCoordinator(() => Settings, () => !ConfigUnreadable, secrets, models, httpClient, speech, voices: voices,
+            templates: TemplatesFolder);
         callTranscriber = new CallTranscriber(capture, speech, TranscribesDuringCalls);
         callVoices = new CallVoices(capture, voices, TranscribesDuringCalls);
         ModelCatalog = new ModelCatalogService(httpClient, secrets, dataDirectory, lifetime.Token);
@@ -468,6 +469,31 @@ public sealed class KritzelRuntime : IAsyncDisposable
         var events = await OutlookCalendar.ReadAsync(start - MeetingMatcher.DefaultTolerance, end + MeetingMatcher.DefaultTolerance);
         return MeetingMatcher.Best(events, start, end);
     }
+
+    // MARK: meeting types
+
+    /// <summary>Where somebody's own templates for the types of meetings are.</summary>
+    public string TemplatesFolder => Path.Combine(DataDirectory, "templates");
+
+    /// <summary>The types a summary can be written after, read from the folder each time: somebody may be editing one just now.</summary>
+    public IReadOnlyList<MeetingType> MeetingTypes() => Kritzel.Core.Processing.MeetingTypes.Load(TemplatesFolder, Settings.Summary.Template);
+
+    /// <summary>The type of a meeting that just ended, as far as its title tells.</summary>
+    public MeetingType SuggestMeetingType(string directory, string title) =>
+        Kritzel.Core.Processing.MeetingTypes.Suggest(title, MeetingTypes(), name => MeetingTypeHistory.Last(Settings.RecordingsDirectory, name, directory));
+
+    /// <summary>Writes down the type chosen in the question after a meeting, which is still held out of the queue.</summary>
+    public void ChooseMeetingType(string directory, string id)
+    {
+        try { new MeetingTypeChoice(id, ByUser: true).Write(directory); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The summary is then written after the type the title speaks for, and can be written again from the recordings.
+        }
+    }
+
+    /// <summary>Another type for a meeting that has its summary: it is written again.</summary>
+    public void SetMeetingType(string directory, string id) => processing.SetMeetingType(directory, id);
 
     // MARK: the visible guest
 
