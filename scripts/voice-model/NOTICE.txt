@@ -1,0 +1,7 @@
+What kritzel tells the voices of a call apart with. kritzel fetches it by itself, there is nothing to install here.
+
+nemotron-3-diarization.int8.onnx is Nemotron-3-Diarization by NVIDIA (https://huggingface.co/nvidia/Nemotron-3-Diarization), under the OpenMDW License Agreement 1.1 (OpenMDW-1.1.txt), converted to ONNX with numbers of 8 bits by the sherpa-onnx project (https://github.com/k2-fsa/sherpa-onnx, model of 2026-12-21). kritzel changed nothing about it.
+
+voices-win-arm64.zip and voices-win-x64.zip each hold two libraries from the sherpa-onnx build of 2026-12-23, unchanged:
+sherpa-onnx-c-api.dll by the sherpa-onnx project, under the Apache License 2.0 (sherpa-onnx.txt)
+onnxruntime.dll, ONNX Runtime 1.32.0 by Microsoft (https://github.com/microsoft/onnxruntime), under the MIT License (ONNX Runtime.txt)

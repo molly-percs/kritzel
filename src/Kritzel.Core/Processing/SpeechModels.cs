@@ -9,8 +9,9 @@ public sealed record SpeechModel(string Id, IReadOnlyList<DownloadArtifact> File
 }
 
 /// <summary>
-/// NVIDIA's Parakeet v3 in the three forms kritzel runs it in. Every file is
-/// pinned to one revision and checked against its SHA-256 after the download.
+/// NVIDIA's Parakeet v3 in the three forms kritzel runs it in, and the model
+/// that tells voices apart. Every file is pinned to one revision and checked
+/// against its SHA-256 after the download.
 /// </summary>
 public static class SpeechModels
 {
@@ -20,12 +21,18 @@ public static class SpeechModels
     public const string ParakeetNpu = "parakeet-npu";
     /// <summary>For the Hexagon NPU of a Snapdragon X, faster still.</summary>
     public const string ParakeetHexagon = "parakeet-hexagon";
+    /// <summary>NVIDIA's Nemotron-3-Diarization, which hears who speaks when. It writes no words.</summary>
+    public const string Voices = "voices";
+    public const string VoicesFile = "nemotron-3-diarization.int8.onnx";
 
     private const string OnnxSource = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/47ae16ffe8296c615b38407145d645adf5f9e8c0/";
     private const string NpuSource = "https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-ov/resolve/b299728668074299b2d19208d30d28460ad81adb/";
 
     /// <summary>Made by scripts/speech-model from the version Qualcomm publishes, in a release of kritzel's own.</summary>
     private const string HexagonSource = "https://github.com/molly-percs/kritzel/releases/download/speech-model-1/";
+
+    /// <summary>A copy of sherpa-onnx's conversion, unpacked, by .github/workflows/voice-model.yml.</summary>
+    private const string VoicesSource = "https://github.com/molly-percs/kritzel/releases/download/voice-model-1/";
 
     public static IReadOnlyDictionary<string, SpeechModel> All { get; } = new[]
     {
@@ -55,6 +62,10 @@ public static class SpeechModels
             File(HexagonSource, "decoder.data", 48_870_400, "b85453f6a1bdae960f6cd9c0b361f3f5ef6b768a6db18f0b2423ca699983afc1"),
             File(HexagonSource, "encoder.onnx", 989, "2c43866260671d1c6f6d96c990262de35b130dc70d4ecffbed87c5f97461ae56"),
             File(HexagonSource, "encoder_qnn.bin", 1_208_496_128, "b6c80b4bdff308a7665ce734a754a1d76f7b56656b19f7d06a2fbacae8eca180"),
+        ]),
+        new SpeechModel(Voices,
+        [
+            File(VoicesSource, VoicesFile, 104_148_546, "f8080df07a3d4f9410cca87d2af09f07d0d71eb293665a7913ae13a262af3040"),
         ]),
     }.ToDictionary(model => model.Id, StringComparer.OrdinalIgnoreCase);
 

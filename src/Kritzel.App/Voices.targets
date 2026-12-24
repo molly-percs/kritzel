@@ -1,0 +1,37 @@
+<Project>
+  <!--
+    What tells voices apart needs a build of sherpa-onnx that is in no NuGet
+    package yet. It comes from a release of kritzel's own, once and checked by its
+    sum, and goes into a folder beside the app: the sherpa-onnx that recognises
+    speech stays the one from NuGet. Without these files kritzel builds and runs
+    all the same, only without voices. Build-Release.ps1 insists on them.
+  -->
+  <PropertyGroup>
+    <VoicesSource>https://github.com/molly-percs/kritzel/releases/download/voice-model-1/</VoicesSource>
+    <VoicesTools>$(MSBuildThisFileDirectory)../../.tools/</VoicesTools>
+  </PropertyGroup>
+  <Target Name="AddVoices" BeforeTargets="AssignTargetPaths">
+    <PropertyGroup>
+      <VoicesRuntime>$(RuntimeIdentifier)</VoicesRuntime>
+      <VoicesRuntime Condition="'$(VoicesRuntime)' == ''">$(NETCoreSdkRuntimeIdentifier)</VoicesRuntime>
+      <VoicesSum Condition="'$(VoicesRuntime)' == 'win-arm64'">a4fe1ba6b6ec82f21f42b59aef922aff6a07918854651ac9dacfdd537d49a76d</VoicesSum>
+      <VoicesSum Condition="'$(VoicesRuntime)' == 'win-x64'">5e416df6b79c751fb108276833392b83158f5b2bf3f4403edd43d81c485faec1</VoicesSum>
+      <VoicesZip>$(VoicesTools)voices-$(VoicesRuntime).zip</VoicesZip>
+      <!-- The sum in the name: another build unpacks into another folder. -->
+      <VoicesFolder Condition="'$(VoicesSum)' != ''">$(VoicesTools)voices-$(VoicesRuntime)-$(VoicesSum.Substring(0, 8))/</VoicesFolder>
+    </PropertyGroup>
+    <DownloadFile Condition="'$(VoicesSum)' != '' and !Exists('$(VoicesZip)')" SourceUrl="$(VoicesSource)voices-$(VoicesRuntime).zip"
+      DestinationFolder="$(VoicesTools)" Retries="1" ContinueOnError="true" />
+    <GetFileHash Condition="'$(VoicesSum)' != '' and Exists('$(VoicesZip)')" Files="$(VoicesZip)" HashEncoding="hex">
+      <Output TaskParameter="Hash" PropertyName="VoicesFound" />
+    </GetFileHash>
+    <Error Condition="'$(VoicesFound)' != '' and !$(VoicesFound.Equals('$(VoicesSum)', StringComparison.OrdinalIgnoreCase))"
+      Text="$(VoicesZip) is not the expected download. Delete it to fetch it again." />
+    <Error Condition="'$(VoicesFound)' == '' and '$(VoicesRequired)' == 'true'" Text="The libraries that tell voices apart are missing." />
+    <Unzip Condition="'$(VoicesFound)' != ''" SourceFiles="$(VoicesZip)" DestinationFolder="$(VoicesFolder)" SkipUnchangedFiles="true" />
+    <ItemGroup Condition="'$(VoicesFound)' != ''">
+      <VoicesLibrary Include="$(VoicesFolder)*.dll" />
+      <Content Include="@(VoicesLibrary)" Link="voices/%(VoicesLibrary.Filename)%(VoicesLibrary.Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -11,6 +11,7 @@ of every installed copy.
 |---|---|---|
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | 2.0.4 | Apache 2.0 |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime), distributed with sherpa-onnx | 1.28.2 | MIT |
+| Both once more in the folder `voices`, to tell voices apart: sherpa-onnx, build of 2026-12-23, and ONNX Runtime | 1.32.0 | Apache 2.0 and MIT |
 | [ONNX Runtime QNN](https://github.com/onnxruntime/onnxruntime-qnn), in the installer for ARM only | 2.9.0 | MIT |
 | Qualcomm AI Runtime, distributed with it | 2.53 | Qualcomm AI Stack Licence |
 | [Silero VAD](https://github.com/snakers4/silero-vad), which finds the speech in a recording | | MIT |
@@ -30,3 +31,10 @@ FluidInference. For the NPU of Snapdragon X, kritzel translates
 [Qualcomm's ONNX form](https://huggingface.co/qualcomm/Parakeet-TDT-0.6B-v3) and
 publishes the result in a [release of its own](https://github.com/molly-percs/kritzel/releases/tag/speech-model-1)
 (`scripts/speech-model`).
+
+The model that tells voices apart is downloaded as well:
+[Nemotron-3-Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) by
+NVIDIA, under the [OpenMDW License Agreement 1.1](https://openmdw.ai/license/1-1/),
+converted to ONNX by the sherpa-onnx project. kritzel keeps an unchanged copy in a
+[release of its own](https://github.com/molly-percs/kritzel/releases/tag/voice-model-1)
+(`scripts/voice-model`).

@@ -43,4 +43,5 @@
     <PackageReference Include="org.k2fsa.sherpa.onnx" />
     <PackageReference Include="Velopack" />
   </ItemGroup>
+  <Import Project="Voices.targets" />
 </Project>

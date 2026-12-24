@@ -92,7 +92,8 @@ function Assert-Nameless([string] $folder) {
 
 foreach ($kind in $kinds) {
     $publish = "$root\artifacts\publish-$($kind.Runtime)"
-    dotnet publish "$root\src\Kritzel.App" --configuration Release --runtime $kind.Runtime --self-contained --output $publish
+    # An installer without the libraries that tell voices apart would look fine and be wrong; see Voices.targets.
+    dotnet publish "$root\src\Kritzel.App" --configuration Release --runtime $kind.Runtime --self-contained --output $publish -p:VoicesRequired=true
     Add-Accelerator $publish $accelerators[$kind.Runtime]
     Assert-Nameless $publish
     & "$tools\vpk.exe" pack --packId kritzel --packVersion $version --packDir $publish --mainExe kritzel.exe `

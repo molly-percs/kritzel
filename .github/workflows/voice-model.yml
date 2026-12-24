@@ -1,0 +1,46 @@
+# Keeps a copy of what kritzel tells voices apart with, in a release of its own:
+# the model, which kritzel downloads, and the libraries, which are built into it.
+# The libraries are a nightly build of sherpa-onnx, and the next night replaces it
+# at its source. Then this fails at the sums, and the release has to be made from
+# archives somebody kept: python scripts/voice-model/pack.py <archives> <result>.
+#
+# git tag voice-model-1, git push origin voice-model-1. For another version, pack.py,
+# SpeechModels.cs and Kritzel.App.csproj have to name the new files first.
+name: Voice model
+
+on:
+  push:
+    tags: ['voice-model-*']
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Fetch and check
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $source = 'https://github.com/k2-fsa/sherpa-onnx/releases/download'
+          New-Item archives -ItemType Directory | Out-Null
+          curl.exe -sSfL -o archives/voices-model.tar.bz2 $source/speaker-segmentation-models/sherpa-onnx-nemotron-3-diarization-int8-2026-12-21.tar.bz2
+          curl.exe -sSfL -o archives/win-arm64.tar.bz2 $source/nightly/sherpa-onnx-nightly-windows-arm64-shared.tar.bz2
+          curl.exe -sSfL -o archives/win-x64.tar.bz2 $source/nightly/sherpa-onnx-nightly-windows-x64-shared.tar.bz2
+          python scripts/voice-model/pack.py archives release
+          Copy-Item 'Licenses/OpenMDW-1.1.txt', 'Licenses/sherpa-onnx.txt', 'Licenses/ONNX Runtime.txt', 'scripts/voice-model/NOTICE.txt' release
+      - name: Publish
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Never the latest release: that name belongs to the app.
+          gh release create $env:GITHUB_REF_NAME --prerelease --title "Telling voices apart, $($env:GITHUB_REF_NAME.Split('-')[-1])" --notes-file scripts/voice-model/NOTICE.txt (Get-ChildItem release -File).FullName
+          Get-ChildItem release -File | ForEach-Object { "::notice title=$($_.Name)::$($_.Length) $((Get-FileHash $_).Hash.ToLowerInvariant())" }
