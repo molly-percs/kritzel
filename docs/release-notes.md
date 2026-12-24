@@ -1,15 +1,19 @@
-The first public version of kritzel.
+kritzel now also runs natively on computers with an ARM processor, such as
+Snapdragon, and there is one download for every Windows 11 computer.
 
-Download `kritzel-win-Setup.exe` below and run it. The installer is not signed,
-so Windows shows a warning: click *More info*, then *Run anyway*. The other
-files are for automatic updates and for a copy without installation.
+Download `kritzel-Setup.exe` below and run it. It looks at the processor in your
+computer, fetches the version made for it and checks that it arrived unchanged.
+The installer is not signed, so Windows shows a warning: click *More info*, then
+*Run anyway*. The other files are the two versions themselves, their automatic
+updates, and copies without installation.
 
-- Records calls in Teams, Zoom, Webex and other apps, with you and the others on separate tracks
-- Transcribes on your own computer, already during the call, in 25 European languages
-- Uses the NPU of an Intel Core Ultra after a second download
-- Takes the others' voices out of your microphone track when you use loudspeakers
-- Names meetings and people from classic Outlook and Teams live captions
-- Writes a summary with Claude, ChatGPT, Ollama or your own server, if you want one
+- New: a version for ARM processors
+- New: `kritzel-Setup.exe` picks the right version by itself
+- Changed: summaries are off until you choose who writes them. Before, kritzel
+  used Claude Code or another service by itself if it found one. **If you never
+  chose a service, choose one in the settings to keep getting summaries.**
+- New: GitHub signs a record of how the files were built, so you can check your
+  download (see the README)
 
-Tested on one laptop with Windows 11 and an Intel Core Ultra 7 155U. Please
-report problems on other computers as an issue.
+If you have kritzel already, it updates itself. The NPU is used on Intel
+processors only.

@@ -7,7 +7,7 @@ using Kritzel.App.Speech;
 using Kritzel.Core.Processing;
 using Kritzel.Core.Sessions;
 
-// The real speech models and devices, by hand, because no build server has them.
+// The real speech models and devices. scripts/Test-Speech.ps1 runs the first of these with a text it knows.
 //
 //   transcribe <data directory> <microphone.wav or -> <call.wav or ->
 //       Words and speed of the pass after a call.
@@ -15,14 +15,15 @@ using Kritzel.Core.Sessions;
 //       Records this computer's microphone and speakers while it plays the file,
 //       transcribes during the recording, and finishes it after.
 //
-// The data directory is kritzel's own, with the models in "models". The worker
-// is this program once more, as it is kritzel.exe in the app.
+// The data directory is kritzel's own, or one like it, with the models in "models";
+// a model that is missing is fetched. The worker is this program once more, as it is
+// kritzel.exe in the app.
 if (SpeechWorker.Run(args) is { } code) return code;
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 
 using var http = new HttpClient();
 var models = new ModelManager(args[1], http);
-if (!models.IsReady(SpeechModels.Parakeet)) throw new InvalidOperationException($"No speech model in {models.ModelDirectory}.");
+await models.EnsureReadyAsync(SpeechModels.Parakeet);
 var folder = Directory.CreateTempSubdirectory("kritzel-harness-").FullName;
 try
 {

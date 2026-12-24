@@ -12,13 +12,23 @@ joins the meeting and you do not need an account.
 
 ## Install
 
-1. Download [kritzel-win-Setup.exe](https://github.com/molly-percs/kritzel/releases/latest/download/kritzel-win-Setup.exe) and run it.
+1. Download [kritzel-Setup.exe](https://github.com/molly-percs/kritzel/releases/latest/download/kritzel-Setup.exe) and run it.
+   It looks at the processor in your computer and fetches the version made for it.
 2. The installer is not signed, so Windows shows a blue warning. Click *More
    info*, then *Run anyway*.
 3. kritzel opens a setup window. Click *Download speech model* (671 MB, once)
    and choose what should happen when a call starts.
 
-You need Windows 11 on a 64-bit Intel or AMD processor.
+You need Windows 11. There is one version for Intel and AMD processors and one
+for ARM processors such as Snapdragon. There is none for the Mac.
+
+GitHub builds the installers from the code in this repository and signs a record
+of it. If you have the [GitHub CLI](https://cli.github.com), you can check that
+your download is one of them:
+
+```powershell
+gh attestation verify kritzel-Setup.exe --repo molly-percs/kritzel
+```
 
 ## What it does
 
@@ -31,17 +41,17 @@ show up as yours.
 It transcribes while you are still talking and only when the computer has time
 to spare. After the call there is little left to do. The speech model is
 NVIDIA's Parakeet v3, which knows 25 European languages, among them English,
-German, French, Spanish and Polish. For other languages you can use AssemblyAI
-or OpenAI with your own key.
+German, French, Spanish and Polish. For other languages you can use AssemblyAI,
+OpenAI or ElevenLabs with your own key.
 
 If you have classic Outlook, kritzel names the recording after the appointment
 and knows who was invited. In Teams it reads the live captions, if you have them
 on, to tell who said what.
 
-Summaries are optional. They can come from Claude or ChatGPT with your
-subscription or an API key, from your own OpenAI-compatible server, or from
-Ollama on your computer. You can give kritzel a folder with background
-knowledge, and it will spell the names and terms in there correctly.
+Summaries are off until you choose who writes them: Claude or ChatGPT with your
+subscription or an API key, your own OpenAI-compatible server, or Ollama on your
+computer. You can give kritzel a folder with background knowledge, and it will
+spell the names and terms in there correctly.
 
 Every meeting is a folder with Markdown files. kritzel can put copies into
 another folder or create a page in OneNote.
@@ -50,13 +60,16 @@ The interface is in English or German.
 
 ## Speed
 
-Measured with four minutes of German speech on a laptop with an Intel Core Ultra
-7 155U, loading the model included:
+Measured with four minutes of German speech, loading the model included:
 
-| Runs on | Time for 4:09 of speech |
+| Runs on | Time for four minutes |
 |---|---|
-| Processor | 1:19 |
-| NPU | 0:20 |
+| Processor of a laptop with an Intel Core Ultra 7 155U | 1:19 |
+| NPU of the same laptop | 0:20 |
+| Processor of a Surface Pro with a Snapdragon X Plus, 8 cores | 0:10 |
+
+The first two are a recorded person, the third a Windows voice reading a text
+(`scripts/Test-Speech.ps1`).
 
 Pauses in a call are skipped and take no time. The NPU is the part of newer
 Intel processors that is made for AI. If yours has one, the settings offer a
@@ -68,7 +81,7 @@ laptop above and on no other. Should yours not work, the processor does the job.
 Recordings and transcripts stay in a folder on your computer. The sound is
 deleted once the transcript is written, unless you choose to keep it. Something
 leaves the computer only if you pick a cloud service for transcripts or
-summaries. There are no usage statistics. kritzel asks GitHub for new versions,
+summaries, and neither is picked for you. There are no usage statistics. kritzel asks GitHub for new versions,
 which you can turn off.
 
 **Ask before you record.** In many countries it is illegal to record a
@@ -86,13 +99,15 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 ```powershell
 dotnet run --project src/Kritzel.App
 dotnet test Kritzel.slnx            # some tests open windows for a few minutes
-./scripts/Build-Release.ps1         # the installer, needs PowerShell 7
+./scripts/Test-Speech.ps1           # reads a text aloud into a file and checks the transcript, needs PowerShell 7
+./scripts/Build-Release.ps1         # the installers, needs PowerShell 7
 ```
 
 | Folder | Contents |
 |---|---|
 | `src/Kritzel.Core` | Everything that needs no window: recording rules, echo removal, transcripts, settings |
 | `src/Kritzel.App` | The app: sound, speech recognition, bar, windows, Outlook, Teams and OneNote |
+| `src/Kritzel.Setup` | The small download that picks the right installer |
 | `tests` | Unit tests, tests with real windows, and a tool to measure speech recognition |
 
 The settings that are not in the window are listed in

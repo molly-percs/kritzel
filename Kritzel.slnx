@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Kritzel.App/Kritzel.App.csproj" />
     <Project Path="src/Kritzel.Core/Kritzel.Core.csproj" />
+    <Project Path="src/Kritzel.Setup/Kritzel.Setup.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Kritzel.Core.Tests/Kritzel.Core.Tests.csproj" />

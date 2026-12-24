@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The one download for everybody. It is small because it runs on the .NET Framework 4.8 that is part of every Windows 11. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>kritzel-Setup</AssemblyName>
+    <RootNamespace>Kritzel.Setup</RootNamespace>
+    <Product>kritzel</Product>
+    <AssemblyTitle>kritzel Setup</AssemblyTitle>
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../VERSION').Trim())</Version>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>../Kritzel.App/Assets/kritzel.ico</ApplicationIcon>
+    <DebugType>none</DebugType>
+    <!-- Where the two installers are, and what they must be. Build-Release.ps1 fills in the sums. -->
+    <DownloadFrom Condition="'$(DownloadFrom)' == ''">$(RepositoryUrl)/releases/download/v$(Version)</DownloadFrom>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="DownloadFrom" Value="$(DownloadFrom)" />
+    <AssemblyMetadata Include="win" Value="$(SumOfX64)" />
+    <AssemblyMetadata Include="win-arm64" Value="$(SumOfArm64)" />
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+</Project>

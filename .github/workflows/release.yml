@@ -1,4 +1,6 @@
-# A tag such as v1.0.0 builds the installer from that commit and publishes it.
+# A tag such as v1.0.0 builds the installers from that commit and publishes them.
+# They come out as a pre-release first, which no installed kritzel looks at,
+# and become the current version once they have installed on both kinds of processor.
 name: Release
 
 on:
@@ -6,26 +8,67 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
+    permissions:
+      contents: write
+      # For the proof that the files were built here, from this commit.
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       - name: Test
         run: dotnet test tests/Kritzel.Core.Tests --configuration Release
       # The tests with real windows need a desktop and run before tagging.
-      - name: Build the installer
+      - name: Build the installers
         shell: pwsh
         run: |
           if ("v$((Get-Content VERSION -Raw).Trim())" -ne $env:GITHUB_REF_NAME) { throw 'The tag and VERSION differ.' }
           ./scripts/Build-Release.ps1 -SkipTests
-      - name: Publish
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: artifacts/release/*
+      - name: Publish for trying
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME (Get-ChildItem artifacts/release).FullName --title "kritzel $((Get-Content VERSION -Raw).Trim())" --notes-file docs/release-notes.md
+        run: gh release create $env:GITHUB_REF_NAME (Get-ChildItem artifacts/release).FullName --prerelease --title "kritzel $((Get-Content VERSION -Raw).Trim())" --notes-file docs/release-notes.md
+
+  try:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, machine: 0x8664 }
+          - { os: windows-11-arm, machine: 0xAA64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Install with the one download for everybody
+        shell: pwsh
+        run: |
+          gh release download $env:GITHUB_REF_NAME --pattern kritzel-Setup.exe
+          $setup = Start-Process ./kritzel-Setup.exe --silent -Wait -PassThru
+          if ($setup.ExitCode) { throw "The installer ended with $($setup.ExitCode)." }
+          $app = "$env:LOCALAPPDATA\kritzel\current\kritzel.exe"
+          $bytes = [IO.File]::ReadAllBytes($app)
+          $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4)
+          if ($machine -ne ${{ matrix.machine }}) { throw ('This computer got the version for {0:X4}.' -f $machine) }
+          $kritzel = Start-Process $app -PassThru
+          if ($kritzel.WaitForExit(15000)) { throw "kritzel ended by itself with $($kritzel.ExitCode)." }
+          $kritzel.Kill()
+
+  publish:
+    needs: try
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - run: gh release edit "$GITHUB_REF_NAME" --prerelease=false --latest
