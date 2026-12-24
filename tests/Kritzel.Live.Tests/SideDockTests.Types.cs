@@ -28,11 +28,12 @@ public sealed partial class SideDockTests
         world.Settings.Summary.Backend = "ollama";
         world.Settings.Summary.MeetingTypes = true;
         var order = new ConcurrentQueue<string>();
-        var types = MeetingTypes.Load(Path.Combine(Path.GetTempPath(), "kritzel-no-such-folder"), null).Append(new MeetingType("Board_meeting", "Board_meeting of the whole company", "x")).ToArray();
+        // Read anew each time, because their names follow the language.
+        MeetingType[] Types() => MeetingTypes.Load(Path.Combine(Path.GetTempPath(), "kritzel-no-such-folder"), null).Append(new MeetingType("Board_meeting", "Board_meeting of the whole company", "x")).ToArray();
         var actions = world.Actions with
         {
-            Types = () => types,
-            SuggestType = (_, title) => MeetingTypes.Suggest(title, types, _ => null),
+            Types = Types,
+            SuggestType = (_, title) => MeetingTypes.Suggest(title, Types(), _ => null),
             ChooseType = (directory, id) => order.Enqueue($"type {id}"),
             Keep = (directory, title) => order.Enqueue($"keep {title}"),
         };
