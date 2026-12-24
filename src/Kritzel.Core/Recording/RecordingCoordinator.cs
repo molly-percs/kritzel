@@ -16,13 +16,24 @@ public interface IAudioCapture : IAsyncDisposable
     Task SetPausedAsync(bool paused, CancellationToken cancellationToken);
 }
 
+/// <summary>Who a pause belongs to, and so whose return ends it.</summary>
+public enum PauseReason
+{
+    /// <summary>The person pressed the button. Only the person ends it.</summary>
+    Manual,
+    /// <summary>The recording waits for the visible guest. The guest ends it, or the person who does not want to wait.</summary>
+    Guest,
+}
+
+/// <param name="Pause">Why the recording is paused, or null while it is not.</param>
 public sealed record RecordingState(
     bool IsRecording,
     bool IsPaused,
     DateTimeOffset? StartedAt,
     string? SessionDirectory,
     SessionTrigger? Trigger,
-    string? ProcessFamily)
+    string? ProcessFamily,
+    PauseReason? Pause = null)
 {
     public static RecordingState Ready { get; } = new(false, false, null, null, null, null);
 }
@@ -60,6 +71,10 @@ public sealed class RecordingCoordinator(
     private SessionHandle? current;
     private DateTimeOffset? pausedAt;
     private TimeSpan pausedFor;
+    /// <summary>The guest wants the recording to wait, whoever paused it first.</summary>
+    private bool guestWaits;
+    /// <summary>The person chose to record without the guest, which holds until this recording ends.</summary>
+    private bool guestOverruled;
     private DateTimeOffset? lastTick;
     private string? askedFamily;
     private bool askOpen;
@@ -75,6 +90,8 @@ public sealed class RecordingCoordinator(
     public event EventHandler<RecordingAsk>? StartAsked;
     /// <summary>The question no longer stands: the call ended, or a recording began another way.</summary>
     public event EventHandler? AskWithdrawn;
+    /// <summary>The person resumed a recording that waited for the guest. The guest no longer matters to this recording.</summary>
+    public event EventHandler? GuestOverruled;
 
     public void SetSessionsRoot(string rootDirectory) => sessions.RootDirectory = rootDirectory;
 
@@ -231,20 +248,106 @@ public sealed class RecordingCoordinator(
         try
         {
             if (current is null) return;
-            var paused = !State.IsPaused;
-            await capture.SetPausedAsync(paused, cancellationToken).ConfigureAwait(false);
-            if (paused) pausedAt = DateTimeOffset.UtcNow;
-            else if (pausedAt is { } started)
+            if (!State.IsPaused)
             {
-                pausedFor += DateTimeOffset.UtcNow - started;
-                pausedAt = null;
+                await SetPauseAsync(PauseReason.Manual, cancellationToken).ConfigureAwait(false);
+                return;
             }
-            Publish(State with { IsPaused = paused });
+            // Resuming while the guest is still missing is a decision against
+            // waiting for it, and has to outlast the guest's next change.
+            await SetPauseAsync(null, cancellationToken).ConfigureAwait(false);
+            if (!guestWaits) return;
+            OverruleGuest();
+            GuestOverruled?.Invoke(this, EventArgs.Empty);
         }
         finally
         {
             gate.Release();
         }
+    }
+
+    /// <summary>
+    /// Pauses because the guest is not in the call. A pause the person made stays
+    /// theirs, and a person who chose to record without the guest is not overruled.
+    /// </summary>
+    public async Task PauseForGuestAsync(CancellationToken cancellationToken = default)
+    {
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (current is null || guestOverruled || guestWaits) return;
+            if (!State.IsPaused) await SetPauseAsync(PauseReason.Guest, cancellationToken).ConfigureAwait(false);
+            guestWaits = true;
+            autoRecord.HoldSilence(true);
+            TraceGuest("waiting for the guest");
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>The guest is in the call: ends the guest's own pause and no other.</summary>
+    public async Task ResumeForGuestAsync(CancellationToken cancellationToken = default)
+    {
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (current is null || !guestWaits) return;
+            if (State.Pause == PauseReason.Guest) await SetPauseAsync(null, cancellationToken).ConfigureAwait(false);
+            guestWaits = false;
+            autoRecord.HoldSilence(false);
+            TraceGuest("the guest is in the call");
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// "Record without the guest": the recording goes on whoever paused it, since
+    /// that is what the button says, and the guest pauses it no more.
+    /// </summary>
+    public async Task RecordWithoutGuestAsync(CancellationToken cancellationToken = default)
+    {
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (current is null) return;
+            if (State.IsPaused) await SetPauseAsync(null, cancellationToken).ConfigureAwait(false);
+            OverruleGuest();
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private void OverruleGuest()
+    {
+        if (!guestOverruled) TraceGuest("recording without the guest");
+        guestOverruled = true;
+        guestWaits = false;
+        autoRecord.HoldSilence(false);
+    }
+
+    private void TraceGuest(string what)
+    {
+        var now = DateTimeOffset.Now;
+        Trace(now, what, Recent(now));
+    }
+
+    private async Task SetPauseAsync(PauseReason? reason, CancellationToken cancellationToken)
+    {
+        await capture.SetPausedAsync(reason is not null, cancellationToken).ConfigureAwait(false);
+        if (reason is not null) pausedAt = DateTimeOffset.UtcNow;
+        else if (pausedAt is { } started)
+        {
+            pausedFor += DateTimeOffset.UtcNow - started;
+            pausedAt = null;
+        }
+        Publish(State with { IsPaused = reason is not null, Pause = reason });
     }
 
     private async Task StartCoreAsync(
@@ -268,6 +371,7 @@ public sealed class RecordingCoordinator(
             throw;
         }
         current = session;
+        guestWaits = guestOverruled = false;
         pausedAt = null;
         pausedFor = TimeSpan.Zero;
         // A recording begun by hand while the question stood answers it.

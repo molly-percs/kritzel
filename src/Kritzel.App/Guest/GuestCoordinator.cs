@@ -16,6 +16,12 @@ internal interface IGuestRecording
     /// <summary>Ends the guest's own pause and no other.</summary>
     Task ResumeForGuestAsync();
 
+    /// <summary>The person records without the guest: ends any pause, and no pause for the guest follows in this recording.</summary>
+    Task RecordWithoutGuestAsync();
+
+    /// <summary>The person resumed the recording while it waited for the guest. May be raised on any thread.</summary>
+    event EventHandler? Overruled;
+
     /// <summary>The recording is over. May be raised on any thread.</summary>
     event EventHandler? Ended;
 }
@@ -61,6 +67,7 @@ internal sealed class GuestCoordinator : IDisposable
         this.settings = settings;
         this.dataDirectory = dataDirectory;
         recording.Ended += OnEnded;
+        recording.Overruled += OnOverruled;
     }
 
     public GuestHold Hold { get; private set; }
@@ -156,6 +163,7 @@ internal sealed class GuestCoordinator : IDisposable
             {
                 var (wanted, asked) = (!paused, round);
                 if (wanted) await recording.PauseForGuestAsync();
+                else if (letGo) await recording.RecordWithoutGuestAsync();
                 else await recording.ResumeForGuestAsync();
                 if (asked == round) paused = wanted;
             }
@@ -170,10 +178,14 @@ internal sealed class GuestCoordinator : IDisposable
         }
     }
 
-    private void OnEnded(object? sender, EventArgs e)
+    private void OnEnded(object? sender, EventArgs e) => OnWindowThread(End);
+
+    private void OnOverruled(object? sender, EventArgs e) => OnWindowThread(RecordWithoutGuest);
+
+    private void OnWindowThread(Action action)
     {
-        if (dispatcher.CheckAccess()) End();
-        else _ = dispatcher.InvokeAsync(End);
+        if (dispatcher.CheckAccess()) action();
+        else _ = dispatcher.InvokeAsync(action);
     }
 
     private void End()
@@ -189,6 +201,7 @@ internal sealed class GuestCoordinator : IDisposable
     public void Dispose()
     {
         recording.Ended -= OnEnded;
+        recording.Overruled -= OnOverruled;
         End();
     }
 }

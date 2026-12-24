@@ -4,6 +4,8 @@ using System.Windows.Threading;
 using Kritzel.App;
 using Kritzel.App.Guest;
 using Kritzel.Core.Configuration;
+using Kritzel.Core.Recording;
+using Kritzel.Core.Sessions;
 using Xunit;
 
 #pragma warning disable WPF0001 // The same native Fluent ThemeMode API as the app.
@@ -19,9 +21,13 @@ internal sealed class FakeRecording : IGuestRecording
     public Task? Slow { get; set; }
     public Exception? Fails { get; set; }
     public event EventHandler? Ended;
+    public event EventHandler? Overruled;
 
     public Task PauseForGuestAsync() => Ask("pause");
     public Task ResumeForGuestAsync() => Ask("resume");
+    public Task RecordWithoutGuestAsync() => Ask("without");
+
+    public void Overrule() => Overruled?.Invoke(this, EventArgs.Empty);
 
     public void End()
     {
@@ -160,14 +166,70 @@ public sealed class GuestCoordinatorTests
             stage.Window!.Close();
             stage.Coordinator.BringIn(null);
             GuestStage.Wait(0.1);
-            Assert.Equal(["pause", "resume"], stage.Recording.Asked);
+            Assert.Equal(["pause", "without"], stage.Recording.Asked);
 
             stage.Recording.End();
             Assert.False(stage.Window!.IsVisible);
             stage.Recording.IsRecording = true;
             stage.Coordinator.BringIn(null);
-            Assert.Equal(["pause", "resume", "pause"], stage.Recording.Asked);
+            Assert.Equal(["pause", "without", "pause"], stage.Recording.Asked);
         });
+    }
+
+    [Fact]
+    public void Resuming_by_hand_counts_as_recording_without_the_guest()
+    {
+        GuestStage.Run(stage =>
+        {
+            stage.Coordinator.BringIn(null);
+            // From another thread, as the recording reports it.
+            Task.Run(stage.Recording.Overrule).GetAwaiter().GetResult();
+            Assert.True(GuestStage.Until(() => stage.Coordinator.Hold == GuestHold.None, 5));
+            stage.Window!.Close();
+            Assert.Equal(GuestHold.None, stage.Coordinator.Hold);
+            Assert.DoesNotContain("resume", stage.Recording.Asked);
+        });
+    }
+
+    [Fact]
+    public async Task The_real_recording_waits_goes_on_and_tells_its_end()
+    {
+        var data = Path.Combine(Path.GetTempPath(), "kritzel-guest-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(data);
+        try
+        {
+            var options = new AutoRecordOptions(false, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(45), TimeSpan.FromMinutes(10), TimeSpan.FromHours(5));
+            await using var recorder = new RecordingCoordinator(new SessionStore(data, processId: 99), new AutoRecordPolicy(options), new NoCapture());
+            using var recording = new GuestRecording(recorder);
+            var (ended, overruled) = (0, 0);
+            recording.Ended += (_, _) => ended++;
+            recording.Overruled += (_, _) => overruled++;
+            Assert.False(recording.IsRecording);
+            await recording.PauseForGuestAsync();
+
+            await recorder.StartManualAsync(DateTimeOffset.Now);
+            Assert.True(recording.IsRecording);
+            await recording.PauseForGuestAsync();
+            Assert.Equal(PauseReason.Guest, recorder.State.Pause);
+            await recording.ResumeForGuestAsync();
+            Assert.False(recorder.State.IsPaused);
+            await recording.PauseForGuestAsync();
+            await recorder.TogglePauseAsync();
+            Assert.Equal((0, 1), (ended, overruled));
+
+            await recorder.StopAsync(DateTimeOffset.Now, "manual");
+            Assert.Equal((1, 1), (ended, overruled));
+            Assert.False(recording.IsRecording);
+        }
+        finally { Directory.Delete(data, true); }
+    }
+
+    private sealed class NoCapture : IAudioCapture
+    {
+        public Task StartAsync(SessionHandle session, string? processFamily, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task<CaptureStopResult> StopAsync(CancellationToken cancellationToken) => Task.FromResult(new CaptureStopResult(0, 0));
+        public Task SetPausedAsync(bool paused, CancellationToken cancellationToken) => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     [Fact]
@@ -198,7 +260,7 @@ public sealed class GuestCoordinatorTests
             stage.Recording.Slow = null;
             pausing.SetResult();
             Assert.True(GuestStage.Until(() => stage.Recording.Asked.Count == 2, 5));
-            Assert.Equal(["pause", "resume"], stage.Recording.Asked);
+            Assert.Equal(["pause", "without"], stage.Recording.Asked);
         });
     }
 

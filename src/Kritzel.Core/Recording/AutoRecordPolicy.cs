@@ -101,6 +101,7 @@ public sealed class AutoRecordPolicy(AutoRecordOptions initial)
     private bool standingDownAfterManualStop;
     private bool standingDownAfterDecline;
     private int startFailures;
+    private bool silenceHeld;
 
     public AutoRecordPhase Phase { get; private set; } = AutoRecordPhase.Watching;
 
@@ -118,6 +119,17 @@ public sealed class AutoRecordPolicy(AutoRecordOptions initial)
     }
 
     public void SetEnabled(bool value) => Update(options with { Enabled = value });
+
+    /// <summary>
+    /// While the recording waits for the guest, silence says nothing about the
+    /// call: people sit in the lobby and wait too. The silence limit begins
+    /// anew once the wait is over.
+    /// </summary>
+    public void HoldSilence(bool value)
+    {
+        silenceHeld = value;
+        if (value) bothTracksSilentSince = null;
+    }
 
     /// <summary>The call app an automatic recording follows, or null for a manual one.</summary>
     public string? RecordingCallApp => recordingCallApp;
@@ -137,6 +149,7 @@ public sealed class AutoRecordPolicy(AutoRecordOptions initial)
         microphoneReleasedSince = null;
         bothTracksSilentSince = null;
         backingOffUntil = null;
+        silenceHeld = false;
         if (!manual) startFailures = 0;
     }
 
@@ -274,7 +287,7 @@ public sealed class AutoRecordPolicy(AutoRecordOptions initial)
         if (CallHoldsMicrophone(observation)) microphoneReleasedSince = null;
         else microphoneReleasedSince ??= observation.At;
 
-        if (observation.MicrophoneHasSound || observation.CallAudioHasSound) bothTracksSilentSince = null;
+        if (silenceHeld || observation.MicrophoneHasSound || observation.CallAudioHasSound) bothTracksSilentSince = null;
         else bothTracksSilentSince ??= observation.At;
 
         if (microphoneReleasedSince is { } released && observation.At - released >= options.StopDelay)

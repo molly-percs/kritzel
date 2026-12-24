@@ -326,6 +326,142 @@ public sealed class RecordingCoordinatorTests
         Assert.Contains("call apps on the microphone: ms-teams.exe", trace[^1]);
     }
 
+    [Fact]
+    public async Task The_guests_return_ends_the_guests_pause()
+    {
+        using var root = new TemporaryDirectory();
+        var capture = new InspectableCapture();
+        var coordinator = Coordinator(root.Path, capture);
+        await coordinator.PauseForGuestAsync();
+        Assert.False(capture.Paused);
+        await coordinator.StartManualAsync(Started);
+        Assert.Null(coordinator.State.Pause);
+
+        await coordinator.PauseForGuestAsync();
+        Assert.True(capture.Paused);
+        Assert.True(coordinator.State.IsPaused);
+        Assert.Equal(PauseReason.Guest, coordinator.State.Pause);
+
+        await coordinator.ResumeForGuestAsync();
+        Assert.False(capture.Paused);
+        Assert.False(coordinator.State.IsPaused);
+        Assert.Null(coordinator.State.Pause);
+
+        // It may be lost again, and the recording waits again.
+        await coordinator.PauseForGuestAsync();
+        Assert.Equal(PauseReason.Guest, coordinator.State.Pause);
+    }
+
+    [Fact]
+    public async Task The_guests_return_leaves_the_persons_pause_alone()
+    {
+        using var root = new TemporaryDirectory();
+        var capture = new InspectableCapture();
+        var coordinator = Coordinator(root.Path, capture);
+        var overruled = 0;
+        coordinator.GuestOverruled += (_, _) => overruled++;
+        await coordinator.StartManualAsync(Started);
+
+        await coordinator.TogglePauseAsync();
+        await coordinator.PauseForGuestAsync();
+        Assert.Equal(PauseReason.Manual, coordinator.State.Pause);
+        await coordinator.ResumeForGuestAsync();
+        Assert.True(capture.Paused);
+        Assert.Equal(PauseReason.Manual, coordinator.State.Pause);
+
+        // The guest is in the call, so this resume is no word against it.
+        await coordinator.TogglePauseAsync();
+        Assert.False(capture.Paused);
+        Assert.Equal(0, overruled);
+        await coordinator.PauseForGuestAsync();
+        Assert.True(capture.Paused);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task The_person_who_records_without_the_guest_is_not_overruled(bool pausedByHandFirst, bool byResuming)
+    {
+        using var root = new TemporaryDirectory();
+        var capture = new InspectableCapture();
+        var coordinator = Coordinator(root.Path, capture);
+        var overruled = 0;
+        coordinator.GuestOverruled += (_, _) => overruled++;
+        await coordinator.StartManualAsync(Started);
+        if (pausedByHandFirst) await coordinator.TogglePauseAsync();
+        await coordinator.PauseForGuestAsync();
+
+        if (byResuming) await coordinator.TogglePauseAsync();
+        else await coordinator.RecordWithoutGuestAsync();
+        Assert.False(capture.Paused);
+        Assert.Equal(byResuming ? 1 : 0, overruled);
+
+        await coordinator.PauseForGuestAsync();
+        Assert.False(coordinator.State.IsPaused);
+        // A pause of their own still works, and the guest does not end it.
+        await coordinator.TogglePauseAsync();
+        await coordinator.ResumeForGuestAsync();
+        Assert.Equal(PauseReason.Manual, coordinator.State.Pause);
+
+        // The next recording asks for the guest anew.
+        await coordinator.StopAsync(Started.AddMinutes(2), "manual");
+        await coordinator.StartManualAsync(Started.AddMinutes(3));
+        await coordinator.PauseForGuestAsync();
+        Assert.Equal(PauseReason.Guest, coordinator.State.Pause);
+    }
+
+    [Fact]
+    public async Task Waiting_for_the_guest_is_no_silence_that_ends_a_recording()
+    {
+        using var root = new TemporaryDirectory();
+        var coordinator = Coordinator(root.Path, new InspectableCapture());
+        await coordinator.ObserveAsync(Observation(Started, "Zoom.exe"));
+        await coordinator.ObserveAsync(Observation(Started.AddSeconds(12), "Zoom.exe"));
+        await coordinator.ObserveAsync(Silent(Started.AddMinutes(1)));
+        await coordinator.PauseForGuestAsync();
+        await coordinator.ObserveAsync(Silent(Started.AddMinutes(12)));
+        await coordinator.ObserveAsync(Silent(Started.AddMinutes(30)));
+        Assert.True(coordinator.State.IsRecording);
+
+        // From here on silence counts again, from its beginning.
+        await coordinator.ResumeForGuestAsync();
+        await coordinator.ObserveAsync(Silent(Started.AddMinutes(31)));
+        await coordinator.ObserveAsync(Silent(Started.AddMinutes(40)));
+        Assert.True(coordinator.State.IsRecording);
+        await coordinator.ObserveAsync(Silent(Started.AddMinutes(41)));
+        Assert.False(coordinator.State.IsRecording);
+    }
+
+    [Fact]
+    public async Task A_call_that_ends_while_waiting_for_the_guest_ends_the_recording()
+    {
+        using var root = new TemporaryDirectory();
+        var coordinator = Coordinator(root.Path, new InspectableCapture());
+        await coordinator.ObserveAsync(Observation(Started, "Zoom.exe"));
+        await coordinator.ObserveAsync(Observation(Started.AddSeconds(12), "Zoom.exe"));
+        await coordinator.PauseForGuestAsync();
+        await coordinator.ObserveAsync(Released(Started.AddMinutes(5)));
+        await coordinator.ObserveAsync(Released(Started.AddMinutes(5).AddSeconds(15)));
+        Assert.False(coordinator.State.IsRecording);
+    }
+
+    [Fact]
+    public async Task A_pause_by_hand_still_lets_silence_end_an_automatic_recording()
+    {
+        using var root = new TemporaryDirectory();
+        var coordinator = Coordinator(root.Path, new InspectableCapture());
+        await coordinator.ObserveAsync(Observation(Started, "Zoom.exe"));
+        await coordinator.ObserveAsync(Observation(Started.AddSeconds(12), "Zoom.exe"));
+        await coordinator.TogglePauseAsync();
+        await coordinator.ObserveAsync(Silent(Started.AddMinutes(1)));
+        await coordinator.ObserveAsync(Silent(Started.AddMinutes(11)));
+        Assert.False(coordinator.State.IsRecording);
+    }
+
+    private static AudioObservation Silent(DateTimeOffset at) => new(at, true, "Zoom.exe", false, false);
+
     private static AudioObservation Holding(DateTimeOffset at, params string[] apps) =>
         new(at, true, apps[0], true, true, apps);
 
