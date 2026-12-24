@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using Kritzel.Core;
 using Kritzel.Core.Calendar;
@@ -52,13 +53,15 @@ public sealed record ProcessingQueue(QueuedSession? Active, ProcessingStatus? Ac
 }
 
 /// <summary>What one session's processing has cost so far, kept in its processing.json.</summary>
+/// <param name="PrivateAttempts">Tries at finding private talk that reached a model. Not written while there were none, as without that switch.</param>
 public sealed record ProcessingLedger(
     int TranscribeAttempts = 0,
     int NamesAttempts = 0,
     int SummaryAttempts = 0,
     bool HookRan = false,
     bool NamesAsked = false,
-    string? LastError = null);
+    string? LastError = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int PrivateAttempts = 0);
 
 /// <summary>
 /// Turns recordings into transcripts, names and summaries, one session at a time.
@@ -81,7 +84,7 @@ public sealed record ProcessingLedger(
 /// names and summary are done or definitively skipped.
 /// </para>
 /// </remarks>
-public sealed class ProcessingCoordinator : IAsyncDisposable
+public sealed partial class ProcessingCoordinator : IAsyncDisposable
 {
     public const int TranscribeAttemptLimit = 3;
     public const int LanguageModelAttemptLimit = 5;
@@ -140,7 +143,9 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         ISpeechService speech,
         Func<string, AppSettings, ITranscriptionEngine>? localEngineFactory = null,
         IVoiceService? voices = null,
-        string? templates = null)
+        string? templates = null,
+        RemovedTalkStore? removed = null,
+        TimeProvider? time = null)
     {
         this.templates = templates;
         this.settings = settings;
@@ -152,6 +157,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         this.voices = voices;
         this.localEngineFactory = localEngineFactory;
         languageModels = new LanguageModels(httpClient, secrets, settings);
+        privateTalk = removed is null ? null : new PrivateTalkService(languageModels, removed, settings, time ?? TimeProvider.System);
     }
 
     public event EventHandler<ProcessingStatus>? StatusChanged;
@@ -260,6 +266,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         if (Has(directory, "transcribe.off")) return !ReadLedger(directory).HookRan;
         if (!Has(directory, "transcript.json") || Has(directory, TranscriptVersions.RequestFile)) return true;
         var current = settings();
+        if (PrivateTalkNeedsWork(directory, current) is { } needed) return needed;
         // A session finished while naming or summaries were off stays that way:
         // switching them on is not a request to send every old meeting to a model.
         // Finish on the session is.
@@ -386,7 +393,8 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
             foreach (var marker in new[] { "transcribe.failed", "transcribe.deferred", CancelledMarker, "speakers.failed", "speakers.deferred", "speakers.off",
                      "summary.failed", "summary.deferred", "summary.off" })
                 File.Delete(Path.Combine(directory, marker));
-            WriteLedger(directory, ReadLedger(directory) with { TranscribeAttempts = 0, NamesAttempts = 0, SummaryAttempts = 0, LastError = null });
+            LookForPrivateTalkAgain(directory);
+            WriteLedger(directory, ReadLedger(directory) with { TranscribeAttempts = 0, NamesAttempts = 0, SummaryAttempts = 0, PrivateAttempts = 0, LastError = null });
         })) return;
         Enqueue(directory);
     }
@@ -455,6 +463,8 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         }
         try
         {
+            // First, or the new transcript would hear what a cut has yet to silence.
+            await FinishCutBeforeAsync(directory, cancellationToken).ConfigureAwait(false);
             var audio = await LoadAudioAsync(directory, cancellationToken).ConfigureAwait(false);
             if (!audio.HasAudio)
                 throw new InvalidOperationException(T(
@@ -463,8 +473,8 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
             ProviderCache.Clear(directory);
             File.Delete(Path.Combine(directory, CallTranscriber.NotesFile));
             File.Delete(Path.Combine(directory, CallVoices.NotesFile));
-            foreach (var file in new[] { "transcribe.failed", "transcribe.deferred", "transcribe.off", CancelledMarker,
-                         "speakers.failed", "speakers.deferred", "summary.failed", "summary.deferred" })
+            foreach (var file in (string[])["transcribe.failed", "transcribe.deferred", "transcribe.off", CancelledMarker,
+                         "speakers.failed", "speakers.deferred", "summary.failed", "summary.deferred", .. PrivateTalkMarkers])
                 File.Delete(Path.Combine(directory, file));
             engine ??= settings().Transcription.Engine;
             var choice = Path.Combine(directory, "transcribe.engine");
@@ -482,6 +492,8 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
 
     public async Task SetSpeakerNameAsync(string directory, string label, string name, CancellationToken cancellationToken = default, string? title = null)
     {
+        // Read and written in one go: a cut in between would come undone.
+        using var _ = await WritingAsync(cancellationToken).ConfigureAwait(false);
         var transcript = await ReadTranscriptAsync(directory, cancellationToken).ConfigureAwait(false);
         var file = await SpeakerFile.ReadAsync(directory, cancellationToken).ConfigureAwait(false);
         var names = new Dictionary<string, string>(file.Names);
@@ -619,7 +631,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         var title = await ReadTitleAsync(directory, cancellationToken).ConfigureAwait(false);
         var ledger = ReadLedger(directory);
         var transcribes = !Has(directory, "transcript.json") || Has(directory, TranscriptVersions.RequestFile);
-        var progress = new ProcessingProgress(transcribes);
+        var progress = new ProcessingProgress(transcribes, privateTalk: WillLookForPrivateTalk(directory, transcribes));
         lock (queueLock) currentProgress = progress;
 
         if (transcribes)
@@ -636,6 +648,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
             if (!transcribed) return;
             ledger = ReadLedger(directory);
         }
+        else if (!await SettlePrivateTalkAsync(directory, title, cancellationToken).ConfigureAwait(false)) return;
 
         var transcript = await ReadTranscriptAsync(directory, cancellationToken).ConfigureAwait(false);
         var namesSettled = await NameSpeakersAsync(directory, title, transcript, cancellationToken).ConfigureAwait(false);
@@ -645,10 +658,12 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         progress.Begin(ProgressStep.Finishing);
         await RunHookOnceAsync(directory, cancellationToken).ConfigureAwait(false);
         progress.Complete();
-        Publish(directory, "complete", T($"Finished {title}", $"Fertig: {title}"), false);
+        var left = SoundLeft(directory);
+        // Said once as the end of the meeting, and quietly each time silencing the sound is tried again.
+        Publish(directory, left is null || !ledger.HookRan ? "complete" : "deferred", left ?? T($"Finished {title}", $"Fertig: {title}"), false);
     }
 
-    /// <returns>Whether there is now a transcript.</returns>
+    /// <returns>Whether there is now a transcript to go on with. One that may still hold private talk is there and waits.</returns>
     private async Task<bool> TranscribeAsync(string directory, string title, ProcessingLedger ledger, CancellationToken cancellationToken)
     {
         var current = settings();
@@ -682,38 +697,42 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
             }
             var speakers = await SpeakerFile.ReadAsync(directory, cancellationToken).ConfigureAwait(false);
             var replacing = Has(directory, TranscriptVersions.RequestFile);
-            var names = replacing
+            IReadOnlyDictionary<string, string> names = replacing
                 ? speakers.Names.Where(pair => speakers.Sources.GetValueOrDefault(pair.Key) == "manual").ToDictionary()
                 : speakers.Names;
-            await TranscriptVersions.ArchiveCurrentAsync(directory, cancellationToken).ConfigureAwait(false);
-            if (replacing && Has(directory, "summary.md"))
-                await AtomicFiles.WriteTextAsync(Path.Combine(directory, "summary.stale"), "retranscribed", cancellationToken).ConfigureAwait(false);
             // Teams captions name the call side before the transcript is first written; see TeamsCaptionNaming.
             var captioned = TeamsCaptionNaming.Apply(directory, transcript, names, current);
-            transcript = captioned.Transcript;
-            await TranscriptWriter.WriteAsync(directory, title, transcript, TeamsCaptionNaming.Merge(names, captioned), cancellationToken, AttendeeFile.ReadIfEnabled(directory, settings())).ConfigureAwait(false);
-            if (replacing)
+            if (replacing && names.Count > 0)
             {
-                if (names.Count == 0) File.Delete(Path.Combine(directory, "speakers.json"));
-                else await SpeakerFile.WriteAsync(directory, names, names.ToDictionary(pair => pair.Key, _ => "manual"), cancellationToken).ConfigureAwait(false);
-                foreach (var marker in new[] { TranscriptVersions.RequestFile, "speakers.off", "summary.off" })
-                    File.Delete(Path.Combine(directory, marker));
+                var carried = SpeakerLabels.Carry(names, await EarlierTranscriptAsync(directory, cancellationToken).ConfigureAwait(false), captioned.Transcript);
+                if (carried.Count != names.Count)
+                {
+                    names = carried;
+                    captioned = TeamsCaptionNaming.Apply(directory, transcript, names, current);
+                }
             }
-            await TeamsCaptionNaming.SaveAsync(directory, captioned, cancellationToken).ConfigureAwait(false);
-            File.Delete(Path.Combine(directory, "transcribe.deferred"));
-            SessionsChanged?.Invoke(this, EventArgs.Empty);
+            var known = TeamsCaptionNaming.Merge(names, captioned);
             WriteLedger(directory, ReadLedger(directory) with { LastError = null });
-            try
+            return await StoreCheckedAsync(audio, title, captioned.Transcript, known, current.KeepAudio, StoreAsync, cancellationToken).ConfigureAwait(false);
+
+            async Task StoreAsync(TranscriptDocument document, CancellationToken token)
             {
-                await SettleAudioAsync(audio, current.KeepAudio, cancellationToken).ConfigureAwait(false);
+                using var _ = await WritingAsync(token).ConfigureAwait(false);
+                await TranscriptVersions.ArchiveCurrentAsync(directory, token).ConfigureAwait(false);
+                if (replacing && Has(directory, "summary.md"))
+                    await AtomicFiles.WriteTextAsync(Path.Combine(directory, "summary.stale"), "retranscribed", token).ConfigureAwait(false);
+                await TranscriptWriter.WriteAsync(directory, title, document, known, token, AttendeeFile.ReadIfEnabled(directory, settings())).ConfigureAwait(false);
+                if (replacing)
+                {
+                    if (names.Count == 0) File.Delete(Path.Combine(directory, "speakers.json"));
+                    else await SpeakerFile.WriteAsync(directory, names, names.ToDictionary(pair => pair.Key, _ => "manual"), token).ConfigureAwait(false);
+                    foreach (var marker in new[] { TranscriptVersions.RequestFile, "speakers.off", "summary.off" })
+                        File.Delete(Path.Combine(directory, marker));
+                }
+                await TeamsCaptionNaming.SaveAsync(directory, captioned, token).ConfigureAwait(false);
+                File.Delete(Path.Combine(directory, "transcribe.deferred"));
+                SessionsChanged?.Invoke(this, EventArgs.Empty);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                // The transcript is safe; the raw tracks stay rather than be lost to a failed archive.
-                await File.AppendAllTextAsync(Path.Combine(directory, "transcribe.log"),
-                    $"{DateTimeOffset.UtcNow:O} archive: {exception.Message}{Environment.NewLine}", cancellationToken).ConfigureAwait(false);
-            }
-            return true;
         }
         catch (ProcessingFailure failure)
         {
@@ -846,7 +865,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         if (Has(directory, "summary.failed") || Has(directory, "summary.off")) return true;
         if (Has(directory, "summary.md") && !Has(directory, "summary.stale")) return true;
         currentProgress?.Begin(ProgressStep.Summary);
-        Publish(directory, "summary", ReadText(directory, "summary.stale") == RewriteReason
+        Publish(directory, "summary", ReadText(directory, "summary.stale") is RewriteReason or PrivateTalkService.BroughtBackReason
             ? T("Rewriting the summary…", "Schreibe die Zusammenfassung neu…")
             : T("Writing the summary…", "Schreibe die Zusammenfassung…"), true);
         try
@@ -854,6 +873,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
             var markdown = await File.ReadAllTextAsync(Path.Combine(directory, "transcript.md"), cancellationToken).ConfigureAwait(false);
             await new SummaryService(languageModels, settings, templates).GenerateAsync(directory, markdown, cancellationToken).ConfigureAwait(false);
             File.Delete(Path.Combine(directory, "summary.deferred"));
+            SummaryIsNew(directory);
             return true;
         }
         catch (ProcessingFailure failure)
@@ -974,10 +994,17 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
     /// After a transcript: one stereo M4A — mic left, the call right — when the
     /// audio is kept, and the raw tracks gone either way.
     /// </summary>
-    private static async Task SettleAudioAsync(SessionAudio audio, bool keep, CancellationToken cancellationToken)
+    /// <param name="silences">
+    /// What must not be heard in anything that stays. Silenced before it is
+    /// compressed, so no such file ever holds it; should that fail, the raw tracks stay.
+    /// </param>
+    private static async Task SettleAudioAsync(SessionAudio audio, bool keep, CancellationToken cancellationToken, PrivateTalkSilences? silences = null)
     {
         var archive = Path.Combine(audio.Directory, "audio.m4a");
-        if (keep && !File.Exists(archive) && (audio.Microphone is not null || audio.System is not null))
+        var startMs = Math.Min(audio.Microphone is null ? int.MaxValue : audio.MicrophoneOffsetMs, audio.System is null ? int.MaxValue : audio.SystemOffsetMs);
+        if (startMs == int.MaxValue) startMs = 0;
+        var makes = keep && !File.Exists(archive) && (audio.Microphone is not null || audio.System is not null);
+        if (makes)
         {
             var temp = Path.Combine(audio.Directory, ".archive.wav");
             var partial = Path.Combine(audio.Directory, ".audio.m4a");
@@ -986,6 +1013,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
                 await Task.Run(() =>
                 {
                     AudioPreprocessor.CreateAlignedStereo16k(audio.Microphone, audio.System, audio.MicrophoneOffsetMs, audio.SystemOffsetMs, temp);
+                    if (silences is not null) AudioPreprocessor.Silence(temp, silences, startMs);
                     AudioPreprocessor.EncodeAac(temp, partial);
                 }, cancellationToken).ConfigureAwait(false);
                 AtomicFiles.Replace(partial, archive);
@@ -995,6 +1023,11 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
                 File.Delete(temp);
                 File.Delete(partial);
             }
+        }
+        else if (silences is not null)
+        {
+            if (!keep && audio.Single is not null) File.Delete(audio.Single);
+            await Task.Run(() => PrivateTalkService.SilenceKept(audio.Directory, silences, startMs), cancellationToken).ConfigureAwait(false);
         }
         foreach (var name in new[] { "mic.wav", "system.wav", ".archive-mic.wav", ".archive-system.wav", CallTranscriber.NotesFile, CallVoices.NotesFile }) File.Delete(Path.Combine(audio.Directory, name));
         foreach (var path in CallTrackSettler.EndpointFiles(audio.Directory).ToList()) File.Delete(path);
@@ -1057,7 +1090,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
             try
             {
                 var when = started.LocalDateTime.ToString("dddd, d. MMMM yyyy, HH:mm", Culture);
-                await OneNoteNotebook.CreatePageAsync(export.OneNoteSection!, title ?? MeetingExport.UntitledMeeting, when, markdown).ConfigureAwait(false);
+                await CreateOneNotePage(export.OneNoteSection!, title ?? MeetingExport.UntitledMeeting, when, markdown).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -1066,6 +1099,9 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
             }
         }
     }
+
+    /// <summary>For the tests, which have no OneNote.</summary>
+    internal Func<string, string, string, string, Task> CreateOneNotePage { get; set; } = OneNoteNotebook.CreatePageAsync;
 
     /// <summary>A filing that failed: a line in the session's log, and a notification.</summary>
     public event EventHandler<(string Title, string Message)>? ExportFailed;

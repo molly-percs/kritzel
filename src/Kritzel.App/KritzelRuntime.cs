@@ -45,6 +45,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
     private readonly VoiceService voices;
     private readonly CallVoices callVoices;
     private readonly TeamsCaptionWatch teamsCaptions;
+    private readonly RemovedTalkStore removedTalk;
     private readonly CancellationTokenSource lifetime = new();
     private readonly FileSystemWatcher? configWatcher;
     private readonly Lock settingsLock = new();
@@ -82,8 +83,10 @@ public sealed class KritzelRuntime : IAsyncDisposable
         models = new ModelManager(dataDirectory, httpClient);
         speech = new SpeechService(models, () => capture.IsRunning);
         voices = new VoiceService(models, () => Settings.Transcription.TellVoicesApart, () => capture.IsRunning);
+        // Not in the recordings folder, which may be one that a cloud service syncs.
+        removedTalk = new RemovedTalkStore(Path.Combine(dataDirectory, "removed"), TimeProvider.System);
         processing = new ProcessingCoordinator(() => Settings, () => !ConfigUnreadable, secrets, models, httpClient, speech, voices: voices,
-            templates: TemplatesFolder);
+            templates: TemplatesFolder, removed: removedTalk);
         callTranscriber = new CallTranscriber(capture, speech, TranscribesDuringCalls);
         callVoices = new CallVoices(capture, voices, TranscribesDuringCalls);
         ModelCatalog = new ModelCatalogService(httpClient, secrets, dataDirectory, lifetime.Token);
@@ -112,7 +115,10 @@ public sealed class KritzelRuntime : IAsyncDisposable
                 Notify("kritzel", status.Message, NotificationKind.Information);
             else if (status.Stage == "failed")
                 Notify(T("Processing failed", "Verarbeitung fehlgeschlagen"), status.Message, NotificationKind.Error);
+            else if (status.Stage == "asked")
+                Notify(status.Message, T("Decide in the recordings whether it is removed", "Entscheide in den Aufnahmen, ob es entfernt wird"), NotificationKind.Warning);
         };
+        processing.LiveTextRemoved += (_, directory) => LiveTextRemoved?.Invoke(this, directory);
         processing.SessionsChanged += (_, _) => SessionsChanged?.Invoke(this, EventArgs.Empty);
         processing.QueueChanged += (_, _) => ProcessingQueueChanged?.Invoke(this, EventArgs.Empty);
         processing.ExportFailed += (_, problem) => Notify(problem.Title, problem.Message, NotificationKind.Warning);
@@ -190,6 +196,8 @@ public sealed class KritzelRuntime : IAsyncDisposable
     public event EventHandler<DownloadProgress>? DownloadProgressChanged;
     public event EventHandler? SessionsChanged;
     public event EventHandler<LiveLine>? LiveLineReady;
+    /// <summary>Private talk was taken out of this meeting, whose words may still be shown from the call.</summary>
+    public event EventHandler<string>? LiveTextRemoved;
     /// <summary>Settings or their problems changed — here or in the file.</summary>
     public event EventHandler? SettingsChanged;
     public event EventHandler<(string Title, string Message, NotificationKind Kind)>? NotificationRequested;
@@ -242,6 +250,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
 
     public async Task StartAsync()
     {
+        removedTalk.Start();
         speech.PrepareNpu();
         if (!ConfigUnreadable && !IsTestInstance)
         {
@@ -495,6 +504,29 @@ public sealed class KritzelRuntime : IAsyncDisposable
     /// <summary>Another type for a meeting that has its summary: it is written again.</summary>
     public void SetMeetingType(string directory, string id) => processing.SetMeetingType(directory, id);
 
+    // MARK: private talk
+
+    /// <summary>Whether there is a service to look for private talk, with the switch on or, for the switch itself, as if it were.</summary>
+    public bool CanLookForPrivateTalk(bool asIfOn = false)
+    {
+        var current = Settings;
+        if (asIfOn && !current.PrivateTalk.Enabled)
+        {
+            current = current.Clone();
+            current.PrivateTalk.Enabled = true;
+        }
+        return MeetingEgress.Route(EgressPurpose.PrivateTalk, current) is not null;
+    }
+
+    /// <summary>What was taken out of a meeting and can still be put back until midnight.</summary>
+    public IReadOnlyList<RemovedTalk> RemovedPrivateTalk(string directory) => processing.RemovedPrivateTalk(directory);
+
+    public Task<int> BringBackPrivateTalkAsync(string directory, IReadOnlyCollection<int>? ids) => processing.BringBackPrivateTalkAsync(directory, ids);
+
+    public void AnswerPrivateTalk(string directory, bool remove) => processing.AnswerPrivateTalk(directory, remove);
+
+    public void RemovePrivateTalk(string directory) => processing.RemovePrivateTalk(directory);
+
     // MARK: the visible guest
 
     internal Guest.IGuestRecording RecordingForGuest() => new Guest.GuestRecording(coordinator);
@@ -693,8 +725,18 @@ public sealed class KritzelRuntime : IAsyncDisposable
     {
         if (State.SessionDirectory is { } recording && string.Equals(recording, directory, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException(T("This recording is still running", "Diese Aufnahme läuft noch"));
-        if (!processing.TryUseIdleSession(directory, () => Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(directory,
-            Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin)))
+        if (!processing.TryUseIdleSession(directory, () =>
+        {
+            var removed = PrivateTalkFiles.Read(directory)?.Store;
+            Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(directory,
+                Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+            // Only once the folder is gone: one that could not be deleted keeps what it can put back.
+            try { removedTalk.Delete(removed); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // It goes at midnight.
+            }
+        }))
             throw new InvalidOperationException(T("This recording is queued or in processing", "Diese Aufnahme wartet auf die Verarbeitung oder ist gerade dran"));
         SessionsChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -805,6 +847,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
         await coordinator.DisposeAsync();
         await speech.DisposeAsync();
         await voices.DisposeAsync();
+        removedTalk.Dispose();
         httpClient.Dispose();
         lifetime.Dispose();
     }

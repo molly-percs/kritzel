@@ -27,6 +27,7 @@ internal sealed class ProcessingWorld : IAsyncDisposable
         TestOllama.Use(Settings);
         change?.Invoke(Settings);
         Model = new TestOllama((system, prompt) => Answer(system, prompt));
+        Removed = new RemovedTalkStore(Path.Combine(Data, "removed"), Clock);
         http = new HttpClient(Model);
         Queue = create?.Invoke(this, http) ?? Coordinator(http);
         Queue.StatusChanged += (_, status) => statuses.Enqueue(status);
@@ -38,13 +39,15 @@ internal sealed class ProcessingWorld : IAsyncDisposable
     public string Templates => Path.Combine(Data, "templates");
     public AppSettings Settings { get; }
     public TestOllama Model { get; }
+    public TestClock Clock { get; } = new(new DateTimeOffset(2026, 12, 1, 15, 30, 0, TimeSpan.FromHours(1)), TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin"));
+    public RemovedTalkStore Removed { get; }
     public ProcessingCoordinator Queue { get; }
     public Func<string, string, string> Answer { get; set; } = (_, _) => "The note";
     public Func<SessionAudio, TranscriptDocument> Hears { get; set; } = _ => throw new InvalidOperationException("Nothing to hear in this test.");
     public IEnumerable<ProcessingStatus> Statuses => statuses;
 
     public ProcessingCoordinator Coordinator(HttpClient client) => new(() => Settings, () => true, new SecretStore(),
-        TestSpeech.Models(Data, client), client, new TestSpeech.Unused(), (_, _) => new Engine(this), templates: Templates);
+        TestSpeech.Models(Data, client), client, new TestSpeech.Unused(), (_, _) => new Engine(this), templates: Templates, removed: Removed, time: Clock);
 
     internal sealed class Engine(ProcessingWorld world) : ITranscriptionEngine
     {
@@ -96,6 +99,7 @@ internal sealed class ProcessingWorld : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Queue.DisposeAsync();
+        Removed.Dispose();
         http.Dispose();
         Directory.Delete(Root, true);
     }

@@ -23,7 +23,18 @@ public sealed record PrivateTalkWork(
     string Title,
     Func<TranscriptDocument, CancellationToken, Task> Write,
     Func<PrivateTalkSilences, CancellationToken, Task> Silence,
-    Action ClearLive);
+    Action ClearLive)
+{
+    /// <summary>Whether copies of the meeting were filed elsewhere already, which nobody can cut.</summary>
+    public bool Filed { get; init; }
+
+    /// <summary>
+    /// How far the times of this transcript may be from those of the captions and
+    /// of an earlier transcript: one made from the raw tracks counts from the
+    /// start of the recording, one made from the kept sound from the first track.
+    /// </summary>
+    public long OffsetMs { get; init; }
+}
 
 /// <summary>A passage that can still be put back, and how its first line begins.</summary>
 public sealed record RemovedTalk(int Id, long FromMs, string Words);
@@ -44,6 +55,9 @@ internal enum PrivateTalkStep { Stored, Recorded, Written, Versions, Sound, Trac
 /// </remarks>
 public sealed class PrivateTalkService
 {
+    /// <summary>What summary.stale says when something came back that the summary does not know.</summary>
+    public const string BroughtBackReason = "private talk brought back";
+
     /// <summary>Teams writes a caption a moment after the words were said, and corrects it for a while.</summary>
     private const long CaptionMarginMs = 3000;
 
@@ -126,7 +140,7 @@ public sealed class PrivateTalkService
 
         var pending = new PrivateTalkPending([.. before?.Pending?.Passages ?? [], .. added.Select(item => item.Id)], PrivateTalkFiles.Hash(cut));
         var after = new PrivateTalkRecord(time.GetUtcNow(), [.. known, .. added.Select(item => new PrivateTalkTime(item.Id, item.Passage.FromMs, item.Passage.ToMs))],
-            before?.BroughtBack ?? [], id, expires, pending);
+            before?.BroughtBack ?? [], id, expires, pending, work.Filed ? true : before?.Filed, before?.OldSummary);
         PrivateTalkFiles.Write(work.Directory, after);
         DeleteFile(before?.Store);
         Done?.Invoke(PrivateTalkStep.Recorded);
@@ -186,9 +200,10 @@ public sealed class PrivateTalkService
         {
             var times = record.Passages.Where(passage => pending.Passages.Contains(passage.Id) && !record.BroughtBack.Contains(passage.Id))
                 .Select(passage => new Silence(passage.FromMs, passage.ToMs)).ToArray();
+            var elsewhere = times.Select(time => new Silence(time.StartMs - work.OffsetMs, time.EndMs + work.OffsetMs)).ToArray();
             if (!pending.OnlySound)
             {
-                await CleanVersionsAsync(work, times, cancellationToken).ConfigureAwait(false);
+                await CleanVersionsAsync(work, elsewhere, cancellationToken).ConfigureAwait(false);
                 Done?.Invoke(PrivateTalkStep.Versions);
             }
             var transcript = await ReadTranscriptAsync(directory, cancellationToken).ConfigureAwait(false)
@@ -203,7 +218,7 @@ public sealed class PrivateTalkService
             if (failure is null) Done?.Invoke(PrivateTalkStep.Sound);
             if (!pending.OnlySound)
             {
-                RemoveTraces(directory, times);
+                RemoveTraces(directory, elsewhere);
                 Done?.Invoke(PrivateTalkStep.Traces);
                 work.ClearLive();
                 Done?.Invoke(PrivateTalkStep.Live);
@@ -212,7 +227,12 @@ public sealed class PrivateTalkService
         foreach (var name in new[] { PrivateTalkFiles.Deferred, PrivateTalkFiles.Failed, PrivateTalkFiles.Question, PrivateTalkFiles.Requested })
             File.Delete(Path.Combine(directory, name));
         if (record.Pending is not null)
-            PrivateTalkFiles.Write(directory, record with { Pending = failure is null ? null : record.Pending with { OnlySound = true } });
+            PrivateTalkFiles.Write(directory, record with
+            {
+                Pending = failure is null ? null : record.Pending with { OnlySound = true },
+                // One that is still here after the cut could not be written again.
+                OldSummary = record.Pending.OnlySound ? record.OldSummary : File.Exists(Path.Combine(directory, "summary.md")) ? true : null,
+            });
         if (failure is not null) throw failure;
     }
 
@@ -320,7 +340,7 @@ public sealed class PrivateTalkService
 
         // First, because after a crash one summary too many is better than one that lacks what is back.
         if (File.Exists(Path.Combine(directory, "summary.md")))
-            await AtomicFiles.WriteTextAsync(Path.Combine(directory, "summary.stale"), "private talk brought back", cancellationToken).ConfigureAwait(false);
+            await AtomicFiles.WriteTextAsync(Path.Combine(directory, "summary.stale"), BroughtBackReason, cancellationToken).ConfigureAwait(false);
         var lines = back.SelectMany(passage => passage.Segments.Select(segment =>
             passage.Transcript == transcript.CreatedAt ? segment : segment with { Speaker = Side(segment.Speaker) }))
             // They may be there from a try that did not get further.
