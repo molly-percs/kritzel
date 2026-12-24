@@ -43,10 +43,9 @@ to spare. After the call there is little left to do. In a call with several
 people it tells the voices apart and calls them "them A", "them B" and so on, up
 to eight. That happens on your computer as well, and no voice print is kept.
 
-The speech model is
-NVIDIA's Parakeet v3, which knows 25 European languages, among them English,
-German, French, Spanish and Polish. For other languages you can use AssemblyAI,
-OpenAI or ElevenLabs with your own key.
+The speech model is NVIDIA's Parakeet v3, which knows 25 European languages,
+among them English, German, French, Spanish and Polish. For other languages you
+can use AssemblyAI, OpenAI or ElevenLabs with your own key.
 
 If you have classic Outlook, kritzel names the recording after the appointment
 and knows who was invited. In Teams it reads the live captions, if you have them
@@ -61,6 +60,27 @@ Every meeting is a folder with Markdown files. kritzel can put copies into
 another folder or create a page in OneNote.
 
 The interface is in English or German.
+
+## What you can switch on
+
+These are off until you want them:
+
+- **Remember button.** A star on the bar marks the moment you click it. The mark is
+  in the transcript, and the summary covers it.
+- **Summary by type of meeting.** Client meetings, interviews and weeklies each get
+  a structure of their own. The templates are files, so you can change them or add
+  yours.
+- **Remove private talk.** A language model looks for small talk, private matters
+  and gossip, and kritzel takes them out of the transcript, the summary and the kept
+  sound. It misses some, so read a transcript before you pass it on. You can bring
+  passages back until midnight.
+- **Visible guest, on trial.** kritzel opens the meeting in a small window, and you
+  let a guest in whose name says that notes are being taken. The guest neither hears
+  nor records. It has been in one Zoom meeting so far and in none in Teams or Google
+  Meet ([how to try it](docs/guest-trial.md)).
+
+The summary by type and the removal of private talk need the service that writes
+your summaries.
 
 ## Speed
 
@@ -93,8 +113,10 @@ books in German, English, French and Polish, both got about 7 in 100 words wrong
 Recordings and transcripts stay in a folder on your computer. The sound is
 deleted once the transcript is written, unless you choose to keep it. Something
 leaves the computer only if you pick a cloud service for transcripts or
-summaries, and neither is picked for you. There are no usage statistics. kritzel asks GitHub for new versions,
-which you can turn off.
+summaries, and neither is picked for you. If you let kritzel remove private talk,
+the service for the summaries reads that part as well; with Ollama it stays on your
+computer. There are no usage statistics. kritzel asks GitHub for new versions, which
+you can turn off.
 
 **Ask before you record.** In many countries it is illegal to record a
 conversation unless everybody agrees. In Germany it is a criminal offence
