@@ -67,8 +67,18 @@ public sealed record PrivateTalkPlan(IReadOnlyList<PrivatePassage> Passages, dou
     /// <summary>A remembered moment belongs to what was said in the minute before it.</summary>
     public const long RememberedMs = 60_000;
 
-    /// <summary>A line with fewer words than this between two cut ones says nothing by itself: "Haha.", "Ja, klar."</summary>
-    public const int FillerWords = 4;
+    /// <summary>
+    /// What people say to show that they are listening. A line of nothing else
+    /// between two cut ones goes with them. Any other line the model left out of
+    /// its ranges it left out on purpose, however short: "Budget steht." A cut is
+    /// final after midnight, so "no" and "nein", which can be a decision, are not here.
+    /// </summary>
+    private static readonly HashSet<string> Filler = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ja", "jaja", "jo", "jep", "genau", "okay", "ok", "klar", "eben", "stimmt", "echt", "krass", "na", "naja", "so", "ach", "tja", "puh",
+        "oh", "ah", "aha", "äh", "ähm", "hm", "hmm", "mhm", "mm", "ha", "haha", "hahaha", "hihi", "wow",
+        "yeah", "yes", "yep", "yup", "right", "sure", "exactly", "really", "well", "uh", "um", "uhm", "huh",
+    };
 
     /// <summary>Whether nothing may be cut before the user has been asked.</summary>
     public bool Ask => Share > AskAbove;
@@ -88,7 +98,7 @@ public sealed record PrivateTalkPlan(IReadOnlyList<PrivatePassage> Passages, dou
                 && !Remembered(segments[index], marksMs);
         }
         for (var index = 1; index + 1 < cut.Length; index++)
-            if (!cut[index] && cut[index - 1] && cut[index + 1] && Words(segments[index]) < FillerWords && !Remembered(segments[index], marksMs))
+            if (!cut[index] && cut[index - 1] && cut[index + 1] && OnlyFiller(segments[index]) && !Remembered(segments[index], marksMs))
                 cut[index++] = true;
         return Of(segments, cut);
     }
@@ -111,6 +121,12 @@ public sealed record PrivateTalkPlan(IReadOnlyList<PrivatePassage> Passages, dou
 
     private static bool Remembered(TranscriptSegment segment, IReadOnlyList<long> marksMs) =>
         marksMs.Any(mark => segment.StartMs <= mark && segment.EndMs >= mark - RememberedMs);
+
+    private static bool OnlyFiller(TranscriptSegment segment)
+    {
+        var words = new string(segment.Text.Select(character => char.IsLetterOrDigit(character) ? character : ' ').ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return words.Length > 0 && words.All(Filler.Contains);
+    }
 
     private static int Words(TranscriptSegment segment) => segment.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
 }

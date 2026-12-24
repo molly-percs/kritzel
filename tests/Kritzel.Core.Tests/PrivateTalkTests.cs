@@ -105,18 +105,31 @@ public sealed class PrivateTalkTests
         Assert.Equal([(4, 30)], Cut(Many(30), [12_000], Answer(1, 30, Sure(1, 30))));
     }
 
-    [Fact]
-    public void A_line_of_a_word_or_two_between_cut_ones_goes_with_them()
-    {
-        var lines = Lines("one two three four", "Haha, no.", "one two three four", "this one has something to say", "one two three four", "Oh.", "Yes.", "one two three four");
-        Assert.Equal([(1, 3), (5, 5), (8, 8)], Cut(lines, [], Answer(1, 8, Sure(1, 1), Sure(3, 3), Sure(5, 5), Sure(8, 8))));
-    }
+    private static TranscriptSegment[] Between(string text) => Lines("one two three four", text, "one two three four", "and this is about the work");
+
+    [Theory]
+    [InlineData("Haha.")]
+    [InlineData("Ja, genau.")]
+    [InlineData("Mm-hmm.")]
+    [InlineData("Oh. Okay, right, yeah...")]
+    public void A_line_of_nothing_but_filler_between_cut_ones_goes_with_them(string text) =>
+        Assert.Equal([(1, 3)], Cut(Between(text), [], Answer(1, 4, Sure(1, 1), Sure(3, 3))));
+
+    [Theory]
+    [InlineData("Budget steht.")]
+    [InlineData("Ja, Freitag.")]
+    [InlineData("Okay, 14.")]
+    [InlineData("Nein.")]
+    [InlineData("Agreed, yes.")]
+    [InlineData("...")]
+    public void A_short_line_the_model_left_out_stays_however_short_it_is(string text) =>
+        Assert.Equal([(1, 1), (3, 3)], Cut(Between(text), [], Answer(1, 4, Sure(1, 1), Sure(3, 3))));
 
     [Fact]
-    public void A_short_line_somebody_marked_stays_between_cut_ones()
+    public void Filler_stays_beside_what_stays_and_where_somebody_marked_it()
     {
-        TranscriptSegment[] lines = [new(0, 4_000, "one two three four", "me"), new(62_000, 63_000, "Budget steht.", "them"), new(70_000, 74_000, "one two three four", "me")];
-        Assert.Equal([(1, 3)], Cut(lines, [], Answer(1, 3, Sure(1, 1), Sure(3, 3))));
+        Assert.Equal([(1, 1)], Cut(Between("Haha."), [], Answer(1, 4, Sure(1, 1))));
+        TranscriptSegment[] lines = [new(0, 4_000, "one two three four", "me"), new(62_000, 63_000, "Ja, genau.", "them"), new(70_000, 74_000, "one two three four", "me")];
         Assert.Equal([(1, 1), (3, 3)], Cut(lines, [66_000], Answer(1, 3, Sure(1, 1), Sure(3, 3))));
     }
 
