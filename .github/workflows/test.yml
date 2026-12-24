@@ -34,3 +34,6 @@ jobs:
       - name: From sound to text
         shell: pwsh
         run: ./scripts/Test-Speech.ps1
+      - name: Who speaks when
+        shell: pwsh
+        run: ./scripts/Test-Speech.ps1 -Voices

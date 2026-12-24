@@ -16,7 +16,7 @@ joins the meeting and you do not need an account.
    It looks at the processor in your computer and fetches the version made for it.
 2. The installer is not signed, so Windows shows a blue warning. Click *More
    info*, then *Run anyway*.
-3. kritzel opens a setup window. Click *Download speech model* (671 MB, once)
+3. kritzel opens a setup window. Click *Download speech model* (775 MB, once)
    and choose what should happen when a call starts.
 
 You need Windows 11. There is one version for Intel and AMD processors and one
@@ -39,7 +39,11 @@ the others' voices back out of your microphone track, so their sentences do not
 show up as yours.
 
 It transcribes while you are still talking and only when the computer has time
-to spare. After the call there is little left to do. The speech model is
+to spare. After the call there is little left to do. In a call with several
+people it tells the voices apart and calls them "them A", "them B" and so on, up
+to eight. That happens on your computer as well, and no voice print is kept.
+
+The speech model is
 NVIDIA's Parakeet v3, which knows 25 European languages, among them English,
 German, French, Spanish and Polish. For other languages you can use AssemblyAI,
 OpenAI or ElevenLabs with your own key.
