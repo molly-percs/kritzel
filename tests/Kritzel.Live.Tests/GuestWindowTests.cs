@@ -275,7 +275,7 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
         WindowThread.Run(() => WindowShotsTests.WithRuntime(runtime =>
         {
             var form = new SettingsForm(runtime, SettingsPage.General);
-            Assert.Contains(Logical<TextBlock>(form.View), text => text.Text.Contains("On trial", StringComparison.Ordinal) && text.Text.Contains("1 GB", StringComparison.Ordinal));
+            Assert.Contains(Logical<TextBlock>(form.View), text => text.Text.Contains("On trial", StringComparison.Ordinal) && text.Text.Contains("1\u00A0GB", StringComparison.Ordinal));
             var toggle = Assert.Single(Logical<CheckBox>(form.View), box => System.Windows.Automation.AutomationProperties.GetName(box) == "Visible guest");
             Assert.False(toggle.IsChecked);
             toggle.IsChecked = true;

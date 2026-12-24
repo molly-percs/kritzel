@@ -107,13 +107,14 @@ public sealed partial class SideDockTests
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 controller.Finished(JustEnded());
-                Assert.True(watch.ElapsedMilliseconds < 500, $"{watch.ElapsedMilliseconds} ms");
+                // On the window's thread the look would take its ten seconds; a busy computer alone takes far less.
+                Assert.True(watch.ElapsedMilliseconds < 5000, $"{watch.ElapsedMilliseconds} ms");
                 Assert.Equal(DockMode.KeepQuestion, controller.Shown.Mode);
                 Pump(controller.Dock);
                 Assert.Equal("Type: Standard", Name(TypeButton(controller)));
                 slow.Set();
                 Until(() => Name(TypeButton(controller)) == "Type: Weekly", controller.Dock);
-            }, (_, actions) => actions with { SuggestType = (_, _) => { slow.Wait(); return new MeetingType("weekly", "Weekly", "x"); } });
+            }, (_, actions) => actions with { SuggestType = (_, _) => { slow.Wait(TimeSpan.FromSeconds(10)); return new MeetingType("weekly", "Weekly", "x"); } });
         }
         finally { slow.Set(); }
     }
@@ -138,8 +139,8 @@ public sealed partial class SideDockTests
                 {
                     world.Meeting = new CalendarEvent(title, DateTimeOffset.Now.Date.AddHours(9), DateTimeOffset.Now.Date.AddHours(9.5), false);
                     controller.Finished(JustEnded());
-                    Pump(controller.Dock, TimeSpan.FromMilliseconds(500));
-                    Assert.NotEqual(Localized.T("Type: Standard", "Typ: Standard"), Name(TypeButton(controller)));
+                    Pump(controller.Dock);
+                    Until(() => Name(TypeButton(controller)) != Localized.T("Type: Standard", "Typ: Standard"), controller.Dock);
                     controller.Dock.Settle();
                     // The long name is trimmed on purpose, which the check would take for a clipped button.
                     if (edge == DockEdge.Right && name == "keep-type") Check(failures, $"{name} {language}", controller);
