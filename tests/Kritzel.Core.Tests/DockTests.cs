@@ -38,6 +38,43 @@ public sealed class DockModelTests
     }
 
     [Fact]
+    public void A_marked_moment_opens_over_its_recording_for_six_seconds_whoever_rests_on_the_bar()
+    {
+        var model = new DockModel();
+        model.SetRecording(true, false);
+        var mark = model.AskMark();
+        Assert.Equal(new DockView(DockMode.Marked, mark, true), model.View);
+
+        // The pointer still rests on the button that was clicked, and keeps nothing open.
+        model.Held = true;
+        Assert.Empty(model.Advance(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1 / 6.0, model.TimeLeft, 3);
+        // A key starts the time again.
+        model.TouchMark();
+        Assert.Empty(model.Advance(TimeSpan.FromSeconds(5)));
+        Assert.Equal([new DockTimeout(DockMode.Marked, mark)], model.Advance(TimeSpan.FromSeconds(1)));
+        Assert.Equal(DockMode.Recording, model.View.Mode);
+        Assert.False(model.EndMark(mark));
+        model.TouchMark();
+
+        // A warning covers it with its clock stopped; a pause and the end of the recording take it away.
+        var second = model.AskMark();
+        var notice = model.ShowNotice(DockNoticeKind.Warning);
+        Assert.Equal(DockMode.Notice, model.View.Mode);
+        model.Held = false;
+        model.Advance(TimeSpan.FromSeconds(7));
+        model.Dismiss(notice);
+        Assert.Equal(new DockView(DockMode.Marked, second, true), model.View);
+        Assert.Equal(1, model.TimeLeft);
+        model.SetRecording(true, true);
+        model.SetRecording(true, false);
+        Assert.Equal(DockMode.Recording, model.View.Mode);
+        model.AskMark();
+        model.SetRecording(false, false);
+        Assert.Equal(DockView.Hidden, model.View);
+    }
+
+    [Fact]
     public void A_notice_comes_first_then_recording_then_the_call_question_then_the_keep_question()
     {
         var model = new DockModel();

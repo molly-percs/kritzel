@@ -43,7 +43,7 @@ public static class TranscriptWriter
         IReadOnlyList<Attendee>? attendees = null)
     {
         Directory.CreateDirectory(directory);
-        var markdown = RenderMarkdown(title, transcript, speakerNames, attendees);
+        var markdown = RenderMarkdown(title, transcript, speakerNames, attendees, MeetingMarks.Read(directory));
         await AtomicFiles.WriteTextAsync(Path.Combine(directory, "transcript.md"), markdown, cancellationToken)
             .ConfigureAwait(false);
         await AtomicFiles.WriteTextAsync(
@@ -57,9 +57,11 @@ public static class TranscriptWriter
         string title,
         TranscriptDocument transcript,
         IReadOnlyDictionary<string, string>? speakerNames = null,
-        IReadOnlyList<Attendee>? attendees = null)
+        IReadOnlyList<Attendee>? attendees = null,
+        IReadOnlyList<MeetingMark>? marks = null)
     {
         attendees ??= [];
+        var placed = MeetingMarks.Placed(transcript.Segments, marks ?? []);
         var result = new StringBuilder()
             .Append("# ").AppendLine(title)
             .AppendLine();
@@ -73,8 +75,10 @@ public static class TranscriptWriter
             result.Append("speakers: ").AppendLine(string.Join(", ", speakerNames.Select(pair => $"{pair.Key} → {pair.Value}")));
         }
         result.AppendLine();
-        foreach (var segment in transcript.Segments)
+        for (var index = 0; index < transcript.Segments.Count; index++)
         {
+            var segment = transcript.Segments[index];
+            foreach (var mark in placed[index]) result.AppendLine(MeetingMarks.Line(mark)).AppendLine();
             var time = TimeSpan.FromMilliseconds(Math.Max(0, segment.StartMs));
             var timestamp = time.TotalHours >= 1
                 ? time.ToString("h\\:mm\\:ss", CultureInfo.InvariantCulture)
@@ -85,6 +89,7 @@ public static class TranscriptWriter
             result.Append("**[").Append(timestamp).Append("] ").Append(speaker).Append(":** ")
                 .AppendLine(segment.Text.Trim()).AppendLine();
         }
+        foreach (var mark in placed[transcript.Segments.Count]) result.AppendLine(MeetingMarks.Line(mark)).AppendLine();
         return result.ToString();
     }
 }

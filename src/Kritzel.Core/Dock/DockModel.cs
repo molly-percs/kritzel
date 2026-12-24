@@ -8,6 +8,8 @@ public enum DockMode
     Idle,
     Recording,
     Paused,
+    /// <summary>A moment of the running recording was just marked: its time and a field for a keyword.</summary>
+    Marked,
     /// <summary>"Keep this meeting?" after a recording ended.</summary>
     KeepQuestion,
     /// <summary>"Start notes?" when a call began.</summary>
@@ -53,6 +55,9 @@ public sealed record DockTimes(TimeSpan CallQuestion, TimeSpan KeepQuestion, Tim
     /// </summary>
     public static DockTimes Standard { get; } = new(
         TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(3));
+
+    /// <summary>The panel of a marked moment: long enough to begin a keyword, short enough to be ignored.</summary>
+    public TimeSpan Mark { get; init; } = TimeSpan.FromSeconds(6);
 }
 
 /// <summary>
@@ -64,7 +69,8 @@ public sealed record DockTimes(TimeSpan CallQuestion, TimeSpan KeepQuestion, Tim
 /// <para>
 /// A warning or an error comes first, over everything, a running recording
 /// included: it is there for its few seconds and then the bar goes back to what
-/// it showed. Then a recording; then the question whether to record a call,
+/// it showed. Then a recording, over which the panel of a moment just marked in it
+/// opens for a few seconds; then the question whether to record a call,
 /// which cannot wait — the call is starting — while the question whether to
 /// keep the last meeting can; then that question; then processing; then the
 /// green check. What is not shown waits underneath, its clock stopped, and
@@ -96,6 +102,7 @@ public sealed class DockModel
     private Clock? call;
     private Clock? done;
     private Clock? notice;
+    private Clock? mark;
     private TimeSpan announced;
     private bool recording;
     private bool paused;
@@ -127,6 +134,7 @@ public sealed class DockModel
                 DockMode.CallQuestion => call!.Id,
                 DockMode.Done => done!.Id,
                 DockMode.Notice => notice!.Id,
+                DockMode.Marked => mark!.Id,
                 _ => 0,
             };
             // Questions, notices and the finished transcript are words and open
@@ -136,7 +144,7 @@ public sealed class DockModel
             var expanded = mode switch
             {
                 DockMode.Hidden => false,
-                DockMode.KeepQuestion or DockMode.CallQuestion or DockMode.Notice or DockMode.Done => true,
+                DockMode.KeepQuestion or DockMode.CallQuestion or DockMode.Notice or DockMode.Done or DockMode.Marked => true,
                 DockMode.Recording => Held || announced > TimeSpan.Zero,
                 // The quiet strip, a pause and the progress bar open for a pointer at
                 // them and for nothing else: nothing of their own keeps them open.
@@ -153,12 +161,13 @@ public sealed class DockModel
         DockMode.KeepQuestion => keeps[0].Fraction,
         DockMode.CallQuestion => call!.Fraction,
         DockMode.Notice => notice!.Fraction,
+        DockMode.Marked => mark!.Fraction,
         _ => 1,
     };
 
     private DockMode Mode =>
         notice is not null ? DockMode.Notice
-        : recording ? (paused ? DockMode.Paused : DockMode.Recording)
+        : recording ? (paused ? DockMode.Paused : mark is not null ? DockMode.Marked : DockMode.Recording)
         : call is not null ? DockMode.CallQuestion
         : keeps.Count > 0 ? DockMode.KeepQuestion
         : processing ? DockMode.Processing
@@ -194,6 +203,7 @@ public sealed class DockModel
     public void SetRecording(bool isRecording, bool isPaused)
     {
         if (!isRecording) announced = TimeSpan.Zero;
+        if (!isRecording || isPaused) mark = null;
         recording = isRecording;
         paused = isRecording && isPaused;
     }
@@ -212,6 +222,26 @@ public sealed class DockModel
     /// have seen it, and the bar should fold now rather than when its time runs out.
     /// </summary>
     public void EndAnnounce() => announced = TimeSpan.Zero;
+
+    /// <summary>A moment of the recording was marked, and may be given a keyword. One before it is done with.</summary>
+    public long AskMark()
+    {
+        mark = new Clock(nextId++, times.Mark);
+        return mark.Id;
+    }
+
+    /// <summary>Somebody is typing the keyword: the time for it starts again.</summary>
+    public void TouchMark()
+    {
+        if (mark is not null) mark.Left = mark.Total;
+    }
+
+    public bool EndMark(long id)
+    {
+        if (mark?.Id != id) return false;
+        mark = null;
+        return true;
+    }
 
     public void SetProcessing(bool busy) => processing = busy;
 
@@ -256,6 +286,18 @@ public sealed class DockModel
         {
             done.Left -= elapsed;
             if (done.Left <= TimeSpan.Zero) done = null;
+        }
+        // Not held open by a pointer or the keyboard: after the click the pointer
+        // still rests on the bar, and the panel would stand in the call for good.
+        if (mode == DockMode.Marked)
+        {
+            mark!.Left -= elapsed;
+            if (mark.Left <= TimeSpan.Zero)
+            {
+                ranOut.Add(new DockTimeout(DockMode.Marked, mark.Id));
+                mark = null;
+            }
+            return ranOut;
         }
         if (Held) return ranOut;
         switch (mode)

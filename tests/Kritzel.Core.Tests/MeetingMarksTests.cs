@@ -189,6 +189,50 @@ public sealed class MeetingMarksTests
     }
 
     [Fact]
+    public void A_mark_is_saved_and_read_while_another_program_reads_the_file()
+    {
+        var directory = Directory.CreateTempSubdirectory("kritzel-marked-").FullName;
+        try
+        {
+            MeetingMarks.Add(directory, 1000);
+            using (File.Open(Path.Combine(directory, MeetingMarks.FileName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                MeetingMarks.Add(directory, 2000);
+            using (File.Open(Path.Combine(directory, MeetingMarks.FileName), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+                Assert.Equal(2, MeetingMarks.Read(directory).Count);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public async Task The_written_transcript_has_the_marks_and_is_the_same_as_ever_without_them()
+    {
+        var directory = Directory.CreateTempSubdirectory("kritzel-marked-").FullName;
+        try
+        {
+            var transcript = new TranscriptDocument("local", "parakeet", DateTimeOffset.UnixEpoch, [new(0, 4000, "First", "me"), new(5000, 9000, "Second", "them")]);
+            var plain = $"# T{Environment.NewLine}{Environment.NewLine}engine: local (parakeet){Environment.NewLine}{Environment.NewLine}"
+                + $"**[0:00] me:** First{Environment.NewLine}{Environment.NewLine}**[0:05] them:** Second{Environment.NewLine}{Environment.NewLine}";
+            await TranscriptWriter.WriteAsync(directory, "T", transcript);
+            Assert.Equal(plain, await File.ReadAllTextAsync(Path.Combine(directory, "transcript.md")));
+            var json = await File.ReadAllTextAsync(Path.Combine(directory, "transcript.json"));
+
+            var first = MeetingMarks.Add(directory, 6000);
+            MeetingMarks.SetKeyword(directory, first.Id, "Budget");
+            MeetingMarks.Add(directory, 99_000);
+            await TranscriptWriter.WriteAsync(directory, "T", transcript);
+            Assert.Equal(plain.Replace("**[0:05]", $"★ [0:06] {MeetingMarksLine("Budget")}{Environment.NewLine}{Environment.NewLine}**[0:05]")
+                + $"★ [1:39] {MeetingMarksLine(null)}{Environment.NewLine}{Environment.NewLine}", await File.ReadAllTextAsync(Path.Combine(directory, "transcript.md")));
+            // Its data knows nothing of them, and an archived version takes them along.
+            Assert.Equal(json, await File.ReadAllTextAsync(Path.Combine(directory, "transcript.json")));
+            await TranscriptVersions.ArchiveCurrentAsync(directory);
+            Assert.Equal(2, MeetingMarks.Read(Directory.GetDirectories(Path.Combine(directory, "transcripts")).Single()).Count);
+        }
+        finally { Directory.Delete(directory, true); }
+
+        static string MeetingMarksLine(string? word) => MeetingMarks.Line(new MeetingMark("x", 0, word))["★ [0:00] ".Length..];
+    }
+
+    [Fact]
     public async Task A_note_is_not_lost_because_the_second_request_fails() =>
         Assert.StartsWith("- Budget ★ 1:45\n\n**Remembered**\n- ★ 5:05", (await Complete("- Budget ★ 1:45", _ => throw new ProcessingFailure(FailureKind.Transient, "busy"))).Note);
 }

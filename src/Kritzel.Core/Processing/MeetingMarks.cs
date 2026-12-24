@@ -51,11 +51,12 @@ public static class MeetingMarks
     /// Opened and closed for each event, because the folder is renamed when the
     /// meeting gets its title. If the last line is torn, from a crash in the
     /// middle of it, the new one starts on a line of its own; behind the torn
-    /// one it would be lost as well.
+    /// one it would be lost as well. Shared with whoever reads or copies the
+    /// file just then: a mark must not fail because of that.
     /// </remarks>
     private static void Append(string sessionDirectory, Event entry)
     {
-        using var file = new FileStream(Path.Combine(sessionDirectory, FileName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+        using var file = new FileStream(Path.Combine(sessionDirectory, FileName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
         var torn = false;
         if (file.Length > 0)
         {
@@ -73,7 +74,9 @@ public static class MeetingMarks
         try
         {
             var path = Path.Combine(sessionDirectory, FileName);
-            return File.Exists(path) ? Fold(File.ReadAllText(path, Encoding.UTF8)) : [];
+            if (!File.Exists(path)) return [];
+            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), Encoding.UTF8);
+            return Fold(reader.ReadToEnd());
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return []; }
     }

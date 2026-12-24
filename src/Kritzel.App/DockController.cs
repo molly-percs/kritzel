@@ -88,6 +88,19 @@ internal sealed class DockController : IDisposable
         public Words? View { get; set; }
     }
 
+    /// <summary>A moment marked with the remember button, for as long as its panel is open.</summary>
+    /// <param name="saved">The mark in the file; null when it could not be written.</param>
+    private sealed class MarkAsk(long id, string directory, long atMs, Grid field, TextBox word, Task<MeetingMark?> saved)
+    {
+        public long Id { get; } = id;
+        public string Directory { get; } = directory;
+        public long AtMs { get; } = atMs;
+        public Grid Field { get; } = field;
+        public TextBox Word { get; } = word;
+        public Task<MeetingMark?> Saved { get; } = saved;
+        public bool Failed { get; set; }
+    }
+
     /// <summary>The words of what is shown, kept to change them in place as names and times come in.</summary>
     private sealed record Words(FrameworkElement Root, TextBlock Heading, TextBlock Detail);
 
@@ -115,6 +128,11 @@ internal sealed class DockController : IDisposable
     private readonly Dictionary<long, KeepAsk> keeps = [];
     private readonly HashSet<string> busy = new(StringComparer.OrdinalIgnoreCase);
     private CallAsk? call;
+    private MarkAsk? mark;
+    /// <summary>One write to marks.jsonl at a time: a keyword and the next mark can come in the same moment.</summary>
+    private readonly Lock marksFile = new();
+    /// <summary>Whether the recording's pill has the remember button now, to build it again when the switch is flipped during a call.</summary>
+    private bool remembers;
     private RecordingState state = RecordingState.Ready;
     private string doneMessage = "";
     /// <summary>The session whose transcript was finished last, until the check that says so comes.</summary>
@@ -251,7 +269,7 @@ internal sealed class DockController : IDisposable
         Dock.Edge = DockGeometry.Parse(settings.Edge);
         Dock.Position = settings.VerticalPosition;
         model.AlwaysVisible = settings.AlwaysVisible;
-        Render();
+        Render(rebuild: shown.Mode == DockMode.Recording && remembers != settings.RememberButton);
     }
 
     /// <summary>A call began: "Start notes?", Yes or No, for 4 seconds.</summary>
@@ -307,6 +325,7 @@ internal sealed class DockController : IDisposable
         if (disposed) return;
         var started = next.IsRecording && !state.IsRecording;
         var stopped = !next.IsRecording && state.IsRecording;
+        if (!next.IsRecording || next.IsPaused) SettleMark();
         state = next;
         model.SetRecording(next.IsRecording, next.IsPaused);
         if (started)
@@ -321,25 +340,103 @@ internal sealed class DockController : IDisposable
         else if (stopped) Sounds.PlayIfWanted(actions.Settings().Dock, Sounds.Tone.Stop);
         Render();
     }
-    /// <summary>A recording ended: "Keep this meeting?", with a name to give it, for 7 seconds.</summary>
-    internal void Finished(FinishedMeeting finished)
+
+    // MARK: remembered moments
+
+    /// <summary>
+    /// The remember button: the moment is saved at once, whatever becomes of the
+    /// panel, which only offers to give it a word or to take it back.
+    /// </summary>
+    internal void Remember()
     {
-        if (disposed) return;
-        var (field, name) = Ui.Field(T("Meeting name (optional)", "Meetingname (optional)"));
+        if (disposed || state is not { IsRecording: true, IsPaused: false, StartedAt: { } started, SessionDirectory: { } directory }) return;
+        SettleMark();
+        // Clicked, the bar has been seen; it should not open again when the panel goes.
+        model.EndAnnounce();
+        var at = Math.Max(0, (long)(DateTimeOffset.Now - started).TotalMilliseconds);
+        var (field, word) = SmallField(T("Keyword (optional)", "Stichwort (optional)"));
+        var asked = new MarkAsk(model.AskMark(), directory, at, field, word, Task.Run(() => SaveMark(directory, at)));
+        word.GotKeyboardFocus += (_, _) => model.TouchMark();
+        word.PreviewKeyDown += (_, _) => model.TouchMark();
+        // Dictation and pasting type without keys.
+        word.TextChanged += (_, _) => model.TouchMark();
+        mark = asked;
+        Render();
+        _ = SayIfLostAsync(asked);
+    }
+
+    private MeetingMark? SaveMark(string directory, long atMs)
+    {
+        try { lock (marksFile) return MeetingMarks.Add(directory, atMs); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private async Task SayIfLostAsync(MarkAsk asked)
+    {
+        if (await asked.Saved is not null) return;
+        await dispatcher.InvokeAsync(() =>
+        {
+            if (disposed) return;
+            asked.Failed = true;
+            if (mark == asked) Render(rebuild: true);
+            else MarkLost();
+        });
+    }
+
+    private void MarkLost() => actions.Notify(MarkNotSaved, T("The recording goes on", "Die Aufnahme läuft weiter"), NotificationKind.Warning);
+
+    private static string MarkNotSaved => T("Couldn’t save the mark", "Markierung konnte nicht gespeichert werden");
+
+    /// <summary>Puts the panel away: with the keyword typed so far, or with the mark taken back.</summary>
+    private void SettleMark(bool undo = false)
+    {
+        if (mark is not { } asked) return;
+        mark = null;
+        model.EndMark(asked.Id);
+        Render();
+        var word = asked.Word.Text.Trim();
+        if (!undo && word.Length == 0) return;
+        _ = Task.Run(async () =>
+        {
+            // One that was never saved has been said already.
+            if (await asked.Saved is not { } saved) return;
+            try
+            {
+                lock (marksFile)
+                    if (undo) MeetingMarks.Remove(asked.Directory, saved.Id);
+                    else MeetingMarks.SetKeyword(asked.Directory, saved.Id, word);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { MarkLost(); }
+        });
+    }
+
+    /// <summary>A field in the bar's small scale: twelve-pixel words in a field 26 tall.</summary>
+    /// <remarks>
+    /// A fixed width: measured freely, the field grew with every letter and
+    /// lost its hint on the first one, and the open bar followed it, so the
+    /// panel twitched while somebody typed. As wide as the open bar allows.
+    /// </remarks>
+    private static (Grid Field, TextBox Box) SmallField(string placeholder)
+    {
+        var (field, box) = Ui.Field(placeholder);
         field.Margin = new Thickness(0, 8, 0, 0);
-        // A fixed width: measured freely, the field grew with every letter and
-        // lost its hint on the first one, and the open bar followed it, so the
-        // panel twitched while somebody typed. As wide as the open bar allows.
         field.Width = SideDock.MaxOpenWidth - PanelInset;
-        // The bar's small scale: twelve-pixel words in a field 26 tall.
-        name.FontSize = 12;
-        name.MinHeight = 26;
-        name.Padding = new Thickness(8, 3, 8, 4);
+        box.FontSize = 12;
+        box.MinHeight = 26;
+        box.Padding = new Thickness(8, 3, 8, 4);
         if (field.Children[1] is TextBlock hint)
         {
             hint.FontSize = 12;
             hint.Margin = new Thickness(9, 0, 9, 0);
         }
+        return (field, box);
+    }
+
+    /// <summary>A recording ended: "Keep this meeting?", with a name to give it, for 7 seconds.</summary>
+    internal void Finished(FinishedMeeting finished)
+    {
+        if (disposed) return;
+        var (field, name) = SmallField(T("Meeting name (optional)", "Meetingname (optional)"));
         var suggestion = actions.MeetingFor(finished.StartedAt, finished.EndedAt);
         var keep = new KeepAsk(model.AskKeep(), finished, field, name, suggestion);
         // Only a field nobody touched takes the calendar's word for it.
@@ -477,6 +574,7 @@ internal sealed class DockController : IDisposable
                 call = null;
                 Answer(actions.Settings().MeetingPrompts.StartIfUnanswered);
             }
+            else if (timeout.Mode == DockMode.Marked && mark?.Id == timeout.Id) SettleMark();
             else if (timeout.Mode == DockMode.KeepQuestion && keeps.TryGetValue(timeout.Id, out var keep))
                 Keep(keep);
         }
@@ -510,9 +608,11 @@ internal sealed class DockController : IDisposable
             || (view.Mode == DockMode.Recording && !model.Announcing);
         Dock.Expand(view.Expanded);
         Dock.Present(view.Visible);
-        Dock.Countdown = view.Mode is DockMode.CallQuestion or DockMode.KeepQuestion ? model.TimeLeft : null;
-        // The meters are read only while there are bars moving with them.
-        if (view.Mode == DockMode.Recording) levels.Start();
+        Dock.Countdown = view.Mode is DockMode.CallQuestion or DockMode.KeepQuestion or DockMode.Marked ? model.TimeLeft : null;
+        // The meters are read only while there are bars moving with them, and
+        // through the few seconds of a mark's panel: starting them can hold the
+        // window's thread for half a second.
+        if (view.Mode is DockMode.Recording or DockMode.Marked) levels.Start();
         else levels.Stop();
     }
 
@@ -583,9 +683,20 @@ internal sealed class DockController : IDisposable
                 // the two things to do under it. The meeting's name and the
                 // time were read by nobody while a call ran and made the bar
                 // reach a hand's width into the screen.
-                open = Pill(wordBars,
-                    IconButton(paused ? "" : "", paused ? T("Resume", "Fortsetzen") : T("Pause", "Pause"), () => _ = Task.Run(actions.TogglePause)),
-                    IconButton("", T("Stop", "Stopp"), () => _ = Task.Run(actions.Stop), accent: true));
+                remembers = !paused && actions.Settings().Dock.RememberButton;
+                var pause = IconButton(paused ? "" : "", paused ? T("Resume", "Fortsetzen") : T("Pause", "Pause"), () => _ = Task.Run(actions.TogglePause));
+                var stop = IconButton("", T("Stop", "Stopp"), () => _ = Task.Run(actions.Stop), accent: true);
+                // Stop stays last, where people know it to be.
+                open = remembers ? Pill(wordBars, pause, IconButton("", T("Remember this", "Merken"), Remember), stop) : Pill(wordBars, pause, stop);
+                break;
+            case DockMode.Marked when mark is { } marked:
+                sign = Glyph("", Brand.Text, 13);
+                SideDock.Detach(marked.Field);
+                var at = MeetingMarks.Time(marked.AtMs);
+                words = marked.Failed
+                    ? Panel(Glyph("", Brand.Paused, 13), MarkNotSaved, null, true)
+                    : Panel(Glyph("", Brand.Text, 13), T($"Marked at {at}", $"Gemerkt bei {at}"), null, true,
+                        marked.Field, Buttons(Small(T("Undo", "Rückgängig"), () => SettleMark(undo: true))));
                 break;
             case DockMode.Processing:
                 // Folded it is the quiet strip, and in place of its grip a thin
@@ -649,8 +760,8 @@ internal sealed class DockController : IDisposable
         }
         // A question's close button is its Esc, and a notice's puts it away;
         // the finished transcript has buttons of its own and none.
-        Dock.Dismissable = shown.Mode is DockMode.CallQuestion or DockMode.KeepQuestion or DockMode.Notice;
-        Dock.KeyboardOnClick = shown.Mode is DockMode.CallQuestion or DockMode.KeepQuestion or DockMode.Notice;
+        Dock.Dismissable = shown.Mode is DockMode.CallQuestion or DockMode.KeepQuestion or DockMode.Notice or DockMode.Marked;
+        Dock.KeyboardOnClick = shown.Mode is DockMode.CallQuestion or DockMode.KeepQuestion or DockMode.Notice or DockMode.Marked;
         // The quiet strip's, the recording's and the progress pill's buttons end the
         // visit: the bar folds under the click and waits for the pointer to leave.
         Dock.FoldOnClick = shown.Mode is DockMode.Idle or DockMode.Recording or DockMode.Paused or DockMode.Processing;
@@ -896,6 +1007,7 @@ internal sealed class DockController : IDisposable
         {
             case DockMode.CallQuestion: SettleCall(true); break;
             case DockMode.KeepQuestion when keeps.TryGetValue(shown.Id, out var keep): Keep(keep); break;
+            case DockMode.Marked: SettleMark(); break;
         }
     }
 
@@ -908,6 +1020,8 @@ internal sealed class DockController : IDisposable
             // Closed unanswered, the meeting is kept: a transcript nobody wanted
             // is deleted in a click, one thrown away is gone.
             case DockMode.KeepQuestion when keeps.TryGetValue(shown.Id, out var keep): Keep(keep); break;
+            // The mark is set, and a word typed for it was meant.
+            case DockMode.Marked: SettleMark(); break;
             case DockMode.Done or DockMode.Notice:
                 model.Dismiss(shown.Id);
                 Render();
@@ -1121,6 +1235,7 @@ internal sealed class DockController : IDisposable
         // open when kritzel quit is kept, and processed at the next launch.
         if (call is { } asked) asked.Settled = true;
         foreach (var keep in keeps.Values) keep.Settled = true;
+        SettleMark();
         disposed = true;
         levels.Dispose();
         Dock.Close();

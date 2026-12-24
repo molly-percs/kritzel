@@ -26,7 +26,7 @@ namespace Kritzel.Live.Tests;
 /// KRITZEL_SHOTS naming a folder each state is also written there as a PNG,
 /// which is how its look is judged.
 /// </summary>
-public sealed class SideDockTests
+public sealed partial class SideDockTests
 {
     /// <summary>A work area far off any screen: the bar is built, shown and laid out for real, and nobody sees it.</summary>
     private static readonly Rect OffScreen = new(-9000, -9000, 1200, 800);

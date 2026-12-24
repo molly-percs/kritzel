@@ -26,7 +26,7 @@ public static class TranscriptVersions
         System.IO.Directory.CreateDirectory(staging);
         try
         {
-            foreach (var name in new[] { "transcript.json", "transcript.md", "speakers.json", "summary.md", "summary.stale" })
+            foreach (var name in new[] { "transcript.json", "transcript.md", "speakers.json", "summary.md", "summary.stale", MeetingMarks.FileName })
             {
                 var source = Path.Combine(directory, name);
                 if (File.Exists(source)) File.Copy(source, Path.Combine(staging, name));

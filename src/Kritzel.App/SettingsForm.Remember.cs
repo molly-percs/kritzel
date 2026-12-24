@@ -1,9 +1,26 @@
 using System.Windows;
+using System.Windows.Controls;
+using Kritzel.Core.Configuration;
+using static Kritzel.Core.Localization.Localized;
 
 namespace Kritzel.App;
 
 internal sealed partial class SettingsForm
 {
-    /// <summary>The button on the bar that marks a moment. Null while there is nothing to switch on yet.</summary>
-    private FrameworkElement? Remember() => null;
+    /// <summary>The button on the bar that marks a moment. What a mark does depends on whether there are summaries.</summary>
+    private FrameworkElement? Remember()
+    {
+        var entry = SettingsSchema.Find("dock.remember_button")!;
+        var toggle = Ui.Switch(entry.Label!);
+        toggle.Click += (_, _) => Change(settings => settings.Dock.RememberButton = toggle.IsChecked == true);
+        var detail = Ui.Detail("");
+        refreshers.Add(() =>
+        {
+            toggle.IsChecked = runtime.Settings.Dock.RememberButton;
+            detail.Text = runtime.Settings.Summary.IsOn
+                ? T("Marks a moment while recording, and the summary covers it", "Markiert beim Aufnehmen eine Stelle, die Zusammenfassung greift sie auf")
+                : entry.Help!;
+        });
+        return Ui.Row(toggle, Ui.Title(entry.Label!), detail);
+    }
 }
