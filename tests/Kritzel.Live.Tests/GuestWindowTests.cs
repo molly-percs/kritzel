@@ -167,6 +167,8 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
             stage.Coordinator.BringIn(ZoomLink);
             var window = stage.Window!;
             Assert.True(GuestStage.Until(() => pages.Script("document.title") == "\"zoom start\"", 30));
+            // The page tries its desktop app a moment after it opened; what it does next must not run into that.
+            Assert.True(GuestStage.Until(() => window.Noted.Contains("desktop app", StringComparison.Ordinal), 10), window.Noted);
             Assert.True(pages.Muted);
             pages.Unmute();
             Assert.True(GuestStage.Until(() => pages.Muted, 5), "The guest could be unmuted.");
