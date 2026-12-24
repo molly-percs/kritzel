@@ -120,7 +120,7 @@ Found while building, on local pages: refusing a navigation does not keep the br
 
 In an own meeting with a private account, three times on each platform:
 
-1. Bring in the guest, enter the name and join.
+1. Switch on "Visible guest" in the settings under General and start a recording. Press "Bring in the guest" on the bar (the person with a plus), enter the name and join.
 2. Leave it in the lobby for a minute, then let it in.
 3. Remove it. Bring it in again and end the meeting for everyone. Bring it in again and switch the network off for 20 seconds. Each time, note what the page shows and what kritzel says.
 4. Once per platform, leave the guest in for 60 minutes while the organiser's own app is in the same call and somebody speaks. Listen for echo or interruptions.
