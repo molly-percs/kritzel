@@ -32,7 +32,10 @@ internal sealed class VoiceService(ModelManager models, Func<bool> wanted, Func<
     /// <summary>Longer than the speech worker's: when this one ends between the call and the answer to "Keep the recording?", it has to listen to everything again.</summary>
     private static readonly TimeSpan Idle = TimeSpan.FromMinutes(10);
 
-    /// <summary>A step takes a second or two. One that takes this long never comes back, and a transcript is waiting.</summary>
+    /// <summary>
+    /// A step takes a second or two. One that takes this long never comes back, and a transcript is waiting.
+    /// During a call nothing waits, and a computer that is busy with other things may leave the worker standing for minutes.
+    /// </summary>
     private static readonly TimeSpan Patience = TimeSpan.FromMinutes(2);
 
     private const int Breakdowns = 2;
@@ -42,7 +45,7 @@ internal sealed class VoiceService(ModelManager models, Func<bool> wanted, Func<
 
     private readonly SemaphoreSlim turn = new(1);
     private readonly CancellationTokenSource lifetime = new();
-    private Worker? worker;
+    private volatile Worker? worker;
     private int breakdowns;
     private int jobs;
 
@@ -54,12 +57,14 @@ internal sealed class VoiceService(ModelManager models, Func<bool> wanted, Func<
 
     public async Task<VoicesOutcome> RunAsync(SpeechJob job, CancellationToken cancellationToken)
     {
+        // The step the call left behind is in the way of this one, and it began at the lowest priority.
+        if (!recording() && worker is { } busy) BackgroundProcess.Yield(busy.Process, false);
         await turn.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             jobs++;
             if (breakdowns >= Breakdowns) throw new IOException("Telling voices apart is off until kritzel starts again.");
-            worker ??= new Worker(Path.Combine(models.PathOf(SpeechModels.Voices), SpeechModels.VoicesFile));
+            worker ??= new Worker(Path.Combine(models.PathOf(SpeechModels.Voices), SpeechModels.VoicesFile), recording);
             BackgroundProcess.Yield(worker.Process, recording());
             return await worker.RunAsync(job, cancellationToken).ConfigureAwait(false);
         }
@@ -112,9 +117,11 @@ internal sealed class VoiceService(ModelManager models, Func<bool> wanted, Func<
     private sealed class Worker : IDisposable
     {
         private readonly StringBuilder complaints = new();
+        private readonly Func<bool> recording;
 
-        public Worker(string model)
+        public Worker(string model, Func<bool> recording)
         {
+            this.recording = recording;
             var start = BackgroundProcess.StartInfo(Environment.ProcessPath!, [VoicesWorker.Argument, model, Threads.ToString()]);
             start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
             start.StandardInputEncoding = start.StandardOutputEncoding = start.StandardErrorEncoding = new UTF8Encoding(false);
@@ -148,17 +155,24 @@ internal sealed class VoiceService(ModelManager models, Func<bool> wanted, Func<
 
         private async Task<VoicesReply> ReadAsync(CancellationToken cancellationToken)
         {
-            using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            patience.CancelAfter(Patience);
-            try
+            while (true)
             {
-                while (await Process.StandardOutput.ReadLineAsync(patience.Token).ConfigureAwait(false) is { } line)
-                    if (line.StartsWith(SpeechWorker.Prefix, StringComparison.Ordinal))
-                        return JsonSerializer.Deserialize<VoicesReply>(line[SpeechWorker.Prefix.Length..])!;
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw new IOException("The voices worker does not answer.");
+                var reading = Process.StandardOutput.ReadLineAsync(cancellationToken).AsTask();
+                for (var during = recording(); ; during = recording())
+                {
+                    try
+                    {
+                        await reading.WaitAsync(Patience, cancellationToken).ConfigureAwait(false);
+                        break;
+                    }
+                    catch (TimeoutException)
+                    {
+                        if (!during) throw new IOException("The voices worker does not answer.");
+                    }
+                }
+                if (await reading.ConfigureAwait(false) is not { } line) break;
+                if (line.StartsWith(SpeechWorker.Prefix, StringComparison.Ordinal))
+                    return JsonSerializer.Deserialize<VoicesReply>(line[SpeechWorker.Prefix.Length..])!;
             }
             Process.WaitForExit(2000);
             lock (complaints)

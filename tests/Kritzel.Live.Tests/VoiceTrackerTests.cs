@@ -269,6 +269,7 @@ public sealed class VoicesInTheTranscriptTests : IDisposable
     {
         var transcript = await Transcribe(new Voices(_ => throw new InvalidOperationException()) { Ready = false, GivenUp = true });
         Assert.False(transcript.VoicesTold);
+        Assert.Contains("voices:", Assert.Single(File.ReadAllLines(Path.Combine(root, "transcribe.log"))));
     }
 
     [Theory]

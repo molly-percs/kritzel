@@ -93,8 +93,14 @@ internal sealed class LocalTranscriptionEngine(ISpeechService speech, IVoiceServ
     /// </summary>
     private async Task<(VoicesOutcome? Heard, bool? Told)> VoicesAsync(string directory, SpeechJob words, SpeechOutcome found, CancellationToken cancellationToken)
     {
+        Task Note(string text) => File.AppendAllTextAsync(Path.Combine(directory, "transcribe.log"),
+            $"{DateTimeOffset.UtcNow:O} voices: {text.ReplaceLineEndings(" ")}{Environment.NewLine}", cancellationToken);
         if (voices is not { Ready: true })
-            return (null, voices is { GivenUp: true } ? false : null);
+        {
+            if (voices is not { GivenUp: true }) return (null, null);
+            await Note("Broke down more than once, off until kritzel starts again.").ConfigureAwait(false);
+            return (null, false);
+        }
         if (found.Microphone.Count + found.Call.Count == 0) return (null, null);
         TellingVoicesApart?.Invoke(found.Total);
         var job = words with { Notes = Path.Combine(directory, CallVoices.NotesFile) };
@@ -107,8 +113,7 @@ internal sealed class LocalTranscriptionEngine(ISpeechService speech, IVoiceServ
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            await File.AppendAllTextAsync(Path.Combine(directory, "transcribe.log"),
-                $"{DateTimeOffset.UtcNow:O} voices: {exception.Message.ReplaceLineEndings(" ")}{Environment.NewLine}", cancellationToken).ConfigureAwait(false);
+            await Note(exception.Message).ConfigureAwait(false);
             return (null, false);
         }
     }
