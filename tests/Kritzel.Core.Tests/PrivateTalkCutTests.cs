@@ -53,6 +53,16 @@ public sealed class PrivateTalkCutTests
     }
 
     [Fact]
+    public void Where_the_sound_begins_is_unknown_the_silence_is_longer_at_both_ends()
+    {
+        var silences = PrivateTalkCut.Silences(Meeting, [new(1, 1, 0, 1_000), new(4, 4, 7_000, 9_000)]);
+        var wide = PrivateTalkCut.Widen(silences, 400);
+        Assert.Equal([new Silence(0, 1_400), new Silence(6_600, 9_400)], wide.Microphone);
+        Assert.Equal(wide.Microphone, wide.Call);
+        Assert.Same(silences, PrivateTalkCut.Widen(silences, 0));
+    }
+
+    [Fact]
     public void Nothing_cut_is_nothing_silent()
     {
         var silences = PrivateTalkCut.Silences(Meeting, []);

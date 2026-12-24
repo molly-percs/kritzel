@@ -19,7 +19,8 @@ public sealed record SessionListItem(
     int NamedSpeakerCount = 0,
     int SpeakerCount = 0,
     string? Problem = null,
-    IReadOnlyList<TranscriptVersion>? Transcripts = null);
+    IReadOnlyList<TranscriptVersion>? Transcripts = null,
+    PrivateTalkStatus? PrivateTalk = null);
 
 /// <summary>What is in the recordings folder, read from the files each session leaves.</summary>
 public static class SessionInventory
@@ -99,7 +100,8 @@ public static class SessionInventory
             labels.Count(names.Contains),
             labels.Count,
             problem,
-            versions);
+            versions,
+            PrivateTalkStatus.Read(directory));
     }
 
     private static ProcessingStep Step(string directory, string completedName, string prefix)

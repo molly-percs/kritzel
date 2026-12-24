@@ -158,6 +158,36 @@ public sealed class ProcessingProgressTests
     }
 
     [Fact]
+    public void Looking_for_private_talk_takes_its_share_from_transcribing()
+    {
+        var clock = TimeSpan.Zero;
+        var progress = new ProcessingProgress(clock: () => clock, privateTalk: true);
+        progress.Plan(60);
+        progress.Finished(60);
+        Assert.Equal(0.80, progress.Fraction, 6);
+        progress.Begin(ProgressStep.Speakers);
+        progress.Begin(ProgressStep.PrivateTalk);
+        Assert.Equal(0.85, progress.Fraction, 6);
+        progress.Begin(ProgressStep.Speakers);
+        Assert.Equal(0.85, progress.Fraction, 6);
+        progress.Begin(ProgressStep.Summary);
+        Assert.Equal(0.90, progress.Fraction, 6);
+    }
+
+    [Fact]
+    public void A_pass_that_does_not_look_for_private_talk_has_no_place_for_it()
+    {
+        var clock = TimeSpan.Zero;
+        var progress = new ProcessingProgress(clock: () => clock);
+        progress.Begin(ProgressStep.PrivateTalk);
+        Assert.Equal(0, progress.Fraction);
+        progress.Begin(ProgressStep.Speakers);
+        Assert.Equal(0.85, progress.Fraction, 6);
+        progress.Begin(ProgressStep.Summary);
+        Assert.Equal(0.90, progress.Fraction, 6);
+    }
+
+    [Fact]
     public void The_measured_pace_is_what_a_second_of_audio_took()
     {
         var (progress, clock) = Started();

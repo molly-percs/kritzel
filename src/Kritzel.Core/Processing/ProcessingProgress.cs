@@ -7,6 +7,7 @@ public enum ProgressStep
 {
     Transcribing,
     Speakers,
+    PrivateTalk,
     Summary,
     Finishing,
 }
@@ -24,7 +25,8 @@ public enum ProgressStep
 /// speakers, the summary and the export after it share the rest. A session
 /// that is already transcribed and only needs its summary leaves transcription
 /// out, and the other steps share the whole bar, so a summary alone does not
-/// start at 85 %.
+/// start at 85 %. Looking for private talk takes its 5 % from transcription, and
+/// only in a pass that does it.
 /// </para>
 /// <para>
 /// The fraction never goes backwards: a pass that the live transcription
@@ -60,6 +62,7 @@ public sealed class ProcessingProgress
     {
         [ProgressStep.Transcribing] = 85,
         [ProgressStep.Speakers] = 5,
+        [ProgressStep.PrivateTalk] = 5,
         [ProgressStep.Summary] = 8,
         [ProgressStep.Finishing] = 2,
     };
@@ -69,6 +72,7 @@ public sealed class ProcessingProgress
     {
         [ProgressStep.Transcribing] = TimeSpan.FromMinutes(2),
         [ProgressStep.Speakers] = TimeSpan.FromSeconds(15),
+        [ProgressStep.PrivateTalk] = TimeSpan.FromSeconds(10),
         [ProgressStep.Summary] = TimeSpan.FromSeconds(30),
         [ProgressStep.Finishing] = TimeSpan.FromSeconds(3),
     };
@@ -92,7 +96,8 @@ public sealed class ProcessingProgress
 
     /// <param name="transcribes">Whether this pass transcribes; when not, the later steps share the whole bar.</param>
     /// <param name="clock">Where the time comes from; a test passes its own, kritzel a stopwatch.</param>
-    public ProcessingProgress(bool transcribes = true, Func<TimeSpan>? clock = null)
+    /// <param name="privateTalk">Whether this pass looks for private talk.</param>
+    public ProcessingProgress(bool transcribes = true, Func<TimeSpan>? clock = null, bool privateTalk = false)
     {
         if (clock is null)
         {
@@ -100,12 +105,18 @@ public sealed class ProcessingProgress
             clock = () => watch.Elapsed;
         }
         this.clock = clock;
-        var steps = Weights.Keys.Where(item => transcribes || item != ProgressStep.Transcribing).ToArray();
-        var sum = steps.Sum(item => Weights[item]);
+        var steps = Weights.Keys.Where(item => item switch
+        {
+            ProgressStep.Transcribing => transcribes,
+            ProgressStep.PrivateTalk => privateTalk,
+            _ => true,
+        }).ToArray();
+        double Weight(ProgressStep item) => Weights[item] - (privateTalk && item == ProgressStep.Transcribing ? Weights[ProgressStep.PrivateTalk] : 0);
+        var sum = steps.Sum(Weight);
         var from = 0.0;
         foreach (var item in steps)
         {
-            var to = from + Weights[item] / sum;
+            var to = from + Weight(item) / sum;
             bands[item] = (from, to);
             from = to;
         }

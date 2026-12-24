@@ -36,6 +36,19 @@ public static class PrivateTalkCut
             Without(all, kept.Where(line => !SpeakerLabels.IsMe(line.Speaker))));
     }
 
+    /// <summary>
+    /// The same silences, longer by <paramref name="ms"/> at both ends, for sound
+    /// of which nobody knows any more at what time of the transcript it begins.
+    /// </summary>
+    public static PrivateTalkSilences Widen(PrivateTalkSilences silences, long ms)
+    {
+        return ms <= 0 ? silences : new PrivateTalkSilences(Wider(silences.Microphone), Wider(silences.Call));
+
+        // Two that now overlap are silenced twice, which changes nothing.
+        IReadOnlyList<Silence> Wider(IReadOnlyList<Silence> list) =>
+            list.Select(silence => new Silence(Math.Max(0, silence.StartMs - ms), silence.EndMs + ms)).ToArray();
+    }
+
     private static IReadOnlyList<Silence> Without(IReadOnlyList<Silence> passages, IEnumerable<TranscriptSegment> kept)
     {
         var silent = new List<Silence>();

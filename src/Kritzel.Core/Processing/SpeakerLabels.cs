@@ -46,6 +46,23 @@ public static class SpeakerLabels
         }).ToArray();
     }
 
+    /// <summary>
+    /// The typed names that may follow their labels into a new transcript. Voices
+    /// told apart on this computer get their letters anew each time, so once a side
+    /// has another number of voices, "them B" may be somebody else: no name is
+    /// better than a wrong one. Transcripts without such voices keep every name, as ever.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> Carry(
+        IReadOnlyDictionary<string, string> names, TranscriptDocument? before, TranscriptDocument after)
+    {
+        if (before is null || before.VoicesTold != true && after.VoicesTold != true) return names;
+        var changed = new[] { Me, Them }.Where(side => Voices(before, side) != Voices(after, side)).ToArray();
+        return names.Where(pair => !changed.Any(side => IsOf(side, pair.Key) && pair.Key.Length > side.Length)).ToDictionary();
+
+        static int Voices(TranscriptDocument transcript, string side) =>
+            transcript.Segments.Select(segment => segment.Speaker).Where(label => IsOf(side, label)).Distinct().Count();
+    }
+
     /// <summary>How a label reads in the window: "me" and "them" in the interface language.</summary>
     public static string Display(string label) => label switch
     {

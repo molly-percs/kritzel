@@ -21,13 +21,17 @@ public sealed record PrivateTalkPending(IReadOnlyList<int> Passages, string? Tra
 /// passages means that nothing private was found.
 /// </summary>
 /// <param name="Store">The file with the words, in kritzel's own data, until <paramref name="Expires"/>.</param>
+/// <param name="Filed">Copies had been filed elsewhere when something was cut or put back, where nobody changes them. Null for no.</param>
+/// <param name="OldSummary">The summary was written before the cut and stays, because no service for summaries is chosen. Null for no.</param>
 public sealed record PrivateTalkRecord(
     DateTimeOffset At,
     IReadOnlyList<PrivateTalkTime> Passages,
     IReadOnlyList<int> BroughtBack,
     string? Store = null,
     DateTimeOffset? Expires = null,
-    PrivateTalkPending? Pending = null)
+    PrivateTalkPending? Pending = null,
+    bool? Filed = null,
+    bool? OldSummary = null)
 {
     /// <summary>What "3 private passages removed" counts.</summary>
     [JsonIgnore]
