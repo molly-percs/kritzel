@@ -25,7 +25,7 @@ it changes, and says so in the settings window if a line has a mistake.
 | `auto_record.max_duration_minutes` | `300` | Longest recording |
 | `auto_record.apps` | common call apps and browsers | Programs whose microphone use counts as a call, such as `"Zoom.exe"` |
 | `system_audio` | `"app"` | `"app"` records the call app alone, `"all"` everything Windows plays |
-| `guest.enabled` | `false` | A visible guest in the call shows the others that notes are being taken |
+| `guest.enabled` | `false` | On trial: a guest named kritzel, which you let into the call yourself, shows the others that notes are being taken and needs over 1 GB of memory. Its button on the bar opens the meeting's page, and the recording waits until the guest is in |
 | `guest.name` | made from your name | Another name for that guest |
 
 ## Transcription

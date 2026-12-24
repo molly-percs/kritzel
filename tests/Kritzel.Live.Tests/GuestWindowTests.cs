@@ -30,9 +30,7 @@ public sealed class BeforeAnyPage
     {
         WindowShotsTests.WithRuntime(runtime =>
         {
-            var form = new SettingsForm(runtime, SettingsPage.General);
-            form.GuestRow();
-            form.Detach();
+            new SettingsForm(runtime, SettingsPage.General).Detach();
         });
         stage.Coordinator.BringIn("no link in here");
         GuestStage.Wait(0.5);
@@ -215,6 +213,12 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
     }
 
     [Fact]
+    public void From_the_bar_the_recording_waits_and_goes_on_with_the_guest_or_without_it()
+    {
+        if (LocalPages.CanRun) SideDockTests.FromTheClickToTheGuestAndOnWithoutIt();
+    }
+
+    [Fact]
     public void A_text_without_a_meeting_opens_no_page_and_says_so_when_asked_to()
     {
         GuestStage.Run(stage =>
@@ -266,15 +270,14 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
     }
 
     [Fact]
-    public void The_settings_row_says_trial_and_memory_switches_and_is_not_shown_yet()
+    public void The_settings_row_says_trial_and_memory_and_is_off_until_switched_on()
     {
         WindowThread.Run(() => WindowShotsTests.WithRuntime(runtime =>
         {
             var form = new SettingsForm(runtime, SettingsPage.General);
-            Assert.DoesNotContain(Logical<TextBlock>(form.View), text => text.Text == "Visible guest");
-            var row = form.GuestRow();
-            Assert.Contains(Logical<TextBlock>(row), text => text.Text.Contains("On trial", StringComparison.Ordinal) && text.Text.Contains("1 GB", StringComparison.Ordinal));
-            var toggle = Assert.Single(Logical<CheckBox>(row));
+            Assert.Contains(Logical<TextBlock>(form.View), text => text.Text.Contains("On trial", StringComparison.Ordinal) && text.Text.Contains("1 GB", StringComparison.Ordinal));
+            var toggle = Assert.Single(Logical<CheckBox>(form.View), box => System.Windows.Automation.AutomationProperties.GetName(box) == "Visible guest");
+            Assert.False(toggle.IsChecked);
             toggle.IsChecked = true;
             toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, toggle));
             Assert.True(runtime.Settings.Guest.Enabled);
