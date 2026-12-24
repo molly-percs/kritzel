@@ -294,7 +294,7 @@ internal sealed partial class SettingsForm
     private Grid Transcription()
     {
         var detail = Ui.Detail("");
-        var download = Ui.Button(T("Download speech model", "Sprachmodell laden"), () => _ = DownloadAsync(TranscriptionSettings.OnThisComputer), accent: page == SettingsPage.Setup);
+        var download = Ui.Button(T("Download speech model", "Sprachmodell laden"), () => _ = DownloadSpeechAsync(), accent: page == SettingsPage.Setup);
         download.Margin = new Thickness(0, 8, 0, 0);
         download.HorizontalAlignment = HorizontalAlignment.Left;
         var row = Choice<Transcriber>("\uE8D2", SettingsSchema.Find("transcription.engine")!.Label!, detail,
@@ -330,10 +330,11 @@ internal sealed partial class SettingsForm
             var model = TranscriptionSettings.OnThisComputer;
             var ready = runtime.IsLocalModelReady(model);
             var here = settings.Transcription.Enabled && Provider(settings) is null;
+            var size = Ui.Megabytes(runtime.LocalModelSize(model) + (VoicesComeAlong ? runtime.LocalModelSize(SpeechModels.Voices) : 0));
             detail.Text = !settings.Transcription.Enabled ? T("Recordings stay without a text", "Aufnahmen bleiben ohne Text")
                 : !here ? T("The service receives the audio of the meeting", "Der Dienst erhält den Ton des Meetings")
                 : ready ? T("The audio stays on this computer", "Der Ton bleibt auf diesem Rechner")
-                : DownloadState(model) ?? T($"Needs the speech model once, {Ui.Megabytes(runtime.LocalModelSize(model))}", $"Braucht einmalig das Sprachmodell, {Ui.Megabytes(runtime.LocalModelSize(model))}");
+                : DownloadState(model) ?? T($"Needs the speech model once, {size}", $"Braucht einmalig das Sprachmodell, {size}");
             download.Visibility = here && !ready ? Visibility.Visible : Visibility.Collapsed;
             download.IsEnabled = !runtime.IsLocalModelDownloading(model);
         });

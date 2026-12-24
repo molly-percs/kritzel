@@ -38,11 +38,6 @@ internal sealed class SpeechTranscriber(ISpeechRecognizer recognizer, IVoiceDete
     private const int Pause = Rate;
     /// <summary>What is heard of the quiet before and after a stretch, where words begin and end softly.</summary>
     private const int Margin = Rate * 3 / 10;
-    /// <summary>How much sound before a piece the echo is learned from.</summary>
-    private const int EchoMemory = 30 * Rate;
-    private const int ProbeEvery = 30 * Rate;
-    private const int ProbeSlice = Rate / 40;
-    private const int ProbeSlices = 8;
     /// <summary>The words so far go to the disk this often. The next start repeats at most what came after.</summary>
     private static readonly TimeSpan SaveEvery = TimeSpan.FromSeconds(1);
 
@@ -230,28 +225,13 @@ internal sealed class SpeechTranscriber(ISpeechRecognizer recognizer, IVoiceDete
 
     private float[] WithoutEcho(Side microphone, Side call, long start, int length)
     {
-        var memory = (int)Math.Min(EchoMemory, start);
-        var played = call.Read(start - memory, memory + length);
-        if (played.All(sample => Math.Abs(sample) < 1e-4f)) return microphone.Read(start, length);
-        var (cleaned, echo) = new EchoSuppressor().Clean(microphone.Read(start - memory, memory + length), played, memory);
-        Echo = echo;
-        return cleaned;
+        var (sound, echo) = microphone.WithoutEcho(call, start, length);
+        if (echo is { } finding) Echo = finding;
+        return sound;
     }
 
-    private sealed class Side
+    private sealed class Side(string name, IReadOnlyList<string> files) : SideSound(name, files)
     {
-        private readonly WaveTrack[] tracks;
-
-        public Side(string name, IReadOnlyList<string> files)
-        {
-            Name = name;
-            tracks = files.Select(file => WaveTrack.Open(file) ?? throw new InvalidDataException($"{file} is no recording kritzel can read.")).ToArray();
-            // Several only while the call runs; each is behind by what it has not written yet.
-            Length = tracks.Min(track => track.Length());
-        }
-
-        public string Name { get; }
-        public long Length { get; }
         /// <summary>What lies before is written down.</summary>
         public long Cursor { get; set; }
         /// <summary>What lies before is cut up; ahead of the cursor by the windows that are being recognised.</summary>
@@ -259,32 +239,7 @@ internal sealed class SpeechTranscriber(ISpeechRecognizer recognizer, IVoiceDete
         public List<TimedWord> Words { get; private set; } = [];
         private List<float[]> probes = [];
 
-        public float[] Read(long start, int count)
-        {
-            var sound = tracks[0].Read(start, count);
-            foreach (var other in tracks.Skip(1))
-            {
-                var more = other.Read(start, count);
-                for (var index = 0; index < count; index++) sound[index] += more[index];
-            }
-            return sound;
-        }
-
-        /// <summary>
-        /// How loud half a minute of the track is, in decibels, at a few moments
-        /// spread over it. The same sound gives the same levels whatever file it
-        /// is in, also after the recorder has mixed or converted it.
-        /// </summary>
-        private float[] Probe(int index) => Enumerable.Range(1, ProbeSlices).Select(slice =>
-        {
-            double energy = 0;
-            foreach (var sample in Read(index * (long)ProbeEvery + slice * ProbeEvery / ProbeSlices - ProbeSlice, ProbeSlice)) energy += sample * sample;
-            return MathF.Round((float)Math.Max(-80, 10 * Math.Log10(energy / ProbeSlice + 1e-12)), 1);
-        }).ToArray();
-
-        public bool Matches(SideNotes notes) =>
-            notes.Cursor <= Length && notes.Probes.Select((probe, index) => Probe(index).Zip(probe)
-                .All(pair => Math.Abs(pair.First - pair.Second) < 2 || Math.Max(pair.First, pair.Second) < -65)).All(same => same);
+        public bool Matches(SideNotes notes) => Matches(notes.Cursor, notes.Probes);
 
         public void Take(SideNotes notes)
         {
@@ -295,7 +250,7 @@ internal sealed class SpeechTranscriber(ISpeechRecognizer recognizer, IVoiceDete
 
         public SideNotes Notes()
         {
-            while ((probes.Count + 1L) * ProbeEvery <= Cursor) probes.Add(Probe(probes.Count));
+            Probe(probes, Cursor);
             return new SideNotes(Name, Cursor, probes, Words);
         }
     }

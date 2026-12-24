@@ -92,6 +92,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
     private readonly ModelManager models;
     private readonly HttpClient httpClient;
     private readonly ISpeechService speech;
+    private readonly IVoiceService? voices;
     private readonly LanguageModels languageModels;
     private readonly Func<string, AppSettings, ITranscriptionEngine>? localEngineFactory;
     private readonly Channel<string> queue = Channel.CreateUnbounded<string>();
@@ -136,7 +137,8 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         ModelManager models,
         HttpClient httpClient,
         ISpeechService speech,
-        Func<string, AppSettings, ITranscriptionEngine>? localEngineFactory = null)
+        Func<string, AppSettings, ITranscriptionEngine>? localEngineFactory = null,
+        IVoiceService? voices = null)
     {
         this.settings = settings;
         this.configReadable = configReadable;
@@ -144,6 +146,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         this.models = models;
         this.httpClient = httpClient;
         this.speech = speech;
+        this.voices = voices;
         this.localEngineFactory = localEngineFactory;
         languageModels = new LanguageModels(httpClient, secrets, settings);
     }
@@ -456,6 +459,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
                     "Der Ton dieser Aufnahme wurde nach dem Transkript gelöscht"));
             ProviderCache.Clear(directory);
             File.Delete(Path.Combine(directory, CallTranscriber.NotesFile));
+            File.Delete(Path.Combine(directory, CallVoices.NotesFile));
             foreach (var file in new[] { "transcribe.failed", "transcribe.deferred", "transcribe.off", CancelledMarker,
                          "speakers.failed", "speakers.deferred", "summary.failed", "summary.deferred" })
                 File.Delete(Path.Combine(directory, file));
@@ -731,6 +735,12 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         if (engine is not LocalTranscriptionEngine local || progress is null)
             return await engine.TranscribeAsync(audio, cancellationToken).ConfigureAwait(false);
         local.Progress = progress;
+        local.TellingVoicesApart = seconds =>
+        {
+            // The words are what the bar counts; this is the first step after them, a few hundredths of the sound.
+            progress.Begin(ProgressStep.Speakers, TimeSpan.FromSeconds(1 + 0.02 * seconds));
+            Publish(audio.Directory, "transcribing", T("Telling the voices apart…", "Unterscheide die Stimmen…"), true);
+        };
         if (secondsPerUnit.TryGetValue(plan.Local!, out var known)) local.SecondsPerUnitGuess = known;
         var transcript = await local.TranscribeAsync(audio, cancellationToken).ConfigureAwait(false);
         if (progress.MeasuredSecondsPerUnit is { } measured and > 0) secondsPerUnit[plan.Local!] = measured;
@@ -756,7 +766,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
 
     public ITranscriptionEngine CreateLocal(string model, AppSettings current) =>
         localEngineFactory?.Invoke(model, current)
-        ?? new LocalTranscriptionEngine(speech);
+        ?? new LocalTranscriptionEngine(speech, voices);
 
     /// <returns>Whether naming is done, off, or given up on — anything but waiting.</returns>
     private async Task<bool> NameSpeakersAsync(string directory, string title, TranscriptDocument transcript, CancellationToken cancellationToken)
@@ -955,7 +965,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
                 File.Delete(partial);
             }
         }
-        foreach (var name in new[] { "mic.wav", "system.wav", ".archive-mic.wav", ".archive-system.wav", CallTranscriber.NotesFile }) File.Delete(Path.Combine(audio.Directory, name));
+        foreach (var name in new[] { "mic.wav", "system.wav", ".archive-mic.wav", ".archive-system.wav", CallTranscriber.NotesFile, CallVoices.NotesFile }) File.Delete(Path.Combine(audio.Directory, name));
         foreach (var path in CallTrackSettler.EndpointFiles(audio.Directory).ToList()) File.Delete(path);
         if (!keep && audio.Single is not null) File.Delete(audio.Single);
     }

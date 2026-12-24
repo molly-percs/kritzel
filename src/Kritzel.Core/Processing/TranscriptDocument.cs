@@ -16,7 +16,16 @@ public sealed record TranscriptDocument(
     [property: JsonPropertyName("engine")] string Engine,
     [property: JsonPropertyName("model")] string Model,
     [property: JsonPropertyName("created_at")] DateTimeOffset CreatedAt,
-    [property: JsonPropertyName("segments")] IReadOnlyList<TranscriptSegment> Segments);
+    [property: JsonPropertyName("segments")] IReadOnlyList<TranscriptSegment> Segments)
+{
+    /// <summary>
+    /// Whether kritzel told the voices apart itself: null when it did not try,
+    /// false when it tried and could not. Where it did, a side without letters
+    /// is one voice and not a room nobody listened to.
+    /// </summary>
+    [JsonPropertyName("voices_told"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? VoicesTold { get; init; }
+}
 
 public static class TranscriptWriter
 {

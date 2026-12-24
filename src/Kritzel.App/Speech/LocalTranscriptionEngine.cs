@@ -7,9 +7,10 @@ namespace Kritzel.App.Speech;
 
 /// <summary>
 /// The transcript of a finished recording, made on this computer. It goes on
-/// from what was done during the call, see <see cref="CallTranscriber"/>.
+/// from what was done during the call, see <see cref="CallTranscriber"/> and
+/// <see cref="CallVoices"/>.
 /// </summary>
-internal sealed class LocalTranscriptionEngine(ISpeechService speech) : ITranscriptionEngine
+internal sealed class LocalTranscriptionEngine(ISpeechService speech, IVoiceService? voices = null) : ITranscriptionEngine
 {
     /// <summary>How long one recording may work before another one's turn, in seconds.</summary>
     private const double Turn = 20;
@@ -21,6 +22,9 @@ internal sealed class LocalTranscriptionEngine(ISpeechService speech) : ITranscr
 
     /// <summary>What a second of sound is guessed to take before anything has been measured.</summary>
     public double SecondsPerUnitGuess { get; set; } = 0.4;
+
+    /// <summary>Called when the words are done and the voices come next, with the seconds of sound there are.</summary>
+    public Action<double>? TellingVoicesApart { get; set; }
 
     public async Task<TranscriptDocument> TranscribeAsync(SessionAudio audio, CancellationToken cancellationToken)
     {
@@ -68,11 +72,14 @@ internal sealed class LocalTranscriptionEngine(ISpeechService speech) : ITranscr
             }
             while (outcome.More);
 
+            var (heard, told) = await VoicesAsync(audio.Directory, job, outcome, cancellationToken).ConfigureAwait(false);
             var callSide = audio.System is null && audio.Single is not null ? "" : SpeakerLabels.Them;
-            var segments = Segments(outcome.Microphone, SpeakerLabels.Me, audio.MicrophoneOffsetMs)
-                .Concat(Segments(outcome.Call, callSide, callSide.Length == 0 ? 0 : audio.SystemOffsetMs));
-            return new TranscriptDocument(Name, Name, DateTimeOffset.UtcNow,
-                SpeakerLabels.Assign(segments.OrderBy(segment => segment.StartMs).ToArray()));
+            return new TranscriptDocument(Name, Name, DateTimeOffset.UtcNow, VoicedTranscript.Build(
+                new SideWords(SpeakerLabels.Me, outcome.Microphone, heard?.Microphone, audio.MicrophoneOffsetMs),
+                new SideWords(callSide, outcome.Call, heard?.Call, callSide.Length == 0 ? 0 : audio.SystemOffsetMs), VoiceRules.Default))
+            {
+                VoicesTold = told,
+            };
         }
         finally
         {
@@ -80,11 +87,29 @@ internal sealed class LocalTranscriptionEngine(ISpeechService speech) : ITranscr
         }
     }
 
-    private static IEnumerable<TranscriptSegment> Segments(IReadOnlyList<TimedWord> words, string side, int offsetMs) =>
-        TimedWords.Segments(words).Select(segment => segment with
+    /// <summary>
+    /// Who spoke when, and whether that worked; both null when nobody asked for
+    /// it. Without voices there is still a transcript, so nothing is tried twice.
+    /// </summary>
+    private async Task<(VoicesOutcome? Heard, bool? Told)> VoicesAsync(string directory, SpeechJob words, SpeechOutcome found, CancellationToken cancellationToken)
+    {
+        if (voices is not { Ready: true })
+            return (null, voices is { GivenUp: true } ? false : null);
+        if (found.Microphone.Count + found.Call.Count == 0) return (null, null);
+        TellingVoicesApart?.Invoke(found.Total);
+        var job = words with { Notes = Path.Combine(directory, CallVoices.NotesFile) };
+        try
         {
-            StartMs = segment.StartMs + offsetMs,
-            EndMs = segment.EndMs + offsetMs,
-            Speaker = SpeakerLabels.Raw(side, ""),
-        });
+            VoicesOutcome outcome;
+            do outcome = await voices.RunAsync(job, cancellationToken).ConfigureAwait(false);
+            while (outcome.More);
+            return (outcome, true);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            await File.AppendAllTextAsync(Path.Combine(directory, "transcribe.log"),
+                $"{DateTimeOffset.UtcNow:O} voices: {exception.Message.ReplaceLineEndings(" ")}{Environment.NewLine}", cancellationToken).ConfigureAwait(false);
+            return (null, false);
+        }
+    }
 }

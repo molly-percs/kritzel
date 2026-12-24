@@ -689,6 +689,12 @@ internal sealed class RecordingsWindow : Window
         if (document is null) return;
         var file = await SpeakerFile.ReadAsync(directory, CancellationToken.None);
         if (version != transcriptShown) return;
+        if (AboutVoices(document) is { } about)
+        {
+            var line = Ui.Detail(about);
+            line.Margin = new Thickness(0, 0, 0, 12);
+            speakers.Children.Add(line);
+        }
         foreach (var group in document.Segments.Where(segment => segment.Speaker is not null).GroupBy(segment => segment.Speaker!))
         {
             var label = group.Key;
@@ -739,6 +745,19 @@ internal sealed class RecordingsWindow : Window
             box.LostKeyboardFocus += async (_, _) => await CommitAsync();
             box.KeyDown += async (_, args) => { if (args.Key == Key.Enter) await CommitAsync(); };
         }
+    }
+
+    /// <summary>What somebody reading the labels should know about how they came about; null when there is nothing to say.</summary>
+    internal static string? AboutVoices(TranscriptDocument document)
+    {
+        if (document.VoicesTold == false)
+            return T("The voices could not be told apart this time", "Die Stimmen ließen sich diesmal nicht unterscheiden");
+        const int most = Speech.VoiceFrames.Voices;
+        var labels = document.Segments.Select(segment => segment.Speaker).OfType<string>().Distinct().ToArray();
+        return document.VoicesTold == true && (labels.Count(SpeakerLabels.IsThem) >= most || labels.Count(label => !SpeakerLabels.IsThem(label)) >= most)
+            ? T($"{most} voices found, the most kritzel can tell apart. Further people may share a label",
+                $"{most} Stimmen gefunden, mehr kann kritzel nicht unterscheiden. Weitere Personen teilen sich eventuell eine Bezeichnung")
+            : null;
     }
 
     private void OpenRetranscribeMenu()

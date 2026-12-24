@@ -24,8 +24,11 @@ public static class CaptionSpeakerNames
 
     public static bool IsCallSide(string? label) => SpeakerLabels.IsThem(label);
 
-    /// <summary>Whether a label is one voice. The bare "them" may be a whole room nobody told apart.</summary>
-    private static bool IsVoice(string? label) => IsCallSide(label) && label!.Length > SpeakerLabels.Them.Length;
+    /// <summary>
+    /// Whether a label is one voice. The bare "them" is one only where somebody
+    /// listened for voices and heard no second one; otherwise it may be a whole room.
+    /// </summary>
+    private static bool IsVoice(string? label, bool told) => IsCallSide(label) && (told || label!.Length > SpeakerLabels.Them.Length);
 
     public static CaptionNaming Apply(
         TranscriptDocument transcript,
@@ -45,7 +48,7 @@ public static class CaptionSpeakerNames
         var labels = new Dictionary<string, string>(StringComparer.Ordinal);
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         var next = 0;
-        var voices = WholeVoices(result.Segments, VoiceRules.Default);
+        var voices = WholeVoices(result.Segments, transcript.VoicesTold == true, VoiceRules.Default);
         string? CaptionSpeaker(AlignedSegment segment)
         {
             var whole = segment.Speaker is null ? null : voices.FirstOrDefault(voice => voice.Label == segment.Speaker)?.Speaker;
@@ -77,10 +80,10 @@ public static class CaptionSpeakerNames
     private sealed record WholeVoice(string Label, string Speaker);
 
     /// <summary>The voices that are one caption speaker's throughout, as far as the captions can tell, in order of appearance.</summary>
-    private static IReadOnlyList<WholeVoice> WholeVoices(IReadOnlyList<AlignedSegment> segments, VoiceRules rules)
+    private static IReadOnlyList<WholeVoice> WholeVoices(IReadOnlyList<AlignedSegment> segments, bool told, VoiceRules rules)
     {
         var result = new List<WholeVoice>();
-        foreach (var voice in segments.Where(segment => IsVoice(segment.Speaker) && segment.CaptionSpeaker is not null).GroupBy(segment => segment.Speaker!))
+        foreach (var voice in segments.Where(segment => IsVoice(segment.Speaker, told) && segment.CaptionSpeaker is not null).GroupBy(segment => segment.Speaker!))
         {
             var total = voice.Sum(segment => segment.EndMs - segment.StartMs);
             if (voice.Count() < rules.CaptionLines || total < rules.CaptionMs) continue;

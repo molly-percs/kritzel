@@ -215,8 +215,10 @@ public sealed class CaptionSpeakerTests
     private static readonly string[] Topics = ["Budget", "Zeitplan", "Vertrag", "Lieferung", "Schulung", "Abnahme", "Rechnung", "Prototyp", "Workshop", "Testlauf", "Hosting", "Support"];
 
     /// <summary>Lines of three seconds, ten apart, each by one voice; the captions give each to somebody or, with null, miss it.</summary>
-    private static CaptionNaming Voices(IReadOnlyDictionary<string, string>? names, params (string Voice, string? Caption)[] lines) => Apply(
-        Transcript(lines.Select((line, index) => Them(index * 10_000, index * 10_000 + 3_000, $"Thema {Topics[index]} besprechen wir ausführlich", line.Voice)).ToArray()),
+    private static CaptionNaming Voices(IReadOnlyDictionary<string, string>? names, params (string Voice, string? Caption)[] lines) => Voices(null, names, lines);
+
+    private static CaptionNaming Voices(bool? told, IReadOnlyDictionary<string, string>? names, params (string Voice, string? Caption)[] lines) => Apply(
+        Transcript(lines.Select((line, index) => Them(index * 10_000, index * 10_000 + 3_000, $"Thema {Topics[index]} besprechen wir ausführlich", line.Voice)).ToArray()) with { VoicesTold = told },
         lines.Select((line, index) => (line.Caption, Index: index)).Where(line => line.Caption is not null).SelectMany(line => new[]
         {
             Seen(line.Index * 10_000 + 1_500, line.Index.ToString(), line.Caption!, $"Thema {Topics[line.Index]}"),
@@ -287,6 +289,18 @@ public sealed class CaptionSpeakerTests
         var naming = Voices(null, [.. Enumerable.Repeat(("them", (string?)"Anna"), 9), ("them", null)]);
 
         Assert.Equal([.. Enumerable.Repeat("them A", 9), "them"], Labels(naming));
+
+        // Nor one that could not be told apart.
+        Assert.Equal(Labels(naming), Labels(Voices(false, null, [.. Enumerable.Repeat(("them", (string?)"Anna"), 9), ("them", null)])));
+    }
+
+    [Fact]
+    public void The_only_voice_that_was_heard_on_a_call_is_one_person_with_all_its_lines()
+    {
+        var naming = Voices(true, null, [.. Enumerable.Repeat(("them", (string?)"Anna"), 9), ("them", null)]);
+
+        Assert.All(Labels(naming), label => Assert.Equal("them", label));
+        Assert.Equal(new Dictionary<string, string> { ["them"] = "Anna" }, naming.Names);
     }
 
     [Fact]

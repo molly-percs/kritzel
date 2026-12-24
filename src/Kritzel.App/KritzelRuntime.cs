@@ -42,6 +42,8 @@ public sealed class KritzelRuntime : IAsyncDisposable
     private readonly WindowsAudioCapture capture;
     private readonly SpeechService speech;
     private readonly CallTranscriber callTranscriber;
+    private readonly VoiceService voices;
+    private readonly CallVoices callVoices;
     private readonly TeamsCaptionWatch teamsCaptions;
     private readonly CancellationTokenSource lifetime = new();
     private readonly FileSystemWatcher? configWatcher;
@@ -79,8 +81,10 @@ public sealed class KritzelRuntime : IAsyncDisposable
         secrets = new SecretStore();
         models = new ModelManager(dataDirectory, httpClient);
         speech = new SpeechService(models, () => capture.IsRunning);
-        processing = new ProcessingCoordinator(() => Settings, () => !ConfigUnreadable, secrets, models, httpClient, speech);
+        voices = new VoiceService(models, () => Settings.Transcription.TellVoicesApart, () => capture.IsRunning);
+        processing = new ProcessingCoordinator(() => Settings, () => !ConfigUnreadable, secrets, models, httpClient, speech, voices: voices);
         callTranscriber = new CallTranscriber(capture, speech, TranscribesDuringCalls);
+        callVoices = new CallVoices(capture, voices, TranscribesDuringCalls);
         ModelCatalog = new ModelCatalogService(httpClient, secrets, dataDirectory, lifetime.Token);
 
         coordinator.StateChanged += (_, state) => StateChanged?.Invoke(this, state);
@@ -758,9 +762,11 @@ public sealed class KritzelRuntime : IAsyncDisposable
         activityMonitor.Dispose();
         teamsCaptions.Dispose();
         await callTranscriber.DisposeAsync();
+        await callVoices.DisposeAsync();
         await processing.DisposeAsync();
         await coordinator.DisposeAsync();
         await speech.DisposeAsync();
+        await voices.DisposeAsync();
         httpClient.Dispose();
         lifetime.Dispose();
     }

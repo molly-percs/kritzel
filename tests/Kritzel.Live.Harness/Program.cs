@@ -13,6 +13,12 @@ using Kritzel.Core.Sessions;
 //       Words and speed of the pass after a call.
 //   transcribe-npu ...
 //       The same on this computer's NPU, whose libraries have to be beside this program.
+//   voices <data directory> <microphone.wav or -> <call.wav or ->
+//       The finished transcript with the voices told apart, what that took, and who spoke when.
+//   follow <data directory> <microphone.wav or -> <call.wav or -> [words]
+//       Lets the two files grow as if they were being recorded, transcribes and tells
+//       voices apart meanwhile, and finishes after. Reports how late the live text comes
+//       and what the workers take; with "words" the voices are left out, to compare.
 //   record <data directory> <playback.wav> <seconds>
 //       Records this computer's microphone and speakers while it plays the file,
 //       transcribes during the recording, and finishes it after.
@@ -20,7 +26,7 @@ using Kritzel.Core.Sessions;
 // The data directory is kritzel's own, or one like it, with the models in "models";
 // a model that is missing is fetched. The worker is this program once more, as it is
 // kritzel.exe in the app.
-if (SpeechWorker.Run(args) is { } code) return code;
+if ((SpeechWorker.Run(args) ?? VoicesWorker.Run(args)) is { } code) return code;
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 if (args is ["private-talk", ..]) return await PrivateTalkCheck.RunAsync(args);
 
@@ -51,6 +57,8 @@ try
         await FinishAsync(speech, Files(args[2]), Files(args[3]), Path.Combine(folder, CallTranscriber.NotesFile));
         return 0;
     }
+
+    if (args[0] is "voices" or "follow") return await VoicesCheck.RunAsync(args, models, folder);
 
     await using var capture = new WindowsAudioCapture();
     await using var service = new SpeechService(models, () => capture.IsRunning);

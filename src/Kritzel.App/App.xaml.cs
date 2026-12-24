@@ -31,7 +31,7 @@ public partial class App : System.Windows.Application
     private static void Main()
     {
         var arguments = Environment.GetCommandLineArgs()[1..];
-        if (SpeechWorker.Run(arguments) is { } code)
+        if ((SpeechWorker.Run(arguments) ?? VoicesWorker.Run(arguments)) is { } code)
         {
             Environment.ExitCode = code;
             return;
