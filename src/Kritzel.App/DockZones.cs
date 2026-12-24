@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -152,12 +151,7 @@ internal sealed class ZoneStrip : Window
         Opacity = 0;
         SourceInitialized += (_, _) =>
         {
-            var handle = new WindowInteropHelper(this).Handle;
-            const int extendedStyle = -20;
-            const long toolWindow = 0x80;
-            const long noActivate = 0x08000000;
-            const long transparent = 0x20;
-            SetWindowLongPtr(handle, extendedStyle, new nint(GetWindowLongPtr(handle, extendedStyle).ToInt64() | toolWindow | noActivate | transparent));
+            DockNative.KeepOutOfTheWay(new WindowInteropHelper(this).Handle, clickThrough: true);
             ApplyCapture();
         };
     }
@@ -183,14 +177,7 @@ internal sealed class ZoneStrip : Window
     }
 
     /// <summary>Whether Windows leaves the strip out of screen captures now: for the tests.</summary>
-    public bool IsExcludedFromCapture
-    {
-        get
-        {
-            var handle = new WindowInteropHelper(this).Handle;
-            return handle != 0 && GetWindowDisplayAffinity(handle, out var affinity) && affinity == 0x11;
-        }
-    }
+    public bool IsExcludedFromCapture => DockNative.IsHiddenFromCapture(new WindowInteropHelper(this).Handle);
 
     public void Place(DockBox box, bool hide)
     {
@@ -277,21 +264,6 @@ internal sealed class ZoneStrip : Window
     private void ApplyCapture()
     {
         var handle = new WindowInteropHelper(this).Handle;
-        if (handle == 0) return;
-        const uint none = 0x0;
-        const uint excludeFromCapture = 0x11;
-        SetWindowDisplayAffinity(handle, hideFromCapture ? excludeFromCapture : none);
+        if (handle != 0) DockNative.HideFromCapture(handle, hideFromCapture);
     }
-
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
-    private static extern nint GetWindowLongPtr(nint window, int index);
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    private static extern nint SetWindowLongPtr(nint window, int index, nint value);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetWindowDisplayAffinity(nint window, uint affinity);
-
-    [DllImport("user32.dll")]
-    private static extern bool GetWindowDisplayAffinity(nint window, out uint affinity);
 }

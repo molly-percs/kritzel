@@ -1323,8 +1323,8 @@ public sealed class SideDockTests
                     Assert.True(opened < folded, $"The {what} folded before it opened.");
                     Assert.True(events[^1].At - events[folded].At > TimeSpan.FromMilliseconds(500), "The trace ends too soon after the fold to show the bar stayed folded.");
 
-                    OneMotion(events.Take(folded), DockEventKind.Opened, new Size(across, tall), open.Size, SideDock.OpenResponse, $"the {what} opening");
-                    OneMotion(events.Skip(folded), DockEventKind.Folded, open.Size, new Size(across, tall), SideDock.FoldResponse, $"the {what} folding");
+                    OneMotion(events.Take(folded), DockEventKind.Opened, new Size(across, tall), open.Size, DockMotion.OpenResponse, $"the {what} opening");
+                    OneMotion(events.Skip(folded), DockEventKind.Folded, open.Size, new Size(across, tall), DockMotion.FoldResponse, $"the {what} folding");
                     // The gap off the screen's edge on every frame, wherever the glass is on its way: it grows inward from there.
                     Assert.All(events.Where(happened => happened.Kind == DockEventKind.Frame), frame =>
                     {
@@ -1682,8 +1682,8 @@ public sealed class SideDockTests
                 // The frames stop seeing the pointer, as a fault in them would,
                 // with the bar sure it is pointed at and pressed.
                 dock.PointerTrackingSuspended = true;
-                SetField(dock, "hovered", true);
-                SetField(dock, "pointerOver", true);
+                var visit = (PointerVisit)GetField(dock, "visit");
+                Assert.True(visit.Over && visit.Hovered);
                 SetField(dock, "pressed", true);
                 pointer = away;
                 var left = DateTime.UtcNow;
@@ -1693,7 +1693,7 @@ public sealed class SideDockTests
                 var took = DateTime.UtcNow - left;
                 Assert.InRange(took, SideDock.WatchdogAfter, TimeSpan.FromMilliseconds(1000));
                 Assert.False((bool)GetField(dock, "pressed"));
-                Assert.False((bool)GetField(dock, "hovered"));
+                Assert.False(visit.Hovered);
                 dock.PointerTrackingSuspended = false;
                 controller.Dispose();
             }
