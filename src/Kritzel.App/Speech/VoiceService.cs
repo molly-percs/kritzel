@@ -118,6 +118,8 @@ internal sealed class VoiceService(ModelManager models, Func<bool> wanted, Func<
             var start = BackgroundProcess.StartInfo(Environment.ProcessPath!, [VoicesWorker.Argument, model, Threads.ToString()]);
             start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
             start.StandardInputEncoding = start.StandardOutputEncoding = start.StandardErrorEncoding = new UTF8Encoding(false);
+            // Half a minute of sound at a time leaves large pieces behind; without this they add up to 40 MB.
+            start.Environment["DOTNET_GCConserveMemory"] = "9";
             Process = Process.Start(start) ?? throw new IOException("The voices worker did not start.");
             Process.ErrorDataReceived += (_, line) =>
             {

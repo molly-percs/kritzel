@@ -31,7 +31,7 @@
     <Unzip Condition="'$(VoicesFound)' != ''" SourceFiles="$(VoicesZip)" DestinationFolder="$(VoicesFolder)" SkipUnchangedFiles="true" />
     <ItemGroup Condition="'$(VoicesFound)' != ''">
       <VoicesLibrary Include="$(VoicesFolder)*.dll" />
-      <Content Include="@(VoicesLibrary)" Link="voices/%(VoicesLibrary.Filename)%(VoicesLibrary.Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <Content Include="@(VoicesLibrary)" Link="voices/%(VoicesLibrary.Filename)%(VoicesLibrary.Extension)" CopyToOutputDirectory="IfDifferent" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
 </Project>

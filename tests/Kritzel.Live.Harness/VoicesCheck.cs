@@ -22,17 +22,23 @@ internal static class VoicesCheck
         await using var speech = new SpeechService(models, () => running);
         await using var voices = new VoiceService(models, () => withVoices, () => running);
         var meter = new Meter();
+        // These stay until the end, as in the app: letting go of them stops the worker in the middle of a step.
+        var call = new GrowingCall(folder, args[2], args[3]);
+        await using var words = new CallTranscriber(call, speech, () => true);
+        await using var during = new CallVoices(call, voices, () => true);
         if (args[0] == "follow")
         {
             running = true;
-            await using var call = new GrowingCall(folder, args[2], args[3]);
-            await using var words = new CallTranscriber(call, speech, () => true);
-            await using var during = new CallVoices(call, voices, () => true);
-            var late = new List<double>();
-            words.LineReady += (_, line) => { lock (late) late.Add(call.Clock.Elapsed.TotalSeconds - line.At.TotalSeconds); };
+            var late = new List<(double At, LiveLine Line)>();
+            words.LineReady += (_, line) => { lock (late) late.Add((call.Clock.Elapsed.TotalSeconds, line)); };
             await call.PlayAsync(meter);
             running = false;
-            lock (late) Console.WriteLine($"live lines: {late.Count}, behind their first word {Median(late):0.0} s in the middle, {late.DefaultIfEmpty().Max():0.0} s at most");
+            lock (late)
+            {
+                foreach (var (at, line) in late) Console.WriteLine($"live {at:0.0} s, {line.Speaker} from {line.At.TotalSeconds:0.0} s on");
+                var behind = late.Select(line => line.At - line.Line.At.TotalSeconds).Order().ToArray();
+                if (behind.Length > 0) Console.WriteLine($"live lines: {behind.Length}, behind their first word {behind[behind.Length / 2]:0.0} s in the middle, {behind[^1]:0.0} s at most");
+            }
             Console.WriteLine($"during the call: {meter}");
         }
         else
@@ -66,10 +72,8 @@ internal static class VoicesCheck
         return 0;
     }
 
-    private static double Median(List<double> values) => values.Count == 0 ? 0 : values.Order().ElementAt(values.Count / 2);
-
     /// <summary>Two files that grow as fast as time goes by.</summary>
-    private sealed class GrowingCall(string folder, string microphone, string call) : ICallTracks, IAsyncDisposable
+    private sealed class GrowingCall(string folder, string microphone, string call) : ICallTracks
     {
         private bool over;
         public Stopwatch Clock { get; } = new();
@@ -114,14 +118,12 @@ internal static class VoicesCheck
             over = true;
             foreach (var (from, to) in sources) { from.Dispose(); to.Dispose(); }
         }
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     /// <summary>Processor time and memory of the two workers.</summary>
     private sealed class Meter
     {
-        private readonly Dictionary<int, (string Kind, double Seconds, long Memory)> workers = [];
+        private readonly Dictionary<int, (string Kind, double Seconds, long Memory, long Own)> workers = [];
 
         public async Task FollowAsync(CancellationToken cancellationToken)
         {
@@ -146,7 +148,7 @@ internal static class VoicesCheck
                         var known = workers.GetValueOrDefault(process.Id);
                         // Only one of them has the libraries in the folder "voices".
                         var kind = known.Kind == "voices" || process.Modules.Cast<ProcessModule>().Any(module => module.FileName.StartsWith(SherpaVoices.Folder)) ? "voices" : "words";
-                        workers[process.Id] = (kind, process.TotalProcessorTime.TotalSeconds, Math.Max(known.Memory, process.PeakWorkingSet64));
+                        workers[process.Id] = (kind, process.TotalProcessorTime.TotalSeconds, Math.Max(known.Memory, process.PeakWorkingSet64), Math.Max(known.Own, process.PrivateMemorySize64));
                     }
                     catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { }
                 }
@@ -154,6 +156,6 @@ internal static class VoicesCheck
         }
 
         public override string ToString() => string.Join(", ", workers.Values.OrderBy(worker => worker.Kind)
-            .Select(worker => $"{worker.Kind} {worker.Seconds:0.0} s of processor and {worker.Memory / 1e6:0} MB"));
+            .Select(worker => $"{worker.Kind} {worker.Seconds:0.0} s of processor and {worker.Memory / 1e6:0} MB, {worker.Own / 1e6:0} of its own"));
     }
 }
