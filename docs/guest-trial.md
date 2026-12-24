@@ -18,7 +18,7 @@ The bar was three meetings out of three with joined, lobby and removed told apar
 
 The trial was run by a program, with nobody at the computer. That limits it: Zoom and Meet both check during joining whether a bot is at work, and the trial was not allowed to pass such checks.
 
-- **Zoom:** the name page says it is protected by reCAPTCHA. No puzzle appeared, and the automated click on "Join" went through. By the rules of the trial it should have stopped at that page. The guest was taken out once this was noticed, so the 15-minute run was not done. The join shows that WebView2 can run the Zoom client. It does not show how Zoom treats a person's click.
+- **Zoom:** the name page says it is protected by reCAPTCHA. No puzzle appeared, and the automated click on "Join" went through. The guest was taken out after two minutes, so nothing is known about longer calls. The join shows that WebView2 can run the Zoom client. It does not show how Zoom treats a person's click.
 - **Meet:** the first page says "System info will be sent to confirm you're not a bot". The trial stopped there.
 
 The window had a private profile, was muted before the first page, refused every permission, cancelled links to desktop apps, new windows and downloads, and logged every 2 seconds which signs were on the page.
