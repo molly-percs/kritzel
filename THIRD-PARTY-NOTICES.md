@@ -11,8 +11,10 @@ of every installed copy.
 |---|---|---|
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | 2.0.4 | Apache 2.0 |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime), distributed with sherpa-onnx | 1.28.2 | MIT |
+| [ONNX Runtime QNN](https://github.com/onnxruntime/onnxruntime-qnn), in the installer for ARM only | 2.9.0 | MIT |
+| Qualcomm AI Runtime, distributed with it | 2.53 | Qualcomm AI Stack Licence |
 | [Silero VAD](https://github.com/snakers4/silero-vad), which finds the speech in a recording | | MIT |
-| [OpenVINO](https://github.com/openvinotoolkit/openvino) with oneTBB and oneDNN, in the installer only | 2026.5.0 | Apache 2.0 |
+| [OpenVINO](https://github.com/openvinotoolkit/openvino) with oneTBB and oneDNN, in the installer for Intel and AMD only | 2026.5.0 | Apache 2.0 |
 | [NAudio](https://github.com/naudio/NAudio) | 3.1.0 | MIT |
 | [Velopack](https://github.com/velopack/velopack) | 1.2.0 | MIT |
 | [Markdig](https://github.com/xoofx/markdig) | 1.4.0 | BSD 2-Clause |
@@ -24,4 +26,7 @@ NVIDIA, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
 converted to [ONNX](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8)
 by the sherpa-onnx project and, for Intel NPUs, to
 [OpenVINO](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-ov) by
-FluidInference.
+FluidInference. For the NPU of Snapdragon X, kritzel translates
+[Qualcomm's ONNX form](https://huggingface.co/qualcomm/Parakeet-TDT-0.6B-v3) and
+publishes the result in a [release of its own](https://github.com/molly-percs/kritzel/releases/tag/speech-model-1)
+(`scripts/speech-model`).

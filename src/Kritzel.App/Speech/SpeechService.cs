@@ -19,10 +19,10 @@ internal enum AcceleratorState
     None,
     /// <summary>It is there, its model is not.</summary>
     Available,
-    /// <summary>Its driver is translating the model.</summary>
+    /// <summary>Its driver is trying the model out.</summary>
     Preparing,
     Ready,
-    /// <summary>The driver could not translate the model. A new driver gets another try.</summary>
+    /// <summary>The driver could not run the model. A new driver gets another try.</summary>
     Failed,
 }
 
@@ -43,7 +43,7 @@ internal sealed class SpeechService(ModelManager models, Func<bool> recording) :
     private readonly CancellationTokenSource lifetime = new();
     private Worker? worker;
     private Task? preparation;
-    private bool npuFailed;
+    private int npuTroubles;
     private int jobs;
 
     /// <summary>What recognised last, "Intel(R) AI Boost" or "CPU, 4 threads"; null before the first job.</summary>
@@ -56,14 +56,21 @@ internal sealed class SpeechService(ModelManager models, Func<bool> recording) :
         {
             jobs++;
             var background = recording();
-            try { return await RunOnceAsync(job, background, progress, found, cancellationToken).ConfigureAwait(false); }
-            catch (WorkerDiedException) when (worker is { UsesNpu: true } && !cancellationToken.IsCancellationRequested)
+            while (true)
             {
-                // Once is enough: until kritzel starts again the processor does it.
-                npuFailed = true;
-                AcceleratorChanged?.Invoke(this, EventArgs.Empty);
-                StopWorker();
-                return await RunOnceAsync(job, background, progress, found, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    var outcome = await RunOnceAsync(job, background, progress, found, cancellationToken).ConfigureAwait(false);
+                    if (worker is { UsesNpu: true }) npuTroubles = 0;
+                    return outcome;
+                }
+                catch (WorkerDiedException) when (worker is { UsesNpu: true } && !cancellationToken.IsCancellationRequested)
+                {
+                    // An NPU can lose the model when the computer sleeps, and has it again after a fresh start.
+                    npuTroubles++;
+                    StopWorker();
+                    if (NpuFailed) AcceleratorChanged?.Invoke(this, EventArgs.Empty);
+                }
             }
         }
         catch (JobFailedException)
@@ -114,14 +121,17 @@ internal sealed class SpeechService(ModelManager models, Func<bool> recording) :
 
     // MARK: NPU
 
+    /// <summary>Whether it failed twice in a row. Then the processor does the work until kritzel starts again.</summary>
+    private bool NpuFailed => npuTroubles >= 2;
+
     public AcceleratorState Accelerator
     {
         get
         {
-            if (Npu.Driver is null) return AcceleratorState.None;
-            if (!models.IsReady(SpeechModels.ParakeetNpu)) return AcceleratorState.Available;
-            var npu = new Npu(models.PathOf(SpeechModels.ParakeetNpu));
-            return npu.Ready && !npuFailed ? AcceleratorState.Ready : npu.Undecided ? AcceleratorState.Preparing : AcceleratorState.Failed;
+            if (Npu.Model is not { } model) return AcceleratorState.None;
+            if (!models.IsReady(model)) return AcceleratorState.Available;
+            var npu = new Npu(models.PathOf(model));
+            return npu.Ready && !NpuFailed ? AcceleratorState.Ready : npu.Undecided ? AcceleratorState.Preparing : AcceleratorState.Failed;
         }
     }
 
@@ -129,22 +139,21 @@ internal sealed class SpeechService(ModelManager models, Func<bool> recording) :
 
     private string NpuModel()
     {
-        if (npuFailed || !models.IsReady(SpeechModels.ParakeetNpu)) return "";
-        var model = models.PathOf(SpeechModels.ParakeetNpu);
-        var npu = new Npu(model);
-        if (npu.Ready) return model;
+        if (NpuFailed || Npu.Model is not { } name || !models.IsReady(name)) return "";
+        var npu = new Npu(models.PathOf(name));
+        if (npu.Ready) return models.PathOf(name);
         if (npu.Undecided) PrepareNpu();
         return "";
     }
 
     /// <summary>
-    /// Has the NPU's driver translate the model, once and in the background. The
+    /// Has the NPU's driver try the model out, once and in the background. The
     /// jobs in between run on the processor, and the first one after it on the NPU.
     /// </summary>
     public void PrepareNpu()
     {
-        if (preparation is { IsCompleted: false } || !models.IsReady(SpeechModels.ParakeetNpu)) return;
-        var model = models.PathOf(SpeechModels.ParakeetNpu);
+        if (preparation is { IsCompleted: false } || Npu.Model is not { } name || !models.IsReady(name)) return;
+        var model = models.PathOf(name);
         if (!new Npu(model).Undecided) return;
         preparation = Task.Run(async () =>
         {
@@ -234,7 +243,12 @@ internal sealed class SpeechService(ModelManager models, Func<bool> recording) :
             {
                 if (!line.StartsWith(SpeechWorker.Prefix, StringComparison.Ordinal)) continue;
                 var reply = JsonSerializer.Deserialize<SpeechReply>(line[SpeechWorker.Prefix.Length..])!;
-                return reply.Kind == "error" ? throw (Ready ? new JobFailedException(reply.Text!) : new WorkerDiedException(reply.Text!)) : reply;
+                return reply.Kind switch
+                {
+                    "error" => throw new JobFailedException(reply.Text!),
+                    "died" => throw new WorkerDiedException(reply.Text!),
+                    _ => reply,
+                };
             }
             throw Died();
         }

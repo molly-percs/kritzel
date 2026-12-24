@@ -9,7 +9,7 @@ public sealed record SpeechModel(string Id, IReadOnlyList<DownloadArtifact> File
 }
 
 /// <summary>
-/// NVIDIA's Parakeet v3 in the two forms kritzel runs it in. Every file is
+/// NVIDIA's Parakeet v3 in the three forms kritzel runs it in. Every file is
 /// pinned to one revision and checked against its SHA-256 after the download.
 /// </summary>
 public static class SpeechModels
@@ -18,9 +18,14 @@ public static class SpeechModels
     public const string Parakeet = "parakeet";
     /// <summary>For the NPU of an Intel Core Ultra, several times as fast and with the processor nearly idle.</summary>
     public const string ParakeetNpu = "parakeet-npu";
+    /// <summary>For the Hexagon NPU of a Snapdragon X, faster still.</summary>
+    public const string ParakeetHexagon = "parakeet-hexagon";
 
     private const string OnnxSource = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/47ae16ffe8296c615b38407145d645adf5f9e8c0/";
     private const string NpuSource = "https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-ov/resolve/b299728668074299b2d19208d30d28460ad81adb/";
+
+    /// <summary>Made by scripts/speech-model from the version Qualcomm publishes, in a release of kritzel's own.</summary>
+    private const string HexagonSource = "https://github.com/molly-percs/kritzel/releases/download/speech-model-1/";
 
     public static IReadOnlyDictionary<string, SpeechModel> All { get; } = new[]
     {
@@ -40,6 +45,16 @@ public static class SpeechModels
             File(NpuSource, "parakeet_decoder.bin", 23_604_560, "d32d703eed045f38564362b3f07a2405ff274b192001b9088d363b7b832edf8d"),
             File(NpuSource, "parakeet_encoder.xml", 2_087_748, "bc7369ef23f15e2f40049c808419f0cf33a996f546f678f3058eb29b1d54344b"),
             File(NpuSource, "parakeet_encoder.bin", 1_185_869_036, "52999e4ed1595470a80b9e0666ddcf9948c0b36f437967cb319c5c332c13e88e"),
+        ]),
+        new SpeechModel(ParakeetHexagon,
+        [
+            File(OnnxSource, "tokens.txt", 93_939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
+            File(HexagonSource, "joint.onnx", 6_099, "4455d3bfb9d4c5cae22fe6992c01e75b10fa6fb0891b96b3af4b1af1fac9013f"),
+            File(HexagonSource, "joint.data", 21_019_672, "527923f493b5679307b788f91a7c469a91decc0dffc75446854fbb09588041dd"),
+            File(HexagonSource, "decoder.onnx", 36_145, "4c64331c9a78a0c8bbf1437e37d49f97d52645da2e659f97f2beab9a9b945aad"),
+            File(HexagonSource, "decoder.data", 48_870_400, "b85453f6a1bdae960f6cd9c0b361f3f5ef6b768a6db18f0b2423ca699983afc1"),
+            File(HexagonSource, "encoder.onnx", 989, "2c43866260671d1c6f6d96c990262de35b130dc70d4ecffbed87c5f97461ae56"),
+            File(HexagonSource, "encoder_qnn.bin", 1_208_496_128, "b6c80b4bdff308a7665ce734a754a1d76f7b56656b19f7d06a2fbacae8eca180"),
         ]),
     }.ToDictionary(model => model.Id, StringComparer.OrdinalIgnoreCase);
 

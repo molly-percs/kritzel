@@ -37,6 +37,7 @@
     <AssemblyMetadata Include="RepositoryUrl" Value="$(RepositoryUrl)" />
     <ProjectReference Include="../Kritzel.Core/Kritzel.Core.csproj" />
     <PackageReference Include="Markdig" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" />
     <PackageReference Include="NAudio" />
     <PackageReference Include="org.k2fsa.sherpa.onnx" />
     <PackageReference Include="Velopack" />

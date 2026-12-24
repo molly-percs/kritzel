@@ -7,7 +7,7 @@ using Kritzel.Core.Processing;
 namespace Kritzel.App.Speech;
 
 /// <summary>One line from the worker to kritzel.</summary>
-/// <param name="Kind">ready, progress, words, done or error.</param>
+/// <param name="Kind">ready, progress, words, done, error when a job's files are at fault, or died when the worker is.</param>
 internal sealed record SpeechReply(string Kind, double Done = 0, double Total = 0, bool More = false,
     string? Text = null, IReadOnlyList<TimedWord>? Words = null, IReadOnlyList<TimedWord>? Call = null, EchoFinding? Echo = null);
 
@@ -68,7 +68,7 @@ internal static class SpeechWorker
         }
         catch (Exception exception)
         {
-            Reply(new SpeechReply("error", Text: exception.Message));
+            Reply(new SpeechReply("died", Text: exception.Message));
             return 1;
         }
     }
@@ -77,8 +77,8 @@ internal static class SpeechWorker
     {
         if (npuModel.Length > 0 && new Npu(npuModel) is { Ready: true } npu)
         {
-            try { return new NpuRecognizer(Npu.Runtime, npuModel, npu.Cache); }
-            catch (Exception exception) when (exception is InvalidOperationException or IOException or DllNotFoundException) { }
+            try { return npu.Load(); }
+            catch (Exception exception) when (exception is InvalidOperationException or IOException or DllNotFoundException or Microsoft.ML.OnnxRuntime.OnnxRuntimeException) { }
         }
         return new SherpaRecognizer(model);
     }

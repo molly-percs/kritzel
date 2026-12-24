@@ -4,6 +4,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="Markdig" Version="1.4.0" />
+    <!-- The C# side of the ONNX Runtime that sherpa-onnx brings; it must not be newer than that one. -->
+    <PackageVersion Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.28.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
     <PackageVersion Include="NAudio" Version="3.1.0" />
     <PackageVersion Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />

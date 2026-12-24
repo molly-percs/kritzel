@@ -23,6 +23,9 @@ internal sealed record SpeechOutcome(bool More, double Done, double Total, IRead
 /// takes the speakers' echo out of the microphone, and has the rest recognised.
 /// </summary>
 /// <remarks>
+/// Where the next piece begins depends on the pauses and not on the words, so the
+/// cutting runs ahead while earlier pieces are being recognised, several at once
+/// where the recogniser gains from it. They are written down in their order.
 /// The same steps run during the call and after it. What is done is written
 /// down with a few fingerprints of the sound it came from, so the pass after
 /// the call goes on where the one during it stopped, and starts over by itself
@@ -40,6 +43,8 @@ internal sealed class SpeechTranscriber(ISpeechRecognizer recognizer, IVoiceDete
     private const int ProbeEvery = 30 * Rate;
     private const int ProbeSlice = Rate / 40;
     private const int ProbeSlices = 8;
+    /// <summary>The words so far go to the disk this often. The next start repeats at most what came after.</summary>
+    private static readonly TimeSpan SaveEvery = TimeSpan.FromSeconds(1);
 
     public const string MicrophoneSide = "mic";
     public const string CallSide = "call";
@@ -55,86 +60,119 @@ internal sealed class SpeechTranscriber(ISpeechRecognizer recognizer, IVoiceDete
         Restore(job.Notes, sides);
 
         var watch = System.Diagnostics.Stopwatch.StartNew();
+        var saved = System.Diagnostics.Stopwatch.StartNew();
         double Done() => sides.Sum(side => (double)Math.Min(side.Cursor, side.Length)) / Rate;
         var total = sides.Sum(side => (double)side.Length) / Rate;
         progress?.Invoke(Done(), total);
+        var lanes = new TaskFactory(new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default, recognizer.Lanes).ConcurrentScheduler);
+        var ahead = new Queue<Window>();
         var worked = false;
         var more = false;
-        while (true)
+        var unsaved = false;
+        try
         {
-            // The side that is further behind comes next, so both arrive together.
-            var next = sides.Where(side => Ready(side, call, job.Finished)).MinBy(side => side.Cursor);
-            if (next is null) break;
-            if (worked && watch.Elapsed.TotalSeconds >= job.Budget) { more = true; break; }
-            var words = Step(next, next == microphone ? call : null, job.Finished);
-            worked = true;
-            Save(job.Notes, sides);
-            if (words.Count > 0) found?.Invoke(next.Name, words);
-            progress?.Invoke(Done(), total);
+            while (true)
+            {
+                // The side that is further behind comes next, so both arrive together.
+                var next = more ? null : sides.Where(side => Ready(side, call, job.Finished)).MinBy(side => side.Front);
+                if (next is not null && worked && watch.Elapsed.TotalSeconds >= job.Budget) { more = true; next = null; }
+                var first = ahead.TryPeek(out var window) ? window : null;
+                // What is heard is written down first; then there is always one piece more in the queue than can be worked on.
+                if (next is not null && first is not { Heard: true } && ahead.Count(waiting => !waiting.Heard) <= recognizer.Lanes)
+                {
+                    ahead.Enqueue(Cut(next, next == microphone ? call : null, job.Finished, lanes));
+                    worked = true;
+                    continue;
+                }
+                if (first is null) break;
+                var words = first.Pieces.SelectMany(piece => piece.GetAwaiter().GetResult()).ToList();
+                ahead.Dequeue();
+                first.Side.Words.AddRange(words);
+                first.Side.Cursor = first.End;
+                unsaved = true;
+                if (saved.Elapsed >= SaveEvery)
+                {
+                    Save(job.Notes, sides);
+                    unsaved = false;
+                    saved.Restart();
+                }
+                if (words.Count > 0) found?.Invoke(first.Side.Name, words);
+                progress?.Invoke(Done(), total);
+            }
+        }
+        finally
+        {
+            // After a failure too: nobody else may use the recogniser while it still works on these.
+            foreach (Task piece in ahead.SelectMany(window => window.Pieces))
+                piece.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+            if (unsaved) Save(job.Notes, sides);
         }
         return new SpeechOutcome(more, Done(), total, microphone?.Words ?? [], call?.Words ?? []);
     }
 
-    private int Window => recognizer.LongestPiece;
+    /// <summary>A stretch of one side that is cut up and on its way through the recogniser.</summary>
+    /// <param name="Pieces">The words of each piece, timed from the start of the track.</param>
+    /// <param name="End">How far the side is done once they are there.</param>
+    private sealed record Window(Side Side, IReadOnlyList<Task<TimedWord[]>> Pieces, long End)
+    {
+        public bool Heard => Pieces.All(piece => piece.IsCompleted);
+    }
+
+    private int Longest => recognizer.LongestPiece;
 
     /// <summary>Whether a side has a whole window to work on, or the rest of a finished recording.</summary>
     private bool Ready(Side side, Side? call, bool finished)
     {
-        if (finished) return side.Cursor < side.Length;
+        if (finished) return side.Front < side.Length;
         // The microphone waits for the call side, whose echo it carries.
         var there = call is null ? side.Length : Math.Min(side.Length, call.Length);
-        return side.Cursor + Window <= there;
+        return side.Front + Longest <= there;
     }
 
-    /// <summary>Takes one window from where the side stands and moves on as far as it is understood.</summary>
-    private List<TimedWord> Step(Side side, Side? call, bool finished)
+    /// <summary>Takes the next window of a side, has its speech recognised and moves on as far as it could be cut.</summary>
+    private Window Cut(Side side, Side? call, bool finished, TaskFactory lanes)
     {
-        var start = side.Cursor;
-        var length = (int)Math.Min(Window, side.Length - start);
+        var start = side.Front;
+        var length = (int)Math.Min(Longest, side.Length - start);
         var last = finished && start + length >= side.Length;
         var samples = call is null ? side.Read(start, length) : WithoutEcho(side, call, start, length);
-        var stretches = Stretches(detector.Speech(samples), length);
+        var speech = detector.Speech(samples);
+        var stretches = Stretches(speech, length);
         if (stretches.Count == 0)
         {
             // A word may just have begun at the end; the next window starts a little before it.
-            side.Cursor = last ? side.Length : start + length - Margin;
-            return [];
+            return Until([], last ? side.Length : start + length - Margin);
         }
         // A stretch that reaches the end of the window goes on after it.
         var open = !last && stretches[^1].End > length - Pause;
         var whole = open ? stretches.Count - 1 : stretches.Count;
-        var result = new List<TimedWord>();
         if (whole == 0)
         {
             var from = Math.Max(0, stretches[0].Start - Margin);
-            if (from > Rate)
-            {
-                // Read again from where it begins, it is heard in one go.
-                side.Cursor = start + from;
-                return [];
-            }
-            var cut = Cut(samples, detector.Speech(samples));
-            Recognize(side, samples, start, from, cut, result);
-            side.Cursor = start + cut;
+            // Read again from where it begins, it is heard in one go.
+            if (from > Rate) return Until([], start + from);
+            var parting = Parting(samples, speech);
+            return Until([(from, parting)], start + parting);
         }
-        else
+        return Until(Pieces(stretches.Take(whole).ToList(), length),
+            open ? start + Math.Max(stretches[whole - 1].End, stretches[whole].Start - Margin)
+            : last ? side.Length : start + Math.Max(stretches[^1].End, length - Margin));
+
+        Window Until(IReadOnlyList<(int From, int To)> pieces, long end)
         {
-            foreach (var (from, to) in Pieces(stretches.Take(whole).ToList(), length)) Recognize(side, samples, start, from, to, result);
-            side.Cursor = open ? start + Math.Max(stretches[whole - 1].End, stretches[whole].Start - Margin)
-                : last ? side.Length : start + Math.Max(stretches[^1].End, length - Margin);
+            side.Front = end;
+            return new Window(side, pieces.Select(piece => lanes.StartNew(() => Recognize(samples, start, piece.From, piece.To))).ToArray(), end);
         }
-        side.Words.AddRange(result);
-        return result;
     }
 
-    private void Recognize(Side side, float[] samples, long start, int from, int to, List<TimedWord> result)
+    private TimedWord[] Recognize(float[] samples, long start, int from, int to)
     {
         var offset = (start + from) * 1000 / Rate;
-        result.AddRange(recognizer.Recognize(samples.AsSpan(from, to - from)).Select(word => word with
+        return recognizer.Recognize(samples.AsSpan(from, to - from)).Select(word => word with
         {
             StartMs = word.StartMs + offset,
             EndMs = word.EndMs + offset,
-        }));
+        }).ToArray();
     }
 
     /// <summary>Speech with only short pauses in it, joined.</summary>
@@ -169,7 +207,7 @@ internal sealed class SpeechTranscriber(ISpeechRecognizer recognizer, IVoiceDete
     /// Where to part somebody who talks without a pause: in the longest gap
     /// between words in the second half of the window, or at its quietest moment.
     /// </summary>
-    private static int Cut(float[] samples, IReadOnlyList<(int Start, int End)> speech)
+    private static int Parting(float[] samples, IReadOnlyList<(int Start, int End)> speech)
     {
         var half = samples.Length / 2;
         var best = (Length: 0, Middle: 0);
@@ -214,7 +252,10 @@ internal sealed class SpeechTranscriber(ISpeechRecognizer recognizer, IVoiceDete
 
         public string Name { get; }
         public long Length { get; }
+        /// <summary>What lies before is written down.</summary>
         public long Cursor { get; set; }
+        /// <summary>What lies before is cut up; ahead of the cursor by the windows that are being recognised.</summary>
+        public long Front { get; set; }
         public List<TimedWord> Words { get; private set; } = [];
         private List<float[]> probes = [];
 
@@ -247,7 +288,7 @@ internal sealed class SpeechTranscriber(ISpeechRecognizer recognizer, IVoiceDete
 
         public void Take(SideNotes notes)
         {
-            Cursor = notes.Cursor;
+            Cursor = Front = notes.Cursor;
             Words = [.. notes.Words];
             probes = [.. notes.Probes];
         }

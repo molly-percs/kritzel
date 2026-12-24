@@ -35,28 +35,47 @@ New-Item $tools -ItemType Directory -Force | Out-Null
 if (-not (Test-Path "$tools\vpk.exe")) { dotnet tool install vpk --version 1.2.0 --tool-path $tools }
 Remove-Item $release, "$root\artifacts\publish*" -Recurse -Force -ErrorAction Ignore
 
-# Intel's OpenVINO runs the speech model on the NPU of newer Intel processors.
-# Its Python package is a zip file with the libraries and their licences; only
-# those the NPU needs go into the installer.
-function Add-OpenVino([string] $publish) {
-    $openVino = @{
-        Url    = 'https://files.pythonhosted.org/packages/e9/40/16fb49e27db79ce58606c896f399fbe180afa477c4ae98b818595a733250/openvino-2026.5.0-23836-cp313-cp313-win_amd64.whl'
-        Sha256 = 'c1880df70f8ed3cd03b7daf5f6e5c7c7b4cc88f087fc6c0578111c43d35bdaa1'
-        File   = "$tools\openvino-2026.5.0.zip"
+# What runs the speech model on the NPU of newer processors. Both packages are zip
+# files with the libraries and their licences; only those the NPU needs go into the
+# installer.
+$accelerators = @{
+    'win-x64' = @{
+        Url       = 'https://files.pythonhosted.org/packages/e9/40/16fb49e27db79ce58606c896f399fbe180afa477c4ae98b818595a733250/openvino-2026.5.0-23836-cp313-cp313-win_amd64.whl'
+        Sha256    = 'c1880df70f8ed3cd03b7daf5f6e5c7c7b4cc88f087fc6c0578111c43d35bdaa1'
+        File      = 'openvino-2026.5.0.zip'
+        Folder    = 'openvino'
+        Libraries = 'openvino', 'openvino_c', 'openvino_ir_frontend', 'openvino_intel_cpu_plugin', 'openvino_intel_npu_plugin',
+            'openvino_intel_npu_compiler_loader', 'openvino_intel_npu_vm_runtime', 'tbb12', 'tbbmalloc' | ForEach-Object { "openvino/libs/$_.dll" }
+        Licences  = 'OpenVINO'
+        Texts     = '*.dist-info/licenses/*?'
     }
-    $libraries = 'openvino', 'openvino_c', 'openvino_ir_frontend', 'openvino_intel_cpu_plugin', 'openvino_intel_npu_plugin',
-        'openvino_intel_npu_compiler_loader', 'openvino_intel_npu_vm_runtime', 'tbb12', 'tbbmalloc'
-    New-Item "$publish\openvino", "$publish\Licenses\OpenVINO" -ItemType Directory -Force | Out-Null
-    if (-not (Test-Path $openVino.File)) { Invoke-WebRequest $openVino.Url -OutFile $openVino.File }
-    if ((Get-FileHash $openVino.File).Hash -ne $openVino.Sha256) { throw "$($openVino.File) is not the expected download." }
-    $package = [IO.Compression.ZipFile]::OpenRead($openVino.File)
+    # Qualcomm's addition to the ONNX Runtime that comes with sherpa-onnx, for the Hexagon in every
+    # Snapdragon X. Its translator, two hundred megabytes, stays out: the model comes translated.
+    'win-arm64' = @{
+        Url       = 'https://api.nuget.org/v3-flatcontainer/qualcomm.ml.onnxruntime.qnn/2.9.0/qualcomm.ml.onnxruntime.qnn.2.9.0.nupkg'
+        Sha256    = 'bee5ab71abc651fc4f6b2d592801e63f32786f56f8ca027e5a82b0d35bdcfbce'
+        File      = 'onnxruntime-qnn-2.9.0.zip'
+        Folder    = 'hexagon'
+        Libraries = 'onnxruntime_providers_qnn.dll', 'QnnHtp.dll', 'QnnSystem.dll', 'QnnHtpV73Stub.dll', 'libQnnHtpV73Skel.so', 'libqnnhtpv73.cat' |
+            ForEach-Object { "runtimes/win-arm64/native/$_" }
+        Licences  = 'Qualcomm'
+        Texts     = '*LICENSE*', 'ThirdPartyNotices.txt'
+    }
+}
+function Add-Accelerator([string] $publish, [hashtable] $from) {
+    $file = "$tools\$($from.File)"
+    New-Item "$publish\$($from.Folder)", "$publish\Licenses\$($from.Licences)" -ItemType Directory -Force | Out-Null
+    if (-not (Test-Path $file)) { Invoke-WebRequest $from.Url -OutFile $file }
+    if ((Get-FileHash $file).Hash -ne $from.Sha256) { throw "$file is not the expected download." }
+    $package = [IO.Compression.ZipFile]::OpenRead($file)
     try {
-        $wanted = @($libraries | ForEach-Object { "openvino/libs/$_.dll" })
-        $found = @($package.Entries | Where-Object FullName -in $wanted)
-        if ($found.Count -ne $wanted.Count) { throw 'The OpenVINO package lacks a library.' }
-        $found | ForEach-Object { [IO.Compression.ZipFileExtensions]::ExtractToFile($_, "$publish\openvino\$($_.Name)") }
-        $package.Entries | Where-Object FullName -like '*.dist-info/licenses/*?' |
-            ForEach-Object { [IO.Compression.ZipFileExtensions]::ExtractToFile($_, "$publish\Licenses\OpenVINO\$($_.Name)") }
+        $found = @($package.Entries | Where-Object FullName -in $from.Libraries)
+        if ($found.Count -ne $from.Libraries.Count) { throw "$($from.File) lacks a library." }
+        $found | ForEach-Object { [IO.Compression.ZipFileExtensions]::ExtractToFile($_, "$publish\$($from.Folder)\$($_.Name)") }
+        foreach ($text in $from.Texts) {
+            $package.Entries | Where-Object FullName -like $text |
+                ForEach-Object { [IO.Compression.ZipFileExtensions]::ExtractToFile($_, "$publish\Licenses\$($from.Licences)\$($_.Name)") }
+        }
     } finally { $package.Dispose() }
 }
 
@@ -74,7 +93,7 @@ function Assert-Nameless([string] $folder) {
 foreach ($kind in $kinds) {
     $publish = "$root\artifacts\publish-$($kind.Runtime)"
     dotnet publish "$root\src\Kritzel.App" --configuration Release --runtime $kind.Runtime --self-contained --output $publish
-    if ($kind.Runtime -eq 'win-x64') { Add-OpenVino $publish }
+    Add-Accelerator $publish $accelerators[$kind.Runtime]
     Assert-Nameless $publish
     & "$tools\vpk.exe" pack --packId kritzel --packVersion $version --packDir $publish --mainExe kritzel.exe `
         --packTitle kritzel --packAuthors kritzel --icon "$root\src\Kritzel.App\Assets\kritzel.ico" `
