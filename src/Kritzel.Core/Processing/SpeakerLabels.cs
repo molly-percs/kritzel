@@ -15,6 +15,15 @@ public static class SpeakerLabels
     /// <summary>A label an engine hands over before the sides are counted.</summary>
     public static string Raw(string? side, string? voice) => $"{side}\u001F{voice}";
 
+    /// <summary>Whether a label is of the microphone side: bare, with a letter, or still <see cref="Raw"/>.</summary>
+    public static bool IsMe(string? label) => IsOf(Me, label);
+
+    /// <summary>Whether a label is of the call side, in the same three forms.</summary>
+    public static bool IsThem(string? label) => IsOf(Them, label);
+
+    private static bool IsOf(string side, string? label) =>
+        label?.StartsWith(side, StringComparison.OrdinalIgnoreCase) == true && (label.Length == side.Length || label[side.Length] is ' ' or '\u001F');
+
     /// <summary>Turns every <see cref="Raw"/> label into its final form.</summary>
     public static IReadOnlyList<TranscriptSegment> Assign(IReadOnlyList<TranscriptSegment> segments)
     {

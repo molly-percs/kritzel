@@ -14,14 +14,18 @@ public sealed record CaptionNaming(TranscriptDocument Transcript, IReadOnlyDicti
 /// transcript and speakers.json already understand, with a letter no label
 /// or name in the session uses yet, so a name somebody typed for "them A"
 /// never ends up on someone else. Segments nobody could be sure of keep
-/// their old label and stay "Gegenseite".
+/// their old label and stay "Gegenseite", unless their voice as a whole is
+/// known to be one caption speaker's: then it takes that name with everything
+/// it said, or one person would stand there under two labels.
 /// </summary>
 public static class CaptionSpeakerNames
 {
     public const string Source = "teams-captions";
 
-    public static bool IsCallSide(string? label) =>
-        label is not null && (label == SpeakerLabels.Them || label.StartsWith(SpeakerLabels.Them + " ", StringComparison.Ordinal));
+    public static bool IsCallSide(string? label) => SpeakerLabels.IsThem(label);
+
+    /// <summary>Whether a label is one voice. The bare "them" may be a whole room nobody told apart.</summary>
+    private static bool IsVoice(string? label) => IsCallSide(label) && label!.Length > SpeakerLabels.Them.Length;
 
     public static CaptionNaming Apply(
         TranscriptDocument transcript,
@@ -41,20 +45,50 @@ public static class CaptionSpeakerNames
         var labels = new Dictionary<string, string>(StringComparer.Ordinal);
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         var next = 0;
-        foreach (var speaker in result.Segments.Select(segment => segment.CaptionSpeaker).OfType<string>().Distinct(StringComparer.Ordinal))
+        var voices = WholeVoices(result.Segments, VoiceRules.Default);
+        string? CaptionSpeaker(AlignedSegment segment)
         {
-            string label;
-            do label = $"{SpeakerLabels.Them} {Letter(next++)}";
-            while (taken.Contains(label));
+            var whole = segment.Speaker is null ? null : voices.FirstOrDefault(voice => voice.Label == segment.Speaker)?.Speaker;
+            var speaker = segment.CaptionSpeaker ?? whole;
+            // A name typed for a voice counts for more than what the captions call it.
+            return speaker == whole && existingNames.ContainsKey(segment.Speaker ?? "") ? null : speaker;
+        }
+        var speakers = result.Segments.Select(CaptionSpeaker).ToArray();
+        foreach (var speaker in speakers.OfType<string>().Distinct(StringComparer.Ordinal))
+        {
+            // A voice that is one person's as a whole keeps its letter, and that person's second voice joins it.
+            var label = voices.FirstOrDefault(voice => voice.Speaker == speaker && !existingNames.ContainsKey(voice.Label))?.Label;
+            while (label is null)
+            {
+                var free = $"{SpeakerLabels.Them} {Letter(next++)}";
+                if (!taken.Contains(free)) label = free;
+            }
             taken.Add(label);
             labels[speaker] = label;
             names[label] = AttendeeNames.Spell(speaker, attendees);
         }
 
-        var segments = result.Segments.Select(segment => new TranscriptSegment(
+        var segments = result.Segments.Select((segment, index) => new TranscriptSegment(
             segment.StartMs, segment.EndMs, segment.Text,
-            segment.CaptionSpeaker is { } speaker ? labels[speaker] : segment.Speaker)).ToArray();
+            speakers[index] is { } speaker ? labels[speaker] : segment.Speaker)).ToArray();
         return new CaptionNaming(transcript with { Segments = segments }, names);
+    }
+
+    private sealed record WholeVoice(string Label, string Speaker);
+
+    /// <summary>The voices that are one caption speaker's throughout, as far as the captions can tell, in order of appearance.</summary>
+    private static IReadOnlyList<WholeVoice> WholeVoices(IReadOnlyList<AlignedSegment> segments, VoiceRules rules)
+    {
+        var result = new List<WholeVoice>();
+        foreach (var voice in segments.Where(segment => IsVoice(segment.Speaker) && segment.CaptionSpeaker is not null).GroupBy(segment => segment.Speaker!))
+        {
+            var total = voice.Sum(segment => segment.EndMs - segment.StartMs);
+            if (voice.Count() < rules.CaptionLines || total < rules.CaptionMs) continue;
+            var most = voice.GroupBy(segment => segment.CaptionSpeaker!, segment => segment.EndMs - segment.StartMs)
+                .Select(speaker => (Speaker: speaker.Key, Time: speaker.Sum())).MaxBy(speaker => speaker.Time);
+            if (most.Time >= total * rules.CaptionShare) result.Add(new WholeVoice(voice.Key, most.Speaker));
+        }
+        return result;
     }
 
     private static string Letter(int index) =>

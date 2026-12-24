@@ -16,14 +16,10 @@ public static class TranscriptEchoFilter
 
     public static IReadOnlyList<TranscriptSegment> Filter(IReadOnlyList<TranscriptSegment> segments)
     {
-        var call = segments.Where(IsCall).Select(segment => (Segment: segment, Words: Words(segment.Text))).ToList();
+        var call = segments.Where(segment => SpeakerLabels.IsThem(segment.Speaker)).Select(segment => (Segment: segment, Words: Words(segment.Text))).ToList();
         if (call.Count == 0) return segments;
-        return segments.Where(segment => !IsMine(segment) || !IsEcho(segment, call)).ToList();
+        return segments.Where(segment => !SpeakerLabels.IsMe(segment.Speaker) || !IsEcho(segment, call)).ToList();
     }
-
-    private static bool IsMine(TranscriptSegment segment) => segment.Speaker?.Equals(SpeakerLabels.Me, StringComparison.OrdinalIgnoreCase) == true;
-
-    private static bool IsCall(TranscriptSegment segment) => segment.Speaker?.StartsWith(SpeakerLabels.Them, StringComparison.OrdinalIgnoreCase) == true;
 
     private static bool IsEcho(TranscriptSegment mine, List<(TranscriptSegment Segment, string[] Words)> call)
     {

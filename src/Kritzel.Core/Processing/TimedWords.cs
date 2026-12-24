@@ -24,28 +24,38 @@ public readonly record struct TimedToken(string Text, long StartMs, long EndMs)
 
 public static class TimedWords
 {
+    /// <summary>A longer silence than this between two words ends a line.</summary>
+    internal const long PauseMs = 1000;
+
     /// <summary>
     /// Readable segments: a new one after the end of a sentence, before a pause
     /// of more than a second, and after sixty words, so that somebody who never
     /// stops still gets lines.
     /// </summary>
-    public static IReadOnlyList<TranscriptSegment> Segments(IReadOnlyList<TimedWord> words, string? speaker = null)
+    public static IReadOnlyList<TranscriptSegment> Segments(IReadOnlyList<TimedWord> words, string? speaker = null) =>
+        Lines(words).Select(line => Segment(words, line.From, line.To, speaker)).ToArray();
+
+    /// <summary>The same with a speaker for every word, and a new segment wherever the speaker changes too.</summary>
+    public static IReadOnlyList<TranscriptSegment> Segments(IReadOnlyList<TimedWord> words, IReadOnlyList<string?> speakers) =>
+        Lines(words, (one, other) => speakers[one] != speakers[other]).Select(line => Segment(words, line.From, line.To, speakers[line.From])).ToArray();
+
+    /// <summary>Whether a sentence ends between two words, or a silence lies there.</summary>
+    internal static bool Parts(TimedWord word, TimedWord next) =>
+        word.Text[^1] is '.' or '?' or '!' || next.StartMs - word.EndMs > PauseMs;
+
+    /// <summary>Where the lines are: from the first word up to, not including, the last.</summary>
+    /// <param name="changes">Whether two neighbouring words, by their places, belong to different people.</param>
+    internal static IEnumerable<(int From, int To)> Lines(IReadOnlyList<TimedWord> words, Func<int, int, bool>? changes = null)
     {
-        var segments = new List<TranscriptSegment>();
-        var current = new List<TimedWord>();
-        void Flush()
+        var from = 0;
+        for (var index = 1; index <= words.Count; index++)
         {
-            if (current.Count == 0) return;
-            segments.Add(new TranscriptSegment(current[0].StartMs, current[^1].EndMs, string.Join(' ', current.Select(word => word.Text)), speaker));
-            current.Clear();
+            if (index < words.Count && index - from < 60 && !Parts(words[index - 1], words[index]) && changes?.Invoke(index - 1, index) != true) continue;
+            yield return (from, index);
+            from = index;
         }
-        foreach (var word in words)
-        {
-            if (current.Count > 0 && word.StartMs - current[^1].EndMs > 1000) Flush();
-            current.Add(word);
-            if (word.Text[^1] is '.' or '?' or '!' || current.Count >= 60) Flush();
-        }
-        Flush();
-        return segments;
     }
+
+    internal static TranscriptSegment Segment(IReadOnlyList<TimedWord> words, int from, int to, string? speaker) =>
+        new(words[from].StartMs, words[to - 1].EndMs, string.Join(' ', words.Skip(from).Take(to - from).Select(word => word.Text)), speaker);
 }

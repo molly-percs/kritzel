@@ -31,6 +31,22 @@ public sealed class TimedWordsTests
     }
 
     [Fact]
+    public void A_line_also_ends_where_the_speaker_changes()
+    {
+        TimedWord[] words =
+        [
+            new(0, 400, "Wer"), new(450, 900, "fängt"), new(950, 1_200, "an"), new(1_250, 1_600, "Ich"), new(1_650, 2_000, "gern."), new(2_050, 2_400, "Gut"),
+        ];
+
+        Assert.Equal(
+            [new(0, 1_200, "Wer fängt an", "A"), new(1_250, 2_000, "Ich gern.", "B"), new(2_050, 2_400, "Gut", "B")],
+            TimedWords.Segments(words, ["A", "A", "A", "B", "B", "B"]));
+        // Sixty words are counted from where the line began.
+        var many = Enumerable.Range(0, 130).Select(index => new TimedWord(index * 300, index * 300 + 250, "wort")).ToArray();
+        Assert.Equal([10, 60, 60], TimedWords.Segments(many, many.Select((_, index) => index < 10 ? "A" : "B").ToArray()).Select(segment => segment.Text.Split(' ').Length));
+    }
+
+    [Fact]
     public void Somebody_who_never_stops_gets_a_line_every_sixty_words()
     {
         var words = Enumerable.Range(0, 130).Select(index => new TimedWord(index * 300, index * 300 + 250, "wort")).ToArray();

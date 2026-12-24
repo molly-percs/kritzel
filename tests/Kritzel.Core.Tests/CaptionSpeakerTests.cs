@@ -212,6 +212,83 @@ public sealed class CaptionSpeakerTests
         Assert.Equal("them C", naming.Transcript.Segments[0].Speaker);
     }
 
+    private static readonly string[] Topics = ["Budget", "Zeitplan", "Vertrag", "Lieferung", "Schulung", "Abnahme", "Rechnung", "Prototyp", "Workshop", "Testlauf", "Hosting", "Support"];
+
+    /// <summary>Lines of three seconds, ten apart, each by one voice; the captions give each to somebody or, with null, miss it.</summary>
+    private static CaptionNaming Voices(IReadOnlyDictionary<string, string>? names, params (string Voice, string? Caption)[] lines) => Apply(
+        Transcript(lines.Select((line, index) => Them(index * 10_000, index * 10_000 + 3_000, $"Thema {Topics[index]} besprechen wir ausführlich", line.Voice)).ToArray()),
+        lines.Select((line, index) => (line.Caption, Index: index)).Where(line => line.Caption is not null).SelectMany(line => new[]
+        {
+            Seen(line.Index * 10_000 + 1_500, line.Index.ToString(), line.Caption!, $"Thema {Topics[line.Index]}"),
+            Seen(line.Index * 10_000 + 4_500, line.Index.ToString(), line.Caption!, $"Thema {Topics[line.Index]} besprechen wir ausführlich"),
+        }),
+        names: names);
+
+    private static IEnumerable<string?> Labels(CaptionNaming naming) => naming.Transcript.Segments.Select(segment => segment.Speaker);
+
+    [Fact]
+    public void A_voice_the_captions_give_to_one_person_is_that_person_throughout()
+    {
+        // Nine lines are Anna's and one is Ben's; the captions missed one.
+        var naming = Voices(null, [.. Enumerable.Repeat(("them A", (string?)"Anna"), 9), ("them A", "Ben"), ("them A", null)]);
+
+        Assert.Equal([.. Enumerable.Repeat("them A", 9), "them B", "them A"], Labels(naming));
+        Assert.Equal(new Dictionary<string, string> { ["them A"] = "Anna", ["them B"] = "Ben" }, naming.Names);
+    }
+
+    [Fact]
+    public void A_voice_the_captions_share_out_between_two_people_is_named_line_by_line()
+    {
+        var naming = Voices(null, ("them A", "Anna"), ("them A", "Ben"), ("them A", "Anna"), ("them A", "Ben"), ("them A", null), ("them B", null));
+
+        Assert.Equal(["them C", "them D", "them C", "them D", "them A", "them B"], Labels(naming));
+        Assert.Equal(new Dictionary<string, string> { ["them C"] = "Anna", ["them D"] = "Ben" }, naming.Names);
+    }
+
+    [Fact]
+    public void A_voice_without_captions_keeps_its_label_and_a_few_seconds_prove_nothing()
+    {
+        // Three lines are nine seconds, and the rule asks for ten.
+        var naming = Voices(null, ("them A", null), ("them B", "Ben"), ("them B", "Ben"), ("them B", "Ben"), ("them B", null), ("them A", null));
+
+        Assert.Equal(["them A", "them C", "them C", "them C", "them B", "them A"], Labels(naming));
+        Assert.Equal("Ben", Assert.Single(naming.Names).Value);
+    }
+
+    [Fact]
+    public void Two_voices_the_captions_give_to_the_same_person_become_one_label()
+    {
+        var naming = Voices(null,
+            ("them A", "Anna"), ("them B", "Anna"), ("them A", "Anna"), ("them B", "Anna"), ("them A", "Anna"), ("them B", "Anna"),
+            ("them A", "Anna"), ("them B", "Anna"), ("them A", null), ("them B", null), ("them C", null));
+
+        Assert.Equal([.. Enumerable.Repeat("them A", 10), "them C"], Labels(naming));
+        Assert.Equal(new Dictionary<string, string> { ["them A"] = "Anna" }, naming.Names);
+    }
+
+    [Fact]
+    public void A_name_somebody_typed_for_a_voice_outlasts_the_captions()
+    {
+        var typed = new Dictionary<string, string> { ["them A"] = "Typed by hand" };
+        var naming = Voices(typed, ("them A", "Anna"), ("them A", "Anna"), ("them A", "Anna"), ("them A", "Anna"), ("them A", null));
+
+        Assert.All(Labels(naming), label => Assert.Equal("them A", label));
+        Assert.Empty(naming.Names);
+
+        // What is clearly somebody else's still goes to them.
+        naming = Voices(typed, [.. Enumerable.Repeat(("them A", (string?)"Anna"), 9), ("them A", "Ben")]);
+        Assert.Equal([.. Enumerable.Repeat("them A", 9), "them B"], Labels(naming));
+        Assert.Equal(new Dictionary<string, string> { ["them B"] = "Ben" }, naming.Names);
+    }
+
+    [Fact]
+    public void A_call_side_nobody_told_apart_is_no_voice()
+    {
+        var naming = Voices(null, [.. Enumerable.Repeat(("them", (string?)"Anna"), 9), ("them", null)]);
+
+        Assert.Equal([.. Enumerable.Repeat("them A", 9), "them"], Labels(naming));
+    }
+
     [Fact]
     public void No_captions_change_nothing()
     {

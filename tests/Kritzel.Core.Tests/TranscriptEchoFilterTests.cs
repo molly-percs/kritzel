@@ -16,6 +16,24 @@ public sealed class TranscriptEchoFilterTests
         Me(300, 2_300, "wir müssen die Testversion Freitag ausliefern"),
         Me(2_600, 3_500, "Einverstanden, machen wir.")));
 
+    [Theory]
+    [InlineData("me", "them", true)]
+    [InlineData("me A", "them B", true)]
+    [InlineData("me\u001F1", "them\u001F0", true)]
+    [InlineData("Melanie", "them", false)]
+    [InlineData("me", "Themis", false)]
+    public void An_echo_is_found_whatever_form_the_labels_of_the_two_sides_have(string mine, string theirs, bool gone)
+    {
+        var left = TranscriptEchoFilter.Filter(
+        [
+            new(0, 2_000, "Wir müssen die Testversion am Freitag ausliefern.", theirs),
+            new(300, 2_300, "wir müssen die Testversion Freitag ausliefern", mine),
+        ]);
+
+        Assert.Equal(gone ? 1 : 2, left.Count);
+        Assert.Equal(theirs, left[0].Speaker);
+    }
+
     [Fact]
     public void One_echo_of_several_lines_of_the_other_side_is_still_an_echo() => Assert.Empty(Mine(
         Them(0, 1_500, "Das Angebot geht heute raus."),
