@@ -70,6 +70,48 @@ public sealed class OutlookCalendarTests
         await LeftAsFoundAsync(wasRunning);
     }
 
+    /// <summary>What Outlook hands out for an appointment, counting how often its place is looked at.</summary>
+    public sealed class Appointment
+    {
+        public string Subject => "Weekly";
+        public DateTime Start => new(2026, 9, 21, 10, 0, 0);
+        public DateTime End => new(2026, 9, 21, 10, 30, 0);
+        public bool AllDayEvent => false;
+        public string? Place { get; init; }
+        public bool Refuses { get; init; }
+        public int Looks { get; private set; }
+        public string? Location
+        {
+            get
+            {
+                Looks++;
+                return Refuses ? throw new System.Runtime.InteropServices.COMException("no") : Place;
+            }
+        }
+    }
+
+    [Fact]
+    public void The_place_of_an_appointment_is_looked_at_only_when_asked_for()
+    {
+        var appointment = new Appointment { Place = "https://zoom.us/j/1" };
+        var plain = OutlookCalendar.Event(appointment, withLocation: false);
+        Assert.Equal(("Weekly", null, 0), (plain.Subject, plain.Location, appointment.Looks));
+        Assert.Equal(new CalendarEvent("Weekly", new DateTimeOffset(appointment.Start), new DateTimeOffset(appointment.End)), plain);
+
+        Assert.Equal("https://zoom.us/j/1", OutlookCalendar.Event(appointment, withLocation: true).Location);
+        Assert.Equal(1, appointment.Looks);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("Room 5", true)]
+    public void An_appointment_whose_place_is_empty_or_refused_is_still_one(string? place, bool refuses)
+    {
+        var read = OutlookCalendar.Event(new Appointment { Place = place, Refuses = refuses }, withLocation: true);
+        Assert.Equal(("Weekly", null), (read.Subject, read.Location));
+    }
+
     [Theory]
     [InlineData(2, 1, null, false)]
     [InlineData(1, 2, new[] { 0x61100 }, true)]
