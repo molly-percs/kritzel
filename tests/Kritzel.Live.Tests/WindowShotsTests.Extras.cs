@@ -179,8 +179,8 @@ public sealed partial class WindowShotsTests
                     if (state == "sound")
                     {
                         PrivateTalkFiles.Write(meeting, PrivateTalkFiles.Read(meeting)! with { Pending = new([1, 2, 3], OnlySound: true) });
-                        Mark(PrivateTalkFiles.Deferred, Localized.T("The transcript is clean, but the private parts are still in the kept sound: The file is in use",
-                            "Das Transkript ist bereinigt, aber im behaltenen Ton ist Privates noch zu hören: Die Datei wird verwendet"));
+                        Mark(PrivateTalkFiles.Deferred, Localized.T("Private passages were cut from the transcript, but are still in the kept sound: The file is in use",
+                            "Private Stellen sind aus dem Transkript entfernt, im behaltenen Ton aber noch zu hören: Die Datei wird verwendet"));
                     }
                     var window = new RecordingsWindow(runtime);
                     Themed(window, dark);

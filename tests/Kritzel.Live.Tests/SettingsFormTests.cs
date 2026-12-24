@@ -116,8 +116,8 @@ public sealed class SettingsFormTests
         Assert.False(Toggle().IsChecked);
         Assert.True(Says("Braucht ein Sprachmodell, wähle zuerst einen Dienst für die Zusammenfassung"));
 
-        const string elsewhere = "Smalltalk, Privates und Klatsch verschwinden aus dem Transkript. Dafür liest der Dienst alles mit";
-        const string here = "Smalltalk, Privates und Klatsch verschwinden aus dem Transkript, geprüft auf diesem Rechner";
+        const string elsewhere = "Entfernt Smalltalk, Privates und Klatsch, soweit der Dienst sie erkennt. Dafür liest er alles mit";
+        const string here = "Entfernt Smalltalk, Privates und Klatsch, soweit erkannt, geprüft auf diesem Rechner";
         Pick(form, "Dienst", "Automatisch");
         Assert.True(Says(elsewhere));
         Assert.True(Toggle().IsEnabled);

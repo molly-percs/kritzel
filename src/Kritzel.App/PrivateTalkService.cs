@@ -212,8 +212,8 @@ public sealed class PrivateTalkService
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 failure = new ProcessingFailure(FailureKind.Environmental, T(
-                    $"The transcript is clean, but the private parts are still in the kept sound: {exception.Message}",
-                    $"Das Transkript ist bereinigt, aber im behaltenen Ton ist Privates noch zu hören: {exception.Message}"), exception);
+                    $"Private passages were cut from the transcript, but are still in the kept sound: {exception.Message}",
+                    $"Private Stellen sind aus dem Transkript entfernt, im behaltenen Ton aber noch zu hören: {exception.Message}"), exception);
             }
             if (failure is null) Done?.Invoke(PrivateTalkStep.Sound);
             if (!pending.OnlySound)

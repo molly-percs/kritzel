@@ -29,13 +29,13 @@ public sealed class PrivateTalkStatusTests : IDisposable
     public void What_was_removed_is_counted_and_what_came_back_is_not()
     {
         Record(Three);
-        Assert.Equal("3 private passages removed", Status!.Text);
+        Assert.Equal("3 private passages removed. Private talk can be missed, read the transcript before passing it on", Status!.Text);
         PrivateTalkFiles.Write(temp.Path, new PrivateTalkRecord(Now, Three, [1, 3]));
-        Assert.Equal("1 private passage removed", Status!.Text);
+        Assert.Equal("1 private passage removed. Private talk can be missed, read the transcript before passing it on", Status!.Text);
         PrivateTalkFiles.Write(temp.Path, new PrivateTalkRecord(Now, Three, [1, 2, 3]));
         Assert.Equal("Private talk brought back", Status!.Text);
         Record();
-        Assert.Equal("Checked for private talk, nothing removed", Status!.Text);
+        Assert.Equal("Checked for private talk, nothing removed. Private talk can be missed, read the transcript before passing it on", Status!.Text);
         Assert.False(Status.HoldsBack);
     }
 
@@ -43,9 +43,9 @@ public sealed class PrivateTalkStatusTests : IDisposable
     public void It_says_what_a_cut_could_not_reach()
     {
         PrivateTalkFiles.Write(temp.Path, new PrivateTalkRecord(Now, Three, [], Filed: true));
-        Assert.Equal("3 private passages removed. Copies already filed stay as they are", Status!.Text);
+        Assert.Equal("3 private passages removed. Copies already filed stay as they are. Private talk can be missed, read the transcript before passing it on", Status!.Text);
         PrivateTalkFiles.Write(temp.Path, new PrivateTalkRecord(Now, Three, [], Filed: true, OldSummary: true));
-        Assert.Equal("3 private passages removed. The summary is older and may still contain them", Status!.Text);
+        Assert.Equal("3 private passages removed. The summary is older and may still contain them. Private talk can be missed, read the transcript before passing it on", Status!.Text);
     }
 
     /// <summary>The rule above all others: no line claims that it is gone while a step is open.</summary>
@@ -87,8 +87,8 @@ public sealed class PrivateTalkStatusTests : IDisposable
     {
         PrivateTalkFiles.Write(temp.Path, new PrivateTalkRecord(Now, Three, [], Pending: new([1, 2, 3], OnlySound: true)));
         Assert.Equal("The private parts are still in the kept sound", Status!.Text);
-        Mark(PrivateTalkFiles.Deferred, "The transcript is clean, but the private parts are still in the kept sound: locked");
-        Assert.Equal("The transcript is clean, but the private parts are still in the kept sound: locked", Status!.Text);
+        Mark(PrivateTalkFiles.Deferred, "Private passages were cut from the transcript, but are still in the kept sound: locked");
+        Assert.Equal("Private passages were cut from the transcript, but are still in the kept sound: locked", Status!.Text);
         Assert.False(Status.HoldsBack);
     }
 

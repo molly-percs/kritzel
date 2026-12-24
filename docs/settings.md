@@ -53,7 +53,7 @@ it changes, and says so in the settings window if a line has a mistake.
 | `speaker_names.model` | empty | A model for this step alone |
 | `speaker_names.teams_captions` | `true` | Read who speaks from the live captions in Teams |
 | `meeting_prompts.outlook_attendees` | `true` | Read the invited people from Outlook |
-| `private_talk.enabled` | `false` | Take small talk, private matters and gossip out of the transcript |
+| `private_talk.enabled` | `false` | Take small talk, private matters and gossip out of the transcript, as far as the service finds them. It can miss some, so read the transcript before you pass it on |
 | `private_talk.backend` | `"summary"` | The service that looks for them and reads the whole transcript to do so. `"summary"` is the one that writes the summary, `"ollama"` keeps this step with Ollama, `"none"` asks nobody |
 
 ## Bar and windows

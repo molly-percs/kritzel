@@ -47,10 +47,10 @@ public sealed record PrivateTalkStatus(PrivateTalkState State, int Count = 0, st
 
     public string Text => State switch
     {
-        PrivateTalkState.Removed when OldSummary => Cut + ". " + T("The summary is older and may still contain them", "Die Zusammenfassung ist älter und kann sie noch enthalten"),
-        PrivateTalkState.Removed when Filed => Cut + ". " + FiledText,
-        PrivateTalkState.Removed => Cut,
-        PrivateTalkState.Nothing => T("Checked for private talk, nothing removed", "Auf Privates geprüft, nichts entfernt"),
+        PrivateTalkState.Removed when OldSummary => Cut + ". " + T("The summary is older and may still contain them", "Die Zusammenfassung ist älter und kann sie noch enthalten") + ". " + Hint,
+        PrivateTalkState.Removed when Filed => Cut + ". " + FiledText + ". " + Hint,
+        PrivateTalkState.Removed => Cut + ". " + Hint,
+        PrivateTalkState.Nothing => T("Checked for private talk, nothing removed", "Auf Privates geprüft, nichts entfernt") + ". " + Hint,
         PrivateTalkState.BroughtBack when Filed => T("Private talk brought back", "Privates zurückgeholt") + ". " + FiledText,
         PrivateTalkState.BroughtBack => T("Private talk brought back", "Privates zurückgeholt"),
         PrivateTalkState.Unfinished => T("Removing private talk is not finished yet", "Das Entfernen von Privatem ist noch nicht abgeschlossen"),
@@ -62,6 +62,12 @@ public sealed record PrivateTalkStatus(PrivateTalkState State, int Count = 0, st
     };
 
     private string Cut => Count == 1 ? T("1 private passage removed", "1 private Stelle entfernt") : T($"{Count} private passages removed", $"{Count} private Stellen entfernt");
+
+    /// <summary>
+    /// A model does not find everything, and asking it twice hardly helps. Nobody
+    /// may take a count of what was removed for a promise that nothing is left.
+    /// </summary>
+    private static string Hint => T("Private talk can be missed, read the transcript before passing it on", "Privates kann übersehen werden, vor dem Weitergeben durchlesen");
 
     private static string FiledText => T("Copies already filed stay as they are", "Bereits abgelegte Kopien bleiben unverändert");
 

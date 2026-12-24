@@ -29,10 +29,10 @@ internal sealed partial class SettingsForm
             detail.Text = !can
                 ? T("Needs a language model, choose a service for the summary first", "Braucht ein Sprachmodell, wähle zuerst einen Dienst für die Zusammenfassung")
                 : StaysHere(asOn)
-                    ? T("Small talk, private matters and gossip leave the transcript, checked on this computer",
-                        "Smalltalk, Privates und Klatsch verschwinden aus dem Transkript, geprüft auf diesem Rechner")
-                    : T("Small talk, private matters and gossip leave the transcript. To find them, the service reads all of it",
-                        "Smalltalk, Privates und Klatsch verschwinden aus dem Transkript. Dafür liest der Dienst alles mit");
+                    ? T("Removes small talk, private matters and gossip as far as they are found, checked on this computer",
+                        "Entfernt Smalltalk, Privates und Klatsch, soweit erkannt, geprüft auf diesem Rechner")
+                    : T("Removes small talk, private matters and gossip as far as the service finds them. For that it reads everything",
+                        "Entfernt Smalltalk, Privates und Klatsch, soweit der Dienst sie erkennt. Dafür liest er alles mit");
         });
         return row;
     }
