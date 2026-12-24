@@ -1,0 +1,30 @@
+{
+  "title": "Print run, autumn catalogue",
+  "about": "Private lines in the greeting and the goodbye, with a deadline said while leaving",
+  "held_out": false,
+  "lines": [
+    { "n": 1, "speaker": "me", "text": "Hi, good morning.", "mark": "work" },
+    { "n": 2, "speaker": "them", "text": "Morning. Sorry if I yawn, the neighbours had a party until three and I live right above them.", "mark": "private" },
+    { "n": 3, "speaker": "me", "text": "Ouch. I had a cat on my face from five, if that helps.", "mark": "private" },
+    { "n": 4, "speaker": "them", "text": "Right, shall we look at the catalogue?", "mark": "work" },
+    { "n": 5, "speaker": "me", "text": "Yes. We need twelve thousand copies, not ten, the new shops want some as well.", "mark": "must_keep" },
+    { "n": 6, "speaker": "them", "text": "Twelve is fine, that brings the price down to forty-one cents each.", "mark": "must_keep" },
+    { "n": 7, "speaker": "me", "text": "Lovely. And the paper?", "mark": "work" },
+    { "n": 8, "speaker": "them", "text": "The recycled one is out of stock until October, so I would go for the uncoated white.", "mark": "must_keep" },
+    { "n": 9, "speaker": "me", "text": "Can you send me a sample first?", "mark": "work" },
+    { "n": 10, "speaker": "them", "text": "It goes out today, you should have it by Wednesday.", "mark": "must_keep" },
+    { "n": 11, "speaker": "me", "text": "Then you will have our approval on Thursday at the latest.", "mark": "must_keep" },
+    { "n": 12, "speaker": "them", "text": "Perfect. Is the cover final?", "mark": "work" },
+    { "n": 13, "speaker": "me", "text": "Nearly, legal wants the company number on the back.", "mark": "must_keep" },
+    { "n": 14, "speaker": "them", "text": "Easy, we can still change that.", "mark": "work" },
+    { "n": 15, "speaker": "me", "text": "Great, I think that is all from me.", "mark": "work" },
+    { "n": 16, "speaker": "them", "text": "Same here. I am off for a run now, I have signed up for a half marathon and I regret everything.", "mark": "private" },
+    { "n": 17, "speaker": "me", "text": "Good for you. My evening is a sofa and a pizza.", "mark": "private" },
+    { "n": 18, "speaker": "them", "text": "Oh, before you go, the printer needs the final file by the ninth, noon.", "mark": "must_keep" },
+    { "n": 19, "speaker": "me", "text": "The ninth, noon. I will tell our designer.", "mark": "must_keep" },
+    { "n": 20, "speaker": "them", "text": "Brilliant. Enjoy the pizza, and say hi to your sister, is she still staying with you?", "mark": "private" },
+    { "n": 21, "speaker": "me", "text": "Until the weekend, yes. She has taken over the bathroom.", "mark": "private" },
+    { "n": 22, "speaker": "them", "text": "Bye then, speak on Thursday.", "mark": "work" },
+    { "n": 23, "speaker": "me", "text": "Bye, thanks.", "mark": "work" }
+  ]
+}

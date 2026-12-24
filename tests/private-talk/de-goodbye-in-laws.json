@@ -1,0 +1,29 @@
+{
+  "title": "Abnahme Lüftungsanlage, Vorbereitung",
+  "about": "A goodbye that mixes plans for the evening with the next appointment",
+  "held_out": false,
+  "lines": [
+    { "n": 1, "speaker": "them A", "text": "Hallo, grüß Sie.", "mark": "work" },
+    { "n": 2, "speaker": "me", "text": "Hallo, hören Sie mich gut?", "mark": "work" },
+    { "n": 3, "speaker": "them A", "text": "Ja, bestens. Also, es geht um die Abnahme im Neubau.", "mark": "work" },
+    { "n": 4, "speaker": "me", "text": "Genau, die Anlage läuft seit gestern im Probebetrieb, alle vier Geschosse.", "mark": "must_keep" },
+    { "n": 5, "speaker": "them A", "text": "Und die Geräuschmessung, die hatte im zweiten Stock ja nicht gepasst.", "mark": "must_keep" },
+    { "n": 6, "speaker": "me", "text": "Da haben wir zwei Schalldämpfer nachgerüstet, jetzt sind wir bei einunddreißig Dezibel.", "mark": "must_keep" },
+    { "n": 7, "speaker": "them A", "text": "Das klingt gut. Haben Sie das schriftlich?", "mark": "work" },
+    { "n": 8, "speaker": "me", "text": "Das Messprotokoll schicke ich Ihnen morgen Vormittag.", "mark": "must_keep" },
+    { "n": 9, "speaker": "them A", "text": "Gut. Und wer kommt von Ihrer Seite zur Abnahme?", "mark": "work" },
+    { "n": 10, "speaker": "me", "text": "Herr Wieland und ich, und der Sachverständige hat auch zugesagt.", "mark": "must_keep" },
+    { "n": 11, "speaker": "them A", "text": "Dann brauche ich noch die Liste mit den Filterklassen, die fehlt in den Unterlagen.", "mark": "must_keep" },
+    { "n": 12, "speaker": "me", "text": "Die lege ich dazu.", "mark": "work" },
+    { "n": 13, "speaker": "them A", "text": "Wunderbar. Dann haben wir alles, oder?", "mark": "work" },
+    { "n": 14, "speaker": "me", "text": "Von mir aus ja.", "mark": "work" },
+    { "n": 15, "speaker": "them A", "text": "Dann mach ich jetzt Schluss, meine Schwiegereltern stehen in einer halben Stunde vor der Tür, und es ist nichts eingekauft.", "mark": "private" },
+    { "n": 16, "speaker": "me", "text": "Oje, dann viel Vergnügen. Wir grillen heute auch, wenn das Wetter hält.", "mark": "private" },
+    { "n": 17, "speaker": "them A", "text": "Beneidenswert. Bei uns gibt es Raclette, im Hochsommer, auf ausdrücklichen Wunsch.", "mark": "private" },
+    { "n": 18, "speaker": "me", "text": "Die Abnahme ist dann Dienstag um neun, Treffpunkt am Baucontainer.", "mark": "must_keep" },
+    { "n": 19, "speaker": "them A", "text": "Dienstag um neun, und denken Sie an die Schlüssel für den Technikraum.", "mark": "must_keep" },
+    { "n": 20, "speaker": "me", "text": "Mache ich. Schönen Abend Ihnen.", "mark": "work" },
+    { "n": 21, "speaker": "them A", "text": "Ihnen auch, tschüss.", "mark": "work" },
+    { "n": 22, "speaker": "me", "text": "Tschüss, bis Dienstag.", "mark": "work" }
+  ]
+}

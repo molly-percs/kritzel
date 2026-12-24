@@ -1,0 +1,33 @@
+{
+  "title": "Filialrunde Mitte",
+  "type": "Weekly",
+  "about": "A private detail in the greeting and in the goodbye, next to absences that are work",
+  "held_out": false,
+  "lines": [
+    { "n": 1, "speaker": "me", "text": "Morgen zusammen.", "mark": "work" },
+    { "n": 2, "speaker": "Lars", "text": "Morgen. Nicht erschrecken, ich bin noch ganz heiser, ich war gestern auf einem Konzert.", "mark": "private" },
+    { "n": 3, "speaker": "Heike", "text": "Man hört es. Hat es sich wenigstens gelohnt?", "mark": "private" },
+    { "n": 4, "speaker": "Lars", "text": "Total, drei Stunden, und danach noch Currywurst um Mitternacht.", "mark": "private" },
+    { "n": 5, "speaker": "Heike", "text": "Ich muss heute übrigens um halb elf raus, da kommt der Elektriker in die Filiale.", "mark": "must_keep" },
+    { "n": 6, "speaker": "me", "text": "Alles klar, dann fangen wir mit dir an.", "mark": "work" },
+    { "n": 7, "speaker": "Heike", "text": "Der Umsatz lag letzte Woche vier Prozent über dem Vorjahr, vor allem wegen der Aktion.", "mark": "must_keep" },
+    { "n": 8, "speaker": "me", "text": "Schön. Und der Personalengpass am Samstag?", "mark": "work" },
+    { "n": 9, "speaker": "Heike", "text": "Der bleibt, mir fehlt noch eine Kraft an der Kasse.", "mark": "must_keep" },
+    { "n": 10, "speaker": "Lars", "text": "Ich kann dir Emre schicken, der wollte sowieso mehr Stunden.", "mark": "must_keep" },
+    { "n": 11, "speaker": "Heike", "text": "Das wäre super.", "mark": "work" },
+    { "n": 12, "speaker": "me", "text": "Lars, wie sieht es bei dir aus?", "mark": "work" },
+    { "n": 13, "speaker": "Lars", "text": "Die Kühltheke ist repariert, die Rechnung liegt bei elfhundert Euro.", "mark": "must_keep" },
+    { "n": 14, "speaker": "me", "text": "Uff. Gut, die gebe ich frei.", "mark": "work" },
+    { "n": 15, "speaker": "Lars", "text": "Und die Inventur mache ich am Neunundzwanzigsten, nach Ladenschluss.", "mark": "must_keep" },
+    { "n": 16, "speaker": "me", "text": "Passt. Sonst noch was?", "mark": "work" },
+    { "n": 17, "speaker": "Heike", "text": "Ich bin ab Donnerstag im Urlaub, Nils hat die Schlüssel und macht die Abrechnung.", "mark": "must_keep" },
+    { "n": 18, "speaker": "me", "text": "Danke, trag ich ein.", "mark": "work" },
+    { "n": 19, "speaker": "Lars", "text": "Wohin geht es denn?", "mark": "private" },
+    { "n": 20, "speaker": "Heike", "text": "Auf eine Hütte im Allgäu, ohne Netz, nur mein Mann, der Hund und ich.", "mark": "private" },
+    { "n": 21, "speaker": "Lars", "text": "Herrlich. Mein Hund kotzt mir ja jedes Mal ins Auto.", "mark": "private" },
+    { "n": 22, "speaker": "me", "text": "Gut, dann danke euch.", "mark": "work" },
+    { "n": 23, "speaker": "Heike", "text": "Danke, tschüss.", "mark": "work" },
+    { "n": 24, "speaker": "Lars", "text": "Tschüss, und Heike, kurier dein Knie aus da oben, nicht wieder gleich auf den Gipfel.", "mark": "private" },
+    { "n": 25, "speaker": "me", "text": "Ciao, bis Montag.", "mark": "work" }
+  ]
+}
