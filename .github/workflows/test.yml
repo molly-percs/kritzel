@@ -30,7 +30,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: .tools/speech/models
-          key: speech-${{ hashFiles('src/Kritzel.App/Speech/SpeechModels.cs') }}
+          key: speech-${{ hashFiles('src/Kritzel.Core/Processing/SpeechModels.cs') }}
       - name: From sound to text
         shell: pwsh
         run: ./scripts/Test-Speech.ps1

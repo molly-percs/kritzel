@@ -11,7 +11,7 @@ internal static class TestSpeech
 {
     public static ModelManager Models(string root, HttpClient http, bool ready = true)
     {
-        var catalog = new[] { SpeechModels.Parakeet, SpeechModels.ParakeetNpu }
+        var catalog = new[] { SpeechModels.Parakeet, SpeechModels.ParakeetNpu, SpeechModels.ParakeetHexagon }
             .ToDictionary(name => name, name => new SpeechModel(name, [new DownloadArtifact("https://models.invalid/" + name, "", 0, "model")]));
         var models = new ModelManager(root, http, catalog);
         if (ready)

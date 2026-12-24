@@ -29,7 +29,15 @@ internal sealed class SherpaRecognizer : ISpeechRecognizer
     /// </summary>
     internal static int Threads => Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
 
-    public string Name => $"CPU, {Threads} threads";
+    /// <summary>
+    /// A second piece at a time where cores are left over: on eight cores a quarter
+    /// more gets done than with one, which more threads for one piece would not bring.
+    /// Each takes up to a gigabyte, so a computer with little memory does without.
+    /// </summary>
+    public int Lanes { get; } =
+        Environment.ProcessorCount >= 2 * Threads && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 12L << 30 ? 2 : 1;
+
+    public string Name => $"CPU, {Threads * Lanes} threads";
 
     /// <summary>Twenty-four seconds: enough around a word to understand it, and half the memory of a minute.</summary>
     public int LongestPiece => 24 * 16_000;

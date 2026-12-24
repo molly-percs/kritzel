@@ -1,0 +1,46 @@
+# Makes the speech model for the NPU of Snapdragon X computers from the one
+# Qualcomm publishes and puts it into a release of its own, where kritzel downloads
+# it from: git tag speech-model-2, git push origin speech-model-2. SpeechModels.cs
+# has to name the new release and the sums this prints.
+name: Speech model
+
+on:
+  push:
+    tags: ['speech-model-*']
+
+permissions:
+  contents: write
+
+jobs:
+  translate:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Translate
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          curl.exe -sSfL -o model.zip https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/parakeet_tdt/releases/v0.70.0/parakeet_tdt-onnx-float.zip
+          if ((Get-FileHash model.zip).Hash -ne 'A894E1B553C518D61BA00BAC82E9B055EFE04252035002546926108231799CAE') { throw 'This is not the expected model.' }
+          tar -xf model.zip
+          pip install --quiet onnxruntime==1.32.0 onnxruntime-qnn==2.9.0 onnx==1.24.0
+          python scripts/speech-model/translate.py parakeet_tdt-onnx-float/encoder_onnx/encoder.onnx model
+          Copy-Item parakeet_tdt-onnx-float/decoder_onnx/*, parakeet_tdt-onnx-float/joint_onnx/* model
+      - name: Publish
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $notes = @'
+          The speech model kritzel uses on the NPU of Snapdragon X, X Plus and X Elite computers. kritzel downloads it by itself, there is nothing to install here.
+
+          [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in the [ONNX form by Qualcomm](https://huggingface.co/qualcomm/Parakeet-TDT-0.6B-v3). Changed for kritzel: the encoder is translated for the Hexagon v73 NPU, with numbers of 16 bits instead of 32. The decoder and the joint are as Qualcomm publishes them.
+          '@
+          # Never the latest release: that name belongs to the app.
+          gh release create $env:GITHUB_REF_NAME --prerelease --title "Speech model for Snapdragon X, $($env:GITHUB_REF_NAME.Split('-')[-1])" --notes $notes (Get-ChildItem model -File).FullName
+          Get-ChildItem model -File | ForEach-Object { "::notice title=$($_.Name)::$($_.Length) $((Get-FileHash $_).Hash.ToLowerInvariant())" }

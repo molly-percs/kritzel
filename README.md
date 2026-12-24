@@ -66,15 +66,23 @@ Measured with four minutes of German speech, loading the model included:
 |---|---|
 | Processor of a laptop with an Intel Core Ultra 7 155U | 1:19 |
 | NPU of the same laptop | 0:20 |
-| Processor of a Surface Pro with a Snapdragon X Plus, 8 cores | 0:10 |
+| Processor of a Surface Pro with a Snapdragon X Plus, 8 cores | 0:07 |
+| NPU of the same Surface Pro | 0:03 |
 
-The first two are a recorded person, the third a Windows voice reading a text
-(`scripts/Test-Speech.ps1`).
+The first two are a recorded person and were measured with version 1.0. The
+other two are a Windows voice reading a text (`scripts/Test-Speech.ps1`).
+Loading takes one of the three seconds, so longer recordings do better still: 22
+minutes took 12 seconds on the NPU of the Surface.
 
 Pauses in a call are skipped and take no time. The NPU is the part of newer
-Intel processors that is made for AI. If yours has one, the settings offer a
-second download of 1.2 GB for it. kritzel has been tested on the NPU of the
-laptop above and on no other. Should yours not work, the processor does the job.
+processors that is made for AI. kritzel can use the one in Intel's Core Ultra and
+the one in Snapdragon X, X Plus and X Elite. If you have one of them, the settings
+offer a second download of 1.2 or 1.3 GB for it. kritzel has been tested on the
+two in the table and on no other. Should yours not work, the processor does the
+job.
+
+The NPU of the Surface hears as well as its processor. In 52 minutes of read
+books in German, English, French and Polish, both got about 7 in 100 words wrong.
 
 ## Privacy
 

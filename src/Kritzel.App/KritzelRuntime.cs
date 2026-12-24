@@ -115,7 +115,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
         models.DownloadFinished += (_, item) =>
         {
             Task.Run(processing.Rescan);
-            if (item == SpeechModels.ParakeetNpu) speech.PrepareNpu();
+            if (item == Npu.Model) speech.PrepareNpu();
         };
         callTranscriber.LineReady += (_, line) => LiveLineReady?.Invoke(this, line);
         capture.TrackLost += (_, track) => Notify(

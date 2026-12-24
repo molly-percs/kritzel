@@ -11,6 +11,8 @@ using Kritzel.Core.Sessions;
 //
 //   transcribe <data directory> <microphone.wav or -> <call.wav or ->
 //       Words and speed of the pass after a call.
+//   transcribe-npu ...
+//       The same on this computer's NPU, whose libraries have to be beside this program.
 //   record <data directory> <playback.wav> <seconds>
 //       Records this computer's microphone and speakers while it plays the file,
 //       transcribes during the recording, and finishes it after.
@@ -24,10 +26,25 @@ Console.OutputEncoding = System.Text.Encoding.UTF8;
 using var http = new HttpClient();
 var models = new ModelManager(args[1], http);
 await models.EnsureReadyAsync(SpeechModels.Parakeet);
+if (args[0] == "transcribe-npu")
+{
+    if (Npu.Model is not { } model)
+    {
+        Console.Error.WriteLine("This computer has no NPU kritzel can use, or its libraries are not here.");
+        return 1;
+    }
+    await models.EnsureReadyAsync(model);
+    var npu = new Npu(models.PathOf(model));
+    if (!npu.Ready && npu.Prepare() != 0)
+    {
+        Console.Error.WriteLine(File.ReadAllText(Path.Combine(models.PathOf(model), "npu.state")));
+        return 1;
+    }
+}
 var folder = Directory.CreateTempSubdirectory("kritzel-harness-").FullName;
 try
 {
-    if (args[0] == "transcribe")
+    if (args[0] is "transcribe" or "transcribe-npu")
     {
         await using var speech = new SpeechService(models, () => false);
         await FinishAsync(speech, Files(args[2]), Files(args[3]), Path.Combine(folder, CallTranscriber.NotesFile));

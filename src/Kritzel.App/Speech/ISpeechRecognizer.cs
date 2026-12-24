@@ -14,6 +14,9 @@ internal interface ISpeechRecognizer : IDisposable
     /// <summary>Whether a pause takes as long to work through as speech. Where every piece costs the same, pauses inside it are free.</summary>
     bool PaysForSilence { get; }
 
+    /// <summary>How many pieces are worth working on at once; <see cref="Recognize"/> can be called from that many threads.</summary>
+    int Lanes { get; }
+
     /// <summary>The words in the sound, timed from its start.</summary>
     IReadOnlyList<TimedWord> Recognize(ReadOnlySpan<float> samples);
 }

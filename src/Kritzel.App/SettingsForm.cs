@@ -335,11 +335,12 @@ internal sealed class SettingsForm
         return row;
     }
 
-    /// <summary>The optional second model for a computer with an Intel NPU; there is no such row on others.</summary>
+    /// <summary>The optional second model for a computer with an NPU kritzel can use; there is no such row on others.</summary>
     private Grid Accelerator()
     {
+        var model = Npu.Model ?? SpeechModels.ParakeetNpu;
         var detail = Ui.Detail("");
-        var download = Ui.Button(T("Download", "Laden"), () => _ = DownloadAsync(SpeechModels.ParakeetNpu));
+        var download = Ui.Button(T("Download", "Laden"), () => _ = DownloadAsync(model));
         var row = Ui.Row(Ui.Symbol("\uE945"), Ui.Title(T("Faster on the NPU", "Schneller über den KI-Chip")), detail, download);
         refreshers.Add(() =>
         {
@@ -349,14 +350,14 @@ internal sealed class SettingsForm
             detail.Text = state switch
             {
                 AcceleratorState.Ready => T("Transcribes on the NPU of this computer and leaves the processor alone", "Transkribiert auf dem KI-Chip dieses Rechners und schont den Prozessor"),
-                AcceleratorState.Preparing => T("Being set up for this computer, takes a few minutes", "Wird für diesen Rechner eingerichtet, dauert ein paar Minuten"),
+                AcceleratorState.Preparing => T("Being set up for this computer, may take a few minutes", "Wird für diesen Rechner eingerichtet, das kann ein paar Minuten dauern"),
                 AcceleratorState.Failed => T("This NPU could not load the model, the processor transcribes as before", "Dieser KI-Chip konnte das Modell nicht laden, der Prozessor transkribiert wie bisher"),
-                _ => DownloadState(SpeechModels.ParakeetNpu)
-                    ?? T($"Extra model of {Ui.Megabytes(runtime.LocalModelSize(SpeechModels.ParakeetNpu))}, tested on Intel Core Ultra 7 155U",
-                        $"Zusätzliches Modell mit {Ui.Megabytes(runtime.LocalModelSize(SpeechModels.ParakeetNpu))}, getestet auf Intel Core Ultra 7 155U"),
+                _ => DownloadState(model)
+                    ?? T($"Extra model of {Ui.Megabytes(runtime.LocalModelSize(model))}, tested on {Npu.TestedOn}",
+                        $"Zusätzliches Modell mit {Ui.Megabytes(runtime.LocalModelSize(model))}, getestet auf {Npu.TestedOn}"),
             };
             download.Visibility = state == AcceleratorState.Available ? Visibility.Visible : Visibility.Collapsed;
-            download.IsEnabled = !runtime.IsLocalModelDownloading(SpeechModels.ParakeetNpu);
+            download.IsEnabled = !runtime.IsLocalModelDownloading(model);
         });
         return row;
     }

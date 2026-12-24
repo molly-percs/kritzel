@@ -104,6 +104,40 @@ public sealed class SpeechTranscriberTests : IDisposable
         AssertHeard([one[0], other[0], one[1]], outcome.Call);
     }
 
+    [Fact]
+    public void Pieces_heard_at_the_same_time_are_written_down_in_their_order()
+    {
+        var mine = Words(seconds: 200, first: 2, every: 7);
+        var theirs = Words(seconds: 200, first: 5, every: 3);
+        // The first piece takes longest, so every later one overtakes it.
+        var recognizer = new ToneRecognizer(true, lanes: 3) { Before = turn => Thread.Sleep(Math.Max(0, 60 - 20 * turn)) };
+        var reported = new List<double>();
+        var outcome = new SpeechTranscriber(recognizer, new ToneDetector())
+            .Run(new([Track("mic", 200, mine)], [Track("call", 200, theirs)], Notes, true, 1e9), (done, _) => reported.Add(done));
+
+        AssertHeard(mine, outcome.Microphone);
+        AssertHeard(theirs, outcome.Call);
+        Assert.InRange(recognizer.MostAtOnce, 2, 3);
+        Assert.Equal(reported.Order(), reported);
+        Assert.Equal(400, reported[^1], 1);
+    }
+
+    [Fact]
+    public void What_was_heard_before_a_failure_is_kept_and_nothing_goes_on_after_it()
+    {
+        var words = Words(seconds: 300, first: 1, every: 4);
+        var track = Track("call", 300, words);
+        var failing = new ToneRecognizer(false, lanes: 2) { Before = turn => { if (turn == 5) throw new InvalidOperationException("out of order"); } };
+        Assert.Throws<InvalidOperationException>(() => new SpeechTranscriber(failing, new ToneDetector()).Run(new([], [track], Notes, true, 1e9)));
+        var heard = failing.Heard;
+        Assert.Equal(0, failing.AtOnce);
+
+        var recognizer = new ToneRecognizer(false);
+        AssertHeard(words, new SpeechTranscriber(recognizer, new ToneDetector()).Run(new([], [track], Notes, true, 1e9)).Call);
+        Assert.InRange(recognizer.Heard, 150 * Rate, 230 * Rate);
+        Assert.Equal(heard, failing.Heard);
+    }
+
     private static SpeechTranscriber Transcriber(bool paysForSilence = false) => new(new ToneRecognizer(paysForSilence), new ToneDetector());
 
     private static (double At, double Length)[] Words(int seconds, double first, double every) =>
@@ -147,20 +181,35 @@ public sealed class SpeechTranscriberTests : IDisposable
         public void Dispose() { }
     }
 
-    private sealed class ToneRecognizer(bool paysForSilence) : ISpeechRecognizer
+    private sealed class ToneRecognizer(bool paysForSilence, int lanes = 1) : ISpeechRecognizer
     {
-        public long Heard { get; private set; }
+        private long heard;
+        private int turns, atOnce, mostAtOnce;
+
+        /// <summary>What happens before a piece is heard; told how many came before it.</summary>
+        public Action<int> Before { get; init; } = _ => { };
+        public long Heard => heard;
+        public int AtOnce => atOnce;
+        public int MostAtOnce => mostAtOnce;
         public string Name => "tones";
         public int LongestPiece => 20 * Rate;
         public bool PaysForSilence => paysForSilence;
+        public int Lanes => lanes;
 
         public IReadOnlyList<TimedWord> Recognize(ReadOnlySpan<float> samples)
         {
             Assert.InRange(samples.Length, 1, LongestPiece);
-            Heard += samples.Length;
-            // A sliver left of a word is what a real model makes nothing of.
-            return Loud(samples.ToArray()).Where(word => word.End - word.Start > Rate / 10)
-                .Select(word => new TimedWord(word.Start * 1000L / Rate, word.End * 1000L / Rate, "wort")).ToArray();
+            var now = Interlocked.Increment(ref atOnce);
+            lock (this) mostAtOnce = Math.Max(mostAtOnce, now);
+            try
+            {
+                Before(Interlocked.Increment(ref turns) - 1);
+                Interlocked.Add(ref heard, samples.Length);
+                // A sliver left of a word is what a real model makes nothing of.
+                return Loud(samples.ToArray()).Where(word => word.End - word.Start > Rate / 10)
+                    .Select(word => new TimedWord(word.Start * 1000L / Rate, word.End * 1000L / Rate, "wort")).ToArray();
+            }
+            finally { Interlocked.Decrement(ref atOnce); }
         }
 
         public void Dispose() { }
