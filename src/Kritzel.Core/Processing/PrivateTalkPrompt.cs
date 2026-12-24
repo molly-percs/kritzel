@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -89,10 +88,8 @@ public static class PrivateTalkPrompt
 
     private static string Line(int number, TranscriptSegment segment, IReadOnlyDictionary<string, string>? names)
     {
-        var time = TimeSpan.FromMilliseconds(Math.Max(0, segment.StartMs));
         var speaker = segment.Speaker is null ? "speaker" : names?.GetValueOrDefault(segment.Speaker) ?? segment.Speaker;
-        return string.Create(CultureInfo.InvariantCulture,
-            $"{number} [{time.ToString(time.TotalHours >= 1 ? "h\\:mm\\:ss" : "m\\:ss", CultureInfo.InvariantCulture)}] {OneLine(speaker)}: {OneLine(segment.Text)}");
+        return $"{number} [{MeetingMarks.Time(segment.StartMs)}] {OneLine(speaker)}: {OneLine(segment.Text)}";
     }
 
     /// <summary>A line break inside a line would let its rest pass for a line of its own, with a number of its choosing.</summary>

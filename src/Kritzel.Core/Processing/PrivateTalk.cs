@@ -64,9 +64,6 @@ public sealed record PrivateTalkPlan(IReadOnlyList<PrivatePassage> Passages, dou
     /// </summary>
     public const double AskAbove = 0.4;
 
-    /// <summary>A remembered moment belongs to what was said in the minute before it.</summary>
-    public const long RememberedMs = 60_000;
-
     /// <summary>
     /// What people say to show that they are listening. A line of nothing else
     /// between two cut ones goes with them. Any other line the model left out of
@@ -120,7 +117,7 @@ public sealed record PrivateTalkPlan(IReadOnlyList<PrivatePassage> Passages, dou
     }
 
     private static bool Remembered(TranscriptSegment segment, IReadOnlyList<long> marksMs) =>
-        marksMs.Any(mark => segment.StartMs <= mark && segment.EndMs >= mark - RememberedMs);
+        marksMs.Any(mark => MeetingMarks.Covers(mark, segment));
 
     private static bool OnlyFiller(TranscriptSegment segment)
     {
