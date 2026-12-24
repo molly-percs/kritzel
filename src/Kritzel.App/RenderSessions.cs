@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Kritzel.Core.Recording;
 using NAudio.CoreAudioApi;
@@ -30,6 +31,7 @@ internal static class RenderSessions
                     using var session = list[index];
                     var id = (int)session.GetProcessID;
                     if (id == 0 || id == Environment.ProcessId || !processes.TryGetValue(id, out var process)) continue;
+                    if (IsOwnWebView(id, processes, Environment.ProcessId, StartedAt)) continue;
                     sessions.Add(new RenderSession(id, process.Name, Ancestors(id, processes),
                         session.State == AudioSessionState.AudioSessionStateActive,
                         session.AudioMeterInformation.MasterPeakValue, deviceId, deviceName));
@@ -37,6 +39,44 @@ internal static class RenderSessions
             }
         }
         return sessions;
+    }
+
+    /// <summary>
+    /// Whether this is the browser in which kritzel shows the visible guest. The
+    /// guest is muted, but its audio process is listed all the same, and for a
+    /// call in Edge it would pass for the call: msedgewebview2 begins with msedge.
+    /// The name alone decides nothing, because the new Teams plays its calls
+    /// through a WebView2 of its own; it has to descend from kritzel.
+    /// </summary>
+    /// <param name="startedAt">
+    /// When a process started, or null when Windows does not say. Windows gives
+    /// the number of a process that ended to a new one, so that kritzel can bear
+    /// the number of another app's parent; what is older than kritzel is not its.
+    /// </param>
+    internal static bool IsOwnWebView(int id, IReadOnlyDictionary<int, (string Name, int Parent)> processes, int own, Func<int, DateTime?> startedAt)
+    {
+        if (!processes.TryGetValue(id, out var process) || !process.Name.Equals("msedgewebview2.exe", StringComparison.OrdinalIgnoreCase)) return false;
+        var seen = new HashSet<int> { id };
+        while (process.Parent != own)
+        {
+            if (!seen.Add(process.Parent)) return false;
+            id = process.Parent;
+            if (!processes.TryGetValue(id, out process)) return false;
+        }
+        return startedAt(id) is not { } child || startedAt(own) is not { } parent || child >= parent;
+    }
+
+    private static DateTime? StartedAt(int id)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(id);
+            return process.StartTime;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
     }
 
     private static List<string> Ancestors(int id, Dictionary<int, (string Name, int Parent)> processes)
@@ -54,7 +94,7 @@ internal static class RenderSessions
     }
 
     /// <summary>Every process's name and parent, from one snapshot of the process list.</summary>
-    private static Dictionary<int, (string Name, int Parent)> ProcessTable()
+    internal static Dictionary<int, (string Name, int Parent)> ProcessTable()
     {
         var table = new Dictionary<int, (string, int)>();
         var snapshot = CreateToolhelp32Snapshot(SnapProcess, 0);

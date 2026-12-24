@@ -117,6 +117,11 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
             stage.Coordinator.BringIn(TeamsLink);
             var window = stage.Window!;
             Assert.True(GuestStage.Until(() => pages.Script("document.title") == "\"teams call\"", 30));
+            // The browser and the processes it started are the ones left out of the call's sound.
+            var processes = RenderSessions.ProcessTable();
+            var guests = processes.Keys.Where(id => RenderSessions.IsOwnWebView(id, processes, Environment.ProcessId, _ => null)).ToList();
+            Assert.True(guests.Count > 1, $"{guests.Count} processes were taken for the guest's.");
+            Assert.All(processes.Where(entry => entry.Value.Parent == Environment.ProcessId && entry.Value.Name == "msedgewebview2.exe"), entry => Assert.Contains(entry.Key, guests));
             // The page shows a "Leave" button in plain sight. It has never been checked there, so it means nothing.
             GuestStage.Wait(5);
             Assert.Equal(GuestState.Outside, window.State);
