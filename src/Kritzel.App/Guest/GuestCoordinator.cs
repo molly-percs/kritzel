@@ -1,0 +1,194 @@
+using System.Windows.Threading;
+using Kritzel.Core.Configuration;
+using Kritzel.Core.Recording;
+using static Kritzel.Core.Localization.Localized;
+
+namespace Kritzel.App.Guest;
+
+/// <summary>What the guest needs of the recording, and all it may do to it.</summary>
+internal interface IGuestRecording
+{
+    bool IsRecording { get; }
+
+    /// <summary>Pauses for the guest's sake. A pause the person made stays theirs.</summary>
+    Task PauseForGuestAsync();
+
+    /// <summary>Ends the guest's own pause and no other.</summary>
+    Task ResumeForGuestAsync();
+
+    /// <summary>The recording is over. May be raised on any thread.</summary>
+    event EventHandler? Ended;
+}
+
+/// <summary>Why the recording waits for the guest, for the bar to say.</summary>
+internal enum GuestHold
+{
+    None,
+    /// <summary>The guest is not in the call yet.</summary>
+    Waiting,
+    /// <summary>The guest is gone, or nobody knows whether it is still there.</summary>
+    Lost,
+}
+
+/// <summary>
+/// Brings the guest and the recording together: the recording waits from the
+/// click on the guest's button until the guest is in the call, and again whenever
+/// nobody can say any more that it is. The recording's end takes the guest out.
+/// </summary>
+/// <remarks>Lives on the thread of the windows, like everything it touches.</remarks>
+internal sealed class GuestCoordinator : IDisposable
+{
+    private readonly IGuestRecording recording;
+    private readonly Func<AppSettings> settings;
+    private readonly string dataDirectory;
+    private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+    private GuestWindow? window;
+    /// <summary>The guest was asked for in this recording, so the recording goes by it.</summary>
+    private bool coupled;
+    /// <summary>The person said to record without the guest. That holds until this recording ends.</summary>
+    private bool letGo;
+    private bool paused;
+    private bool applying;
+    /// <summary>Counts recordings, so that an answer about the last one is not taken for this one.</summary>
+    private int round;
+
+    /// <summary>For the tests: a look at the window before it shows.</summary>
+    internal Action<GuestWindow>? BeforeShow;
+
+    public GuestCoordinator(IGuestRecording recording, Func<AppSettings> settings, string dataDirectory)
+    {
+        this.recording = recording;
+        this.settings = settings;
+        this.dataDirectory = dataDirectory;
+        recording.Ended += OnEnded;
+    }
+
+    public GuestHold Hold { get; private set; }
+    public event EventHandler? HoldChanged;
+    /// <summary>The recording could not be paused or resumed, which the person has to know.</summary>
+    public event EventHandler<Exception>? Failed;
+
+    /// <summary>Whether the bar offers the guest: switched on, and there is a recording it could belong to.</summary>
+    public bool IsOffered => settings().Guest.Enabled && recording.IsRecording;
+
+    public static string ButtonText => T("Bring in the guest", "Gast dazuholen");
+    public static string WithoutGuestText => T("Record without the guest", "Ohne Gast aufnehmen");
+
+    /// <summary>What the bar says while the recording waits, or null while it does not.</summary>
+    public static string? Describe(GuestHold hold) => hold switch
+    {
+        GuestHold.Waiting => T("Paused until the guest is in", "Pausiert, bis der Gast im Call ist"),
+        GuestHold.Lost => T("Paused, the guest is gone", "Pausiert, der Gast ist weg"),
+        _ => null,
+    };
+
+    /// <summary>The click on the guest's button: the recording pauses and the window opens.</summary>
+    /// <param name="invitation">Any text that may hold the meeting's link, such as the place of the appointment.</param>
+    public void BringIn(string? invitation)
+    {
+        if (!IsOffered) return;
+        if (window is { } open)
+        {
+            if (open.WindowState == System.Windows.WindowState.Minimized) open.WindowState = System.Windows.WindowState.Normal;
+            open.Activate();
+            return;
+        }
+        coupled = true;
+        GuestProfile.ClearLeftovers(dataDirectory);
+        var current = settings();
+        var person = SpeakerNamingService.OwnName(current);
+        var opened = new GuestWindow(
+            new GuestWords(GuestNotice.GuestName(current.Guest.Name, person), GuestNotice.OwnName(person), GuestNotice.ChatSentence(current)),
+            invitation,
+            () => GuestProfile.New(dataDirectory));
+        window = opened;
+        opened.GuestStateChanged += (_, _) => Follow(opened.State);
+        opened.Closed += (_, _) =>
+        {
+            if (window == opened) window = null;
+        };
+        Follow(opened.State);
+        BeforeShow?.Invoke(opened);
+        opened.Show();
+    }
+
+    /// <summary>
+    /// The person wants to record whatever the guest does: "Record without the
+    /// guest", or resuming a recording that waits for it. The window stays, and
+    /// what happens in it no longer matters to this recording.
+    /// </summary>
+    public void RecordWithoutGuest()
+    {
+        if (!coupled) return;
+        letGo = true;
+        SetHold(GuestHold.None);
+    }
+
+    private void Follow(GuestState state) => SetHold(!coupled || letGo ? GuestHold.None : state switch
+    {
+        GuestState.Joined => GuestHold.None,
+        GuestState.Outside => GuestHold.Waiting,
+        _ => GuestHold.Lost,
+    });
+
+    private void SetHold(GuestHold hold)
+    {
+        if (Hold != hold)
+        {
+            Hold = hold;
+            HoldChanged?.Invoke(this, EventArgs.Empty);
+        }
+        _ = ApplyAsync();
+    }
+
+    /// <summary>
+    /// Brings the recording to what is wanted now, one step after the other. The
+    /// guest may come and go while a pause is still being made, and two of them
+    /// under way at once could end in the wrong order.
+    /// </summary>
+    private async Task ApplyAsync()
+    {
+        if (applying) return;
+        applying = true;
+        try
+        {
+            while (paused != (Hold != GuestHold.None))
+            {
+                var (wanted, asked) = (!paused, round);
+                if (wanted) await recording.PauseForGuestAsync();
+                else await recording.ResumeForGuestAsync();
+                if (asked == round) paused = wanted;
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Failed?.Invoke(this, exception);
+        }
+        finally
+        {
+            applying = false;
+        }
+    }
+
+    private void OnEnded(object? sender, EventArgs e)
+    {
+        if (dispatcher.CheckAccess()) End();
+        else _ = dispatcher.InvokeAsync(End);
+    }
+
+    private void End()
+    {
+        round++;
+        // Before the window closes, so that its closing pauses nothing.
+        coupled = letGo = paused = false;
+        SetHold(GuestHold.None);
+        window?.Close();
+        window = null;
+    }
+
+    public void Dispose()
+    {
+        recording.Ended -= OnEnded;
+        End();
+    }
+}
