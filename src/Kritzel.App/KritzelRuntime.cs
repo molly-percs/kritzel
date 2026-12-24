@@ -469,6 +469,18 @@ public sealed class KritzelRuntime : IAsyncDisposable
         return MeetingMatcher.Best(events, start, end);
     }
 
+    // MARK: the visible guest
+
+    internal Guest.IGuestRecording RecordingForGuest() => new Guest.GuestRecording(coordinator);
+
+    /// <summary>The place of the appointment the running recording belongs to, which may hold the meeting's link. Not looked at while the guest is off.</summary>
+    internal async Task<string?> PlaceOfMeetingAsync()
+    {
+        if (!Settings.Guest.Enabled || !Settings.MeetingPrompts.OutlookCalendar || State.StartedAt is not { } started) return null;
+        var events = await OutlookCalendar.ReadAsync(started - MeetingMatcher.DefaultTolerance, started + MeetingMatcher.DefaultTolerance, withLocation: true);
+        return MeetingMatcher.At(events, started)?.Location;
+    }
+
     /// <summary>
     /// What becomes of a recording that just ended. Asked about, it waits out of
     /// the queue for the answer; not asked about, it still takes its name from

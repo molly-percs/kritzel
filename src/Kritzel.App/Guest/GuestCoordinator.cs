@@ -47,6 +47,7 @@ internal sealed class GuestCoordinator : IDisposable
     private readonly IGuestRecording recording;
     private readonly Func<AppSettings> settings;
     private readonly string dataDirectory;
+    private readonly Func<Task<string?>>? findInvitation;
     private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
     private GuestWindow? window;
     /// <summary>The guest was asked for in this recording, so the recording goes by it.</summary>
@@ -61,8 +62,10 @@ internal sealed class GuestCoordinator : IDisposable
     /// <summary>For the tests: a look at the window before it shows.</summary>
     internal Action<GuestWindow>? BeforeShow;
 
-    public GuestCoordinator(IGuestRecording recording, Func<AppSettings> settings, string dataDirectory)
+    /// <param name="findInvitation">Looks for a text that may hold the meeting's link, such as the place of the appointment. May take its time.</param>
+    public GuestCoordinator(IGuestRecording recording, Func<AppSettings> settings, string dataDirectory, Func<Task<string?>>? findInvitation = null)
     {
+        this.findInvitation = findInvitation;
         this.recording = recording;
         this.settings = settings;
         this.dataDirectory = dataDirectory;
@@ -71,14 +74,17 @@ internal sealed class GuestCoordinator : IDisposable
     }
 
     public GuestHold Hold { get; private set; }
-    public event EventHandler? HoldChanged;
+    /// <summary>Whether the guest's window is open. The button then shows it instead of opening one.</summary>
+    public bool IsOpen => window is not null;
+    /// <summary>What the bar shows of the guest is different now: <see cref="Hold"/> or <see cref="IsOpen"/>.</summary>
+    public event EventHandler? Changed;
     /// <summary>The recording could not be paused or resumed, which the person has to know.</summary>
     public event EventHandler<Exception>? Failed;
 
     /// <summary>Whether the bar offers the guest: switched on, and there is a recording it could belong to.</summary>
     public bool IsOffered => settings().Guest.Enabled && recording.IsRecording;
 
-    public static string ButtonText => T("Bring in the guest", "Gast dazuholen");
+    public string ButtonText => IsOpen ? T("Show the guest", "Gast anzeigen") : T("Bring in the guest", "Gast dazuholen");
     public static string WithoutGuestText => T("Record without the guest", "Ohne Gast aufnehmen");
 
     /// <summary>What the bar says while the recording waits, or null while it does not.</summary>
@@ -90,8 +96,8 @@ internal sealed class GuestCoordinator : IDisposable
     };
 
     /// <summary>The click on the guest's button: the recording pauses and the window opens.</summary>
-    /// <param name="invitation">Any text that may hold the meeting's link, such as the place of the appointment.</param>
-    public void BringIn(string? invitation)
+    /// <param name="invitation">Any text that may hold the meeting's link. Without one it is looked for while the window is already there.</param>
+    public void BringIn(string? invitation = null)
     {
         if (!IsOffered) return;
         if (window is { } open)
@@ -112,11 +118,29 @@ internal sealed class GuestCoordinator : IDisposable
         opened.GuestStateChanged += (_, _) => Follow(opened.State);
         opened.Closed += (_, _) =>
         {
-            if (window == opened) window = null;
+            if (window != opened) return;
+            window = null;
+            Changed?.Invoke(this, EventArgs.Empty);
         };
         Follow(opened.State);
         BeforeShow?.Invoke(opened);
         opened.Show();
+        Changed?.Invoke(this, EventArgs.Empty);
+        if (invitation is null && findInvitation is not null) _ = InviteAsync(opened, findInvitation);
+    }
+
+    private async Task InviteAsync(GuestWindow opened, Func<Task<string?>> find)
+    {
+        try
+        {
+            var found = await find();
+            if (window == opened) opened.Invite(found);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // The field stays empty, and the person pastes the link.
+            App.WriteCrashLog(exception);
+        }
     }
 
     /// <summary>
@@ -143,7 +167,7 @@ internal sealed class GuestCoordinator : IDisposable
         if (Hold != hold)
         {
             Hold = hold;
-            HoldChanged?.Invoke(this, EventArgs.Empty);
+            Changed?.Invoke(this, EventArgs.Empty);
         }
         _ = ApplyAsync();
     }

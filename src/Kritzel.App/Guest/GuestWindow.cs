@@ -77,13 +77,20 @@ internal sealed class GuestWindow : Window
         Content = root;
 
         looks.Tick += (_, _) => _ = LookAsync();
-        Loaded += (_, _) =>
-        {
-            if (GuestLink.Find(invitation) is not { } found) return;
-            link.Text = found.Address.AbsoluteUri;
-            _ = OpenAsync(found);
-        };
+        Loaded += (_, _) => Invite(invitation);
         ShowState();
+    }
+
+    /// <summary>
+    /// Opens the meeting whose link is in the text, if there is one. The calendar
+    /// answers a while after the window is there, so whoever has put in a link
+    /// or opened a page by then is left alone.
+    /// </summary>
+    public void Invite(string? invitation)
+    {
+        if (browser is not null || link.Text.Length > 0 || GuestLink.Find(invitation) is not { } found) return;
+        link.Text = found.Address.AbsoluteUri;
+        _ = OpenAsync(found);
     }
 
     /// <summary>Whether the guest is in the call. Before a page is open it is outside.</summary>

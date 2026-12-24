@@ -177,6 +177,53 @@ public sealed class GuestCoordinatorTests
     }
 
     [Fact]
+    public void The_link_from_the_calendar_comes_later_and_never_over_the_persons_own()
+    {
+        GuestStage.Run(stage =>
+        {
+            var calendar = new TaskCompletionSource<string?>();
+            var (asked, changes) = (0, 0);
+            using var coordinator = new GuestCoordinator(stage.Recording, () => stage.Settings, stage.Data, () =>
+            {
+                asked++;
+                return calendar.Task;
+            });
+            coordinator.Changed += (_, _) => changes++;
+            GuestWindow? window = null;
+            coordinator.BeforeShow = shown =>
+            {
+                window = shown;
+                GuestStageSet.OutOfSight(shown);
+            };
+            Assert.Equal("Bring in the guest", coordinator.ButtonText);
+            coordinator.BringIn();
+            // The recording does not wait for the calendar before it waits for the guest.
+            Assert.Equal(["pause"], stage.Recording.Asked);
+            Assert.Equal((1, true, "Show the guest"), (asked, coordinator.IsOpen, coordinator.ButtonText));
+            Assert.True(changes > 0);
+            var link = Find<System.Windows.Controls.TextBox>(window!).First();
+            link.Text = "https://meet.google.com/";
+            calendar.SetResult("https://zoom.us/j/12345678901");
+            GuestStage.Wait(0.3);
+            Assert.Equal("https://meet.google.com/", link.Text);
+            Assert.Contains("No meeting open yet", window!.Said, StringComparison.Ordinal);
+
+            window.Close();
+            Assert.Equal((false, "Bring in the guest"), (coordinator.IsOpen, coordinator.ButtonText));
+        });
+    }
+
+    private static IEnumerable<T> Find<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var index = 0; index < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, index);
+            if (child is T found) yield return found;
+            foreach (var deeper in Find<T>(child)) yield return deeper;
+        }
+    }
+
+    [Fact]
     public void Resuming_by_hand_counts_as_recording_without_the_guest()
     {
         GuestStage.Run(stage =>
