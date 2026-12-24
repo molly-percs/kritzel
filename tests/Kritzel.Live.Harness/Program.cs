@@ -22,6 +22,7 @@ using Kritzel.Core.Sessions;
 // kritzel.exe in the app.
 if (SpeechWorker.Run(args) is { } code) return code;
 Console.OutputEncoding = System.Text.Encoding.UTF8;
+if (args is ["private-talk", ..]) return await PrivateTalkCheck.RunAsync(args);
 
 using var http = new HttpClient();
 var models = new ModelManager(args[1], http);
