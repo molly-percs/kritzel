@@ -34,6 +34,11 @@ public sealed class AppSettingsStoreTests
         Assert.False(load.Settings.AutoRecord.Enabled);
         Assert.Equal("parakeet", load.Settings.Transcription.Engine);
         Assert.Equal("none", load.Settings.Summary.Backend);
+        Assert.False(load.Settings.PrivateTalk.Enabled);
+        Assert.Equal("none", load.Settings.PrivateTalk.Backend);
+        Assert.False(load.Settings.Guest.Enabled);
+        // Nothing leaves the computer for this one.
+        Assert.True(load.Settings.Transcription.TellVoicesApart);
         Assert.Equal("{ definitely not json", File.ReadAllText(configPath));
         Assert.Single(Directory.GetFiles(temporary.Path));
     }
@@ -151,6 +156,45 @@ public sealed class AppSettingsStoreTests
         store.Save(settings);
 
         Assert.Contains("from_a_newer_version", File.ReadAllText(configPath));
+    }
+
+    [Fact]
+    public void A_file_from_1_2_0_loads_with_everything_new_at_its_default_and_keeps_all_its_keys()
+    {
+        using var temporary = new TemporaryDirectory();
+        var configPath = Path.Combine(temporary.Path, "config.json");
+        const string before = """
+            { "recordings_dir": "D:\\Meetings", "keep_audio": true, "user_name": "Kim Muster", "on_stop": { "executable": "C:\\Tools\\sync.exe", "arguments": ["{session}"] },
+              "auto_record": { "silence_stop_minutes": 5 }, "transcription": { "engine": "assemblyai", "language": "de" },
+              "summary": { "backend": "claude-cli", "template": "Kurz.", "context_folders": ["D:\\Wissen"] },
+              "speaker_names": { "backend": "ollama" }, "dock": { "edge": "left", "sounds": true }, "from_somewhere_else": { "x": 1 } }
+            """;
+        File.WriteAllText(configPath, before);
+        var store = new AppSettingsStore(configPath, Documents);
+
+        var load = store.Load();
+
+        Assert.Empty(load.Problems);
+        var settings = load.Settings;
+        Assert.True(settings.Transcription.TellVoicesApart);
+        Assert.False(settings.Dock.RememberButton);
+        Assert.False(settings.Summary.MeetingTypes);
+        Assert.False(settings.PrivateTalk.Enabled);
+        Assert.Equal("summary", settings.PrivateTalk.Backend);
+        Assert.False(settings.Guest.Enabled);
+        Assert.Null(settings.Guest.Name);
+
+        // Saved, the file says what it said before and nothing about what is new.
+        store.Save(settings);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(before), JsonNode.Parse(File.ReadAllText(configPath))), File.ReadAllText(configPath));
+
+        settings.PrivateTalk.Enabled = true;
+        settings.Transcription.TellVoicesApart = false;
+        store.Save(settings);
+        var reread = store.Load().Settings;
+        Assert.True(reread.PrivateTalk.Enabled);
+        Assert.False(reread.Transcription.TellVoicesApart);
+        Assert.Equal("assemblyai", reread.Transcription.Engine);
     }
 
     [Fact]

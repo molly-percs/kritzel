@@ -19,6 +19,14 @@ public sealed class AppSettingsTests
         Assert.True(settings.LiveTranscription.Enabled);
         // Nor does its transcript reach a language model until a service is picked.
         Assert.False(settings.Summary.IsOn);
+        // Voices are told apart on this computer. Everything else that came with 1.3.0 waits to be switched on.
+        Assert.True(settings.Transcription.TellVoicesApart);
+        Assert.False(settings.Dock.RememberButton);
+        Assert.False(settings.Summary.MeetingTypes);
+        Assert.False(settings.PrivateTalk.Enabled);
+        Assert.Equal("summary", settings.PrivateTalk.Backend);
+        Assert.False(settings.Guest.Enabled);
+        Assert.Null(settings.Guest.Name);
         // No folder is chosen for anybody: copies go nowhere until somebody picks one.
         Assert.Null(settings.Export.Folder);
         Assert.Null(settings.Export.SummaryFolder);

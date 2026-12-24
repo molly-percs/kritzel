@@ -6,6 +6,8 @@ public enum EgressPurpose
 {
     Summary,
     SpeakerNames,
+    /// <summary>Finding the private parts of a transcript, for which a model reads all of it.</summary>
+    PrivateTalk,
 }
 
 /// <summary>Where one pass may go: a backend preference and the Anthropic model somebody chose.</summary>
@@ -19,7 +21,8 @@ public sealed record EgressRoute(string Preference, string? AnthropicModel);
 /// The summary goes where <c>summary.backend</c> says, and nowhere when summaries
 /// are off or the backend is <c>none</c>, which it is until somebody picks one. Naming follows the summary unless
 /// <c>speaker_names.backend</c> names a backend of its own; with summaries off and
-/// no backend of its own, naming asks no model at all. So with
+/// no backend of its own, naming asks no model at all. Looking for private talk
+/// follows the same rule with <c>private_talk.backend</c>, once it is switched on. So with
 /// Ollama for the summary no pass sends a transcript elsewhere. Anything new that wants to show a model a transcript asks here.
 /// </remarks>
 public static class MeetingEgress
@@ -32,13 +35,16 @@ public static class MeetingEgress
             : null;
         if (purpose == EgressPurpose.Summary) return summaryRoute;
 
-        var names = settings.SpeakerNames;
-        if (!names.Enabled) return null;
-        if (names.Backend != "summary")
+        var (enabled, backend, model) = purpose switch
         {
-            return names.Backend == "none" ? null : new EgressRoute(names.Backend, names.Model ?? summary.Model);
-        }
-        return summaryRoute is null ? null : summaryRoute with { AnthropicModel = names.Model ?? summaryRoute.AnthropicModel };
+            EgressPurpose.SpeakerNames => (settings.SpeakerNames.Enabled, settings.SpeakerNames.Backend, settings.SpeakerNames.Model),
+            EgressPurpose.PrivateTalk => (settings.PrivateTalk.Enabled, settings.PrivateTalk.Backend, null),
+            // A pass nobody decided on goes nowhere.
+            _ => (false, "none", null),
+        };
+        if (!enabled || backend == "none") return null;
+        if (backend != "summary") return new EgressRoute(backend, model ?? summary.Model);
+        return summaryRoute is null ? null : summaryRoute with { AnthropicModel = model ?? summaryRoute.AnthropicModel };
     }
 }
 

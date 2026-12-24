@@ -30,6 +30,7 @@ public sealed class SettingsSchemaTests
         settings.Summary.OpenAiCompatible = true;
         settings.SpeakerNames.Model = "m";
         settings.UserName = "me";
+        settings.Guest.Name = "Notes";
         settings.Export.Folder = "C:\\Team";
         settings.Export.OneNoteSection = "Notebook › Section";
         settings.Export.SummaryFolder = @"C:\Team\Summaries";
@@ -53,6 +54,7 @@ public sealed class SettingsSchemaTests
         settings.Summary.OpenAiCompatible = true;
         settings.SpeakerNames.Model = "m";
         settings.UserName = "me";
+        settings.Guest.Name = "Notes";
         settings.Export.Folder = "C:\\Team";
         settings.Export.OneNoteSection = "Notebook › Section";
         settings.Export.SummaryFolder = @"C:\Team\Summaries";
@@ -104,7 +106,7 @@ public sealed class SettingsSchemaTests
         var german = Words(InterfaceLanguage.German);
         Assert.Equal(english.Keys, german.Keys);
         // The settings window is for people, not for every key in the file.
-        Assert.InRange(german.Count, 10, 26);
+        Assert.InRange(german.Count, 10, 27);
         foreach (var (path, (label, help)) in english.Concat(german))
         {
             Assert.False(string.IsNullOrWhiteSpace(label), path);

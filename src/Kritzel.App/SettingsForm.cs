@@ -34,7 +34,7 @@ internal enum SettingsPage
 /// changed, and everything shown is read back from the settings, the keys and
 /// the disk, never from what a control last said.
 /// </summary>
-internal sealed class SettingsForm
+internal sealed partial class SettingsForm
 {
     private readonly KritzelRuntime runtime;
     private readonly SettingsPage page;
@@ -63,9 +63,11 @@ internal sealed class SettingsForm
                 [
                     DetectedCalls(),
                     Switch("meeting_prompts.ask_after_meeting", settings => settings.MeetingPrompts.AskAfterMeeting, (settings, on) => settings.MeetingPrompts.AskAfterMeeting = on),
+                    Remember(),
+                    Guest(),
                     Switch("start_at_login", settings => settings.StartAtLogin, (settings, on) => settings.StartAtLogin = on),
                 ]);
-                Section(T("Transcription", "Transkription"), [Transcription(), CloudKey(), CloudLanguage(), Accelerator()]);
+                Section(T("Transcription", "Transkription"), [Transcription(), CloudKey(), CloudLanguage(), Accelerator(), Voices()]);
                 Section(T("Files", "Ablage"),
                 [
                     RecordingsFolder(),
@@ -84,8 +86,9 @@ internal sealed class SettingsForm
                 break;
             case SettingsPage.Notes:
                 Section(T("Summary", "Zusammenfassung"),
-                    [SummaryService(), ServiceState(), SummaryKey(), SummaryServer(), Model(), Listed("summary.language", "\uE774", settings => settings.Summary.IsOn), Background()]);
+                    [SummaryService(), ServiceState(), SummaryKey(), SummaryServer(), Model(), Listed("summary.language", "\uE774", settings => settings.Summary.IsOn), Background(), MeetingTypes()]);
                 Section(T("Names", "Namen"), [OwnName(), NamesFromOffice()]);
+                Section(T("Private talk", "Privates"), [PrivateTalk()]);
                 break;
         }
         runtime.SettingsChanged += OnChanged;
@@ -125,13 +128,15 @@ internal sealed class SettingsForm
 
     /// <summary>
     /// Rows on one card with hairlines between them. A row that does not apply
-    /// at the moment is hidden together with its hairline.
+    /// at the moment is hidden together with its hairline. A null is a row this
+    /// version does not have, and a section of nothing else is not there either.
     /// </summary>
-    private void Section(string title, IReadOnlyList<FrameworkElement> rows)
+    private void Section(string title, IReadOnlyList<FrameworkElement?> rows)
     {
+        if (rows.All(row => row is null)) return;
         var stack = new StackPanel();
         var lines = new List<(FrameworkElement Line, FrameworkElement Row)>();
-        foreach (var row in rows)
+        foreach (var row in rows.OfType<FrameworkElement>())
         {
             var line = new Border { Height = 1, Margin = new Thickness(16, 0, 0, 0) }.Brush(Border.BackgroundProperty, Brand.Divider);
             stack.Children.Add(line);

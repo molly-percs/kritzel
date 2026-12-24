@@ -52,6 +52,12 @@ public sealed class AppSettings
     [JsonPropertyName("speaker_names")]
     public SpeakerNameSettings SpeakerNames { get; set; } = new();
 
+    [JsonPropertyName("private_talk")]
+    public PrivateTalkSettings PrivateTalk { get; set; } = new();
+
+    [JsonPropertyName("guest")]
+    public GuestSettings Guest { get; set; } = new();
+
     [JsonPropertyName("start_at_login")]
     public bool StartAtLogin { get; set; } = true;
 
@@ -102,6 +108,10 @@ public sealed class AppSettings
         settings.Transcription.Engine = TranscriptionSettings.OnThisComputer;
         settings.Summary.Backend = "none";
         settings.SpeakerNames.Backend = "none";
+        // Told apart on this computer, voices are no reason for caution; a service that reads along is, and so is a guest in the call.
+        settings.PrivateTalk.Enabled = false;
+        settings.PrivateTalk.Backend = "none";
+        settings.Guest.Enabled = false;
         settings.LiveTranscription.Enabled = false;
         settings.OnStop = null;
         return settings;
@@ -224,6 +234,15 @@ public sealed class TranscriptionSettings
     [JsonPropertyName("language")]
     public string? Language { get; set; }
 
+    /// <summary>
+    /// Gives every voice its own label when the transcript is made on this
+    /// computer. On from the start, because nothing leaves the computer for it;
+    /// it does its work once its model is there. Cloud services tell voices
+    /// apart on their own terms.
+    /// </summary>
+    [JsonPropertyName("tell_voices_apart")]
+    public bool TellVoicesApart { get; set; } = true;
+
     [JsonPropertyName("openai")]
     public OpenAiTranscriptionSettings OpenAi { get; set; } = new();
 
@@ -283,6 +302,10 @@ public sealed class SummarySettings
 
     [JsonPropertyName("template")]
     public string? Template { get; set; }
+
+    /// <summary>Whether a client meeting, an interview and a weekly each get a structure of their own.</summary>
+    [JsonPropertyName("meeting_types")]
+    public bool MeetingTypes { get; set; }
 
     /// <summary>The Anthropic model, for the API and for the claude CLI once set.</summary>
     [JsonPropertyName("model")]
@@ -386,6 +409,39 @@ public sealed class SpeakerNameSettings
 }
 
 /// <summary>
+/// Takes small talk, private matters and gossip out of a transcript. Off until
+/// somebody asks for it: a model has to read the whole meeting to find them,
+/// and what it takes out is gone for good after midnight.
+/// </summary>
+public sealed class PrivateTalkSettings
+{
+    /// <summary>The same choice as for the names of the speakers.</summary>
+    public static IReadOnlyList<string> Backends => SpeakerNameSettings.Backends;
+
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// <c>summary</c> sends the transcript wherever summaries go, and nowhere when
+    /// they are off. A service of its own lets Ollama look for the private parts
+    /// while a cloud service, which then never sees them, writes the summary.
+    /// </summary>
+    [JsonPropertyName("backend")]
+    public string Backend { get; set; } = "summary";
+}
+
+/// <summary>A visible guest in the call, whose name tells the others that notes are being taken.</summary>
+public sealed class GuestSettings
+{
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; }
+
+    /// <summary>What the guest is called. Empty: the name kritzel makes from the user's own.</summary>
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
+}
+
+/// <summary>
 /// Where a finished transcript is filed besides its session folder. Both run
 /// once a meeting, after the transcript is written, and a failure in either is
 /// said and leaves the session as it is.
@@ -472,6 +528,10 @@ public sealed class DockSettings
     /// </summary>
     [JsonPropertyName("always_visible")]
     public bool AlwaysVisible { get; set; } = true;
+
+    /// <summary>A button on the bar that marks a moment while recording.</summary>
+    [JsonPropertyName("remember_button")]
+    public bool RememberButton { get; set; }
 
     /// <summary>
     /// The screen edge the bar is docked to: "right", "left" or "bottom". Set by

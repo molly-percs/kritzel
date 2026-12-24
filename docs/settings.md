@@ -25,6 +25,8 @@ it changes, and says so in the settings window if a line has a mistake.
 | `auto_record.max_duration_minutes` | `300` | Longest recording |
 | `auto_record.apps` | common call apps and browsers | Programs whose microphone use counts as a call, such as `"Zoom.exe"` |
 | `system_audio` | `"app"` | `"app"` records the call app alone, `"all"` everything Windows plays |
+| `guest.enabled` | `false` | A visible guest in the call shows the others that notes are being taken |
+| `guest.name` | made from your name | Another name for that guest |
 
 ## Transcription
 
@@ -35,6 +37,7 @@ it changes, and says so in the settings window if a line has a mistake.
 | `transcription.assemblyai.speech_model` | empty | A model of AssemblyAI other than its default |
 | `transcription.openai.model` | `"gpt-4o-transcribe-diarize"` | The model of OpenAI |
 | `live_transcription.enabled` | `true` | Transcribe while the call runs |
+| `transcription.tell_voices_apart` | `true` | Give everybody on the call their own label. For transcripts made on this computer, once the model for it is there |
 
 ## Summary and names
 
@@ -42,6 +45,7 @@ it changes, and says so in the settings window if a line has a mistake.
 |---|---|---|
 | `summary.effort` | `"medium"` | How hard Claude thinks: `low`, `medium`, `high`, `xhigh` or `max` |
 | `summary.template` | built in | Your own instructions for the summary, as text |
+| `summary.meeting_types` | `false` | A structure of its own for client meetings, interviews and weeklies |
 | `summary.context_files` | none | Single files with background knowledge, besides the folder |
 | `summary.ollama_base_url` | `"http://127.0.0.1:11434"` | Where Ollama runs |
 | `speaker_names.enabled` | `true` | Put names in place of "them A" and "them B" |
@@ -49,6 +53,8 @@ it changes, and says so in the settings window if a line has a mistake.
 | `speaker_names.model` | empty | A model for this step alone |
 | `speaker_names.teams_captions` | `true` | Read who speaks from the live captions in Teams |
 | `meeting_prompts.outlook_attendees` | `true` | Read the invited people from Outlook |
+| `private_talk.enabled` | `false` | Take small talk, private matters and gossip out of the transcript |
+| `private_talk.backend` | `"summary"` | The service that looks for them and reads the whole transcript to do so. `"summary"` is the one that writes the summary, `"ollama"` keeps this step with Ollama, `"none"` asks nobody |
 
 ## Bar and windows
 
@@ -56,6 +62,7 @@ it changes, and says so in the settings window if a line has a mistake.
 |---|---|---|
 | `dock.hide_from_screen_share` | `true` | Keep the bar out of shared screens and screenshots |
 | `dock.sound_start`, `dock.sound_stop`, `dock.sound_done` | `true` | Single sounds, while sounds are on |
+| `dock.remember_button` | `false` | A button on the bar that marks a moment while recording |
 | `tray_icon` | `true` | Icon by the clock |
 | `taskbar_icon` | `true` | Icon in the taskbar |
 

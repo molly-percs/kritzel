@@ -45,6 +45,43 @@ public sealed class EgressTests
     }
 
     [Fact]
+    public void Private_talk_is_shown_to_nobody_while_it_is_off_or_nobody_writes_summaries()
+    {
+        var settings = Settings(backend: "claude-cli");
+        Assert.Null(MeetingEgress.Route(EgressPurpose.PrivateTalk, settings));
+
+        settings.PrivateTalk.Enabled = true;
+        settings.PrivateTalk.Backend = "none";
+        Assert.Null(MeetingEgress.Route(EgressPurpose.PrivateTalk, settings));
+
+        settings.PrivateTalk.Backend = "summary";
+        settings.Summary.Backend = "none";
+        Assert.Null(MeetingEgress.Route(EgressPurpose.PrivateTalk, settings));
+        settings.Summary.Backend = "claude-cli";
+        settings.Summary.Enabled = false;
+        Assert.Null(MeetingEgress.Route(EgressPurpose.PrivateTalk, settings));
+    }
+
+    [Fact]
+    public void Private_talk_follows_the_summary_or_a_backend_of_its_own()
+    {
+        var settings = Settings(backend: "claude-cli");
+        settings.Summary.Model = "claude-opus-5-5";
+        settings.PrivateTalk.Enabled = true;
+        Assert.Equal(new EgressRoute("claude-cli", "claude-opus-5-5"), MeetingEgress.Route(EgressPurpose.PrivateTalk, settings));
+
+        // Ollama reads the private parts, the cloud service gets what is left.
+        settings.PrivateTalk.Backend = "ollama";
+        Assert.Equal("ollama", MeetingEgress.Route(EgressPurpose.PrivateTalk, settings)!.Preference);
+        Assert.Equal("claude-cli", MeetingEgress.Route(EgressPurpose.Summary, settings)!.Preference);
+        settings.Summary.Enabled = false;
+        Assert.Equal("ollama", MeetingEgress.Route(EgressPurpose.PrivateTalk, settings)!.Preference);
+        // What names are allowed says nothing about private talk.
+        settings.SpeakerNames.Enabled = false;
+        Assert.Equal("ollama", MeetingEgress.Route(EgressPurpose.PrivateTalk, settings)!.Preference);
+    }
+
+    [Fact]
     public void A_misspelt_backend_allows_nothing_rather_than_everything()
     {
         Assert.Empty(LanguageModelChain.Allowed("olama", _ => true));
