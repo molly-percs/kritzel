@@ -3,6 +3,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Kritzel.App.Guest;
 using Kritzel.App.Speech;
 using Velopack;
 using static Kritzel.Core.Localization.Localized;
@@ -18,6 +19,7 @@ public partial class App : System.Windows.Application
     private static StatusWindow? status;
     private static TrayIconService? tray;
     private static DockController? dock;
+    private static GuestCoordinator? guest;
     private static RecordingsWindow? recordings;
     private static SettingsWindow? settings;
     private static SetupWindow? setup;
@@ -104,7 +106,8 @@ public partial class App : System.Windows.Application
         status = new StatusWindow(runtime);
         MainWindow = status;
         tray = new TrayIconService(runtime, status);
-        dock = new DockController(runtime);
+        guest = GuestFor(runtime);
+        dock = new DockController(runtime, guest);
         ListenForDoorbell();
 
         // Started at sign-in, kritzel stays out of the way when its tray icon is
@@ -117,6 +120,17 @@ public partial class App : System.Windows.Application
         _ = runtime.StartAsync();
         updates = new UpdateService(runtime);
         updates.Start();
+    }
+
+    /// <summary>What brings the visible guest in, once somebody has switched it on and presses its button.</summary>
+    private static GuestCoordinator GuestFor(KritzelRuntime runtime)
+    {
+        var coordinator = new GuestCoordinator(runtime.RecordingForGuest(), () => runtime.Settings, runtime.DataDirectory, runtime.PlaceOfMeetingAsync);
+        coordinator.Failed += (_, exception) => runtime.Notify(
+            T("The recording did not follow the guest", "Die Aufnahme ist dem Gast nicht gefolgt"), exception.Message, NotificationKind.Error);
+        // What a crash left of a guest's browser; there is nothing to do where no guest ever was.
+        _ = Task.Run(() => GuestProfile.ClearLeftovers(runtime.DataDirectory));
+        return coordinator;
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -272,6 +286,8 @@ public partial class App : System.Windows.Application
         tray = null;
         dock?.Dispose();
         dock = null;
+        guest?.Dispose();
+        guest = null;
         if (runtime is { } current)
         {
             runtime = null;
@@ -292,6 +308,8 @@ public partial class App : System.Windows.Application
         // Here, on the thread that owns its windows, not in the teardown below.
         dock?.Dispose();
         dock = null;
+        guest?.Dispose();
+        guest = null;
         if (runtime is not null) Task.Run(TearDownAsync).Wait(TimeSpan.FromSeconds(10));
         updates?.ApplyOnExit();
         updates?.Dispose();

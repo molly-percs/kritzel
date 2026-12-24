@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using Kritzel.App.Guest;
 using Kritzel.Core.Calendar;
 using Kritzel.Core.Configuration;
 using Kritzel.Core.Dock;
@@ -156,6 +157,10 @@ internal sealed class DockController : IDisposable
     private readonly Lock marksFile = new();
     /// <summary>Whether the recording's pill has the remember button now, to build it again when the switch is flipped during a call.</summary>
     private bool remembers;
+    private readonly GuestCoordinator? guest;
+    /// <summary>The words of the guest's button as built, or null while the pill has none.</summary>
+    private string? guestButton;
+    private GuestHold guestHold;
     private RecordingState state = RecordingState.Ready;
     private string doneMessage = "";
     /// <summary>The session whose transcript was finished last, until the check that says so comes.</summary>
@@ -180,11 +185,11 @@ internal sealed class DockController : IDisposable
     private ProgressTrack? foldedTrack;
     private ProgressTrack? openTrack;
 
-    public DockController(KritzelRuntime runtime) : this(ActionsFor(runtime), new SideDock())
+    public DockController(KritzelRuntime runtime, GuestCoordinator? guest = null) : this(ActionsFor(runtime), new SideDock(), guest: guest)
     {
         this.runtime = runtime;
         state = runtime.State;
-        model.SetRecording(state.IsRecording, state.IsPaused);
+        model.SetRecording(state.IsRecording, state.IsPaused, state.Pause == PauseReason.Guest);
         runtime.RecordingAsked += OnRecordingAsked;
         runtime.RecordingAskWithdrawn += OnAskWithdrawn;
         runtime.StateChanged += OnStateChanged;
@@ -196,9 +201,11 @@ internal sealed class DockController : IDisposable
         Render();
     }
 
-    internal DockController(Actions actions, SideDock dock, DockTimes? times = null)
+    internal DockController(Actions actions, SideDock dock, DockTimes? times = null, GuestCoordinator? guest = null)
     {
         this.actions = actions;
+        this.guest = guest;
+        if (guest is not null) guest.Changed += OnGuestChanged;
         Dock = dock;
         dispatcher = dock.Dispatcher;
         model = new DockModel(times) { AlwaysVisible = actions.Settings().Dock.AlwaysVisible };
@@ -300,7 +307,26 @@ internal sealed class DockController : IDisposable
         Dock.Edge = DockGeometry.Parse(settings.Edge);
         Dock.Position = settings.VerticalPosition;
         model.AlwaysVisible = settings.AlwaysVisible;
-        Render(rebuild: shown.Mode == DockMode.Recording && remembers != settings.RememberButton);
+        Render(rebuild: (shown.Mode == DockMode.Recording && remembers != settings.RememberButton) || GuestButtonChanged);
+    }
+
+    // MARK: the visible guest
+
+    /// <summary>What the guest's button says, or null while there is none: switched off, or nothing to bring a guest into.</summary>
+    private string? GuestButton => guest is { IsOffered: true } offered ? offered.ButtonText : null;
+
+    private bool GuestButtonChanged => shown.Mode is DockMode.Recording or DockMode.Paused or DockMode.GuestWait && guestButton != GuestButton;
+
+    /// <summary>The guest came, went, or its window did.</summary>
+    private void OnGuestChanged(object? sender, EventArgs e)
+    {
+        if (disposed) return;
+        // The wait's end is told by the recording itself, a moment later.
+        var hold = guest!.Hold;
+        var other = hold != GuestHold.None && hold != guestHold;
+        guestHold = hold;
+        if (other) model.AnnounceWait(hold == GuestHold.Lost);
+        Render(rebuild: (other && shown.Mode == DockMode.GuestWait) || GuestButtonChanged);
     }
 
     /// <summary>A call began: "Start notes?", Yes or No, for 4 seconds.</summary>
@@ -357,8 +383,10 @@ internal sealed class DockController : IDisposable
         var started = next.IsRecording && !state.IsRecording;
         var stopped = !next.IsRecording && state.IsRecording;
         if (!next.IsRecording || next.IsPaused) SettleMark();
+        var waits = next.Pause == PauseReason.Guest && state.Pause != PauseReason.Guest;
         state = next;
-        model.SetRecording(next.IsRecording, next.IsPaused);
+        model.SetRecording(next.IsRecording, next.IsPaused, next.Pause == PauseReason.Guest);
+        if (waits) model.AnnounceWait(guest?.Hold == GuestHold.Lost);
         if (started)
         {
             signBars.Reset();
@@ -721,7 +749,7 @@ internal sealed class DockController : IDisposable
         // Only a pointer may hold these open, and the watchdog folds them once
         // it has gone; an announced recording is open by itself until its time is up.
         Dock.HoverOnly = view.Mode is DockMode.Idle or DockMode.Paused or DockMode.Processing
-            || (view.Mode == DockMode.Recording && !model.Announcing);
+            || (view.Mode is DockMode.Recording or DockMode.GuestWait && !model.Announcing);
         Dock.Expand(view.Expanded);
         Dock.Present(view.Visible);
         Dock.Countdown = view.Mode is DockMode.CallQuestion or DockMode.KeepQuestion or DockMode.Marked ? model.TimeLeft : null;
@@ -804,8 +832,24 @@ internal sealed class DockController : IDisposable
                 remembers = !paused && actions.Settings().Dock.RememberButton;
                 var pause = IconButton(paused ? "" : "", paused ? T("Resume", "Fortsetzen") : T("Pause", "Pause"), () => _ = Task.Run(actions.TogglePause));
                 var stop = IconButton("", T("Stop", "Stopp"), () => _ = Task.Run(actions.Stop), accent: true);
+                List<Button> round = [pause];
+                if (remembers) round.Add(IconButton("", T("Remember this", "Merken"), Remember));
+                guestButton = GuestButton;
+                if (guestButton is not null) round.Add(IconButton(GuestGlyph, guestButton, () => guest!.BringIn()));
                 // Stop stays last, where people know it to be.
-                open = remembers ? Pill(wordBars, pause, IconButton("", T("Remember this", "Merken"), Remember), stop) : Pill(wordBars, pause, stop);
+                round.Add(stop);
+                open = Pill(wordBars, [.. round]);
+                break;
+            case DockMode.GuestWait:
+                signBars.Paused = true;
+                sign = signBars;
+                guestButton = GuestButton;
+                var guestRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+                if (guestButton is not null) guestRow.Children.Add(IconButton(GuestGlyph, guestButton, () => guest!.BringIn()));
+                guestRow.Children.Add(IconButton("", T("Stop", "Stopp"), () => _ = Task.Run(actions.Stop), accent: true));
+                if (guestRow.Children.Count > 1) ((FrameworkElement)guestRow.Children[1]).Margin = new Thickness(6, 0, 0, 0);
+                words = Panel(Glyph("", Brand.Paused, 13), GuestCoordinator.Describe(guest?.Hold ?? GuestHold.Waiting) ?? GuestCoordinator.Describe(GuestHold.Waiting)!, null, false,
+                    Buttons(Small(GuestCoordinator.WithoutGuestText, () => guest?.RecordWithoutGuest())), guestRow);
                 break;
             case DockMode.Marked when mark is { } marked:
                 sign = Glyph("", Brand.Text, 13);
@@ -882,7 +926,7 @@ internal sealed class DockController : IDisposable
         Dock.KeyboardOnClick = shown.Mode is DockMode.CallQuestion or DockMode.KeepQuestion or DockMode.Notice or DockMode.Marked;
         // The quiet strip's, the recording's and the progress pill's buttons end the
         // visit: the bar folds under the click and waits for the pointer to leave.
-        Dock.FoldOnClick = shown.Mode is DockMode.Idle or DockMode.Recording or DockMode.Paused or DockMode.Processing;
+        Dock.FoldOnClick = shown.Mode is DockMode.Idle or DockMode.Recording or DockMode.Paused or DockMode.GuestWait or DockMode.Processing;
         Dock.SignIsButton = shown.Mode == DockMode.Done;
         // A bar on its way out keeps its width, shape and line: the quiet strip
         // should slide away as the thin strip it was, without first growing to
@@ -907,7 +951,10 @@ internal sealed class DockController : IDisposable
     /// of the way toward white, which reads as the same purple and stands out.
     /// </remarks>
     private Color? CallOutline() =>
-        shown.Mode is DockMode.Recording or DockMode.Paused && state.Trigger == SessionTrigger.MicrophoneActivity ? CallPurple : null;
+        shown.Mode is DockMode.Recording or DockMode.Paused or DockMode.GuestWait && state.Trigger == SessionTrigger.MicrophoneActivity ? CallPurple : null;
+
+    /// <summary>A person with a plus.</summary>
+    private const string GuestGlyph = "";
 
     internal static readonly Color CallPurple = Color.FromRgb(
         (byte)(Brand.Plum.R + (255 - Brand.Plum.R) / 3),
@@ -1349,6 +1396,7 @@ internal sealed class DockController : IDisposable
             current.TeamsCaptionsHintRequested -= OnCaptionsHint;
             current.SettingsChanged -= OnSettingsChanged;
         }
+        if (guest is not null) guest.Changed -= OnGuestChanged;
         // Withdrawn rather than answered: a meeting whose question was still
         // open when kritzel quit is kept, and processed at the next launch.
         if (call is { } asked) asked.Settled = true;

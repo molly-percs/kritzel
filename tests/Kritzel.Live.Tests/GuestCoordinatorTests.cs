@@ -271,7 +271,7 @@ public sealed class GuestCoordinatorTests
         finally { Directory.Delete(data, true); }
     }
 
-    private sealed class NoCapture : IAudioCapture
+    internal sealed class NoCapture : IAudioCapture
     {
         public Task StartAsync(SessionHandle session, string? processFamily, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<CaptureStopResult> StopAsync(CancellationToken cancellationToken) => Task.FromResult(new CaptureStopResult(0, 0));

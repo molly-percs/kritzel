@@ -385,6 +385,44 @@ public sealed class DockModelTests
         model.SetRecording(false, false);
         Assert.Equal(DockMode.KeepQuestion, model.View.Mode);
     }
+
+    [Fact]
+    public void A_wait_for_the_guest_is_no_pause_by_hand_and_opens_to_say_so()
+    {
+        var model = new DockModel();
+        model.SetRecording(true, false);
+        model.Announce();
+        model.SetRecording(true, true);
+        Assert.Equal(new DockView(DockMode.Paused, 0, false), model.View);
+        model.AnnounceWait(lost: true);
+        Assert.False(model.View.Expanded);
+
+        model.SetRecording(true, true, waitsForGuest: true);
+        Assert.Equal(new DockView(DockMode.GuestWait, 0, false), model.View);
+        model.AnnounceWait(lost: false);
+        Assert.True(model.View.Expanded);
+        Assert.True(model.Announcing);
+        model.Advance(TimeSpan.FromSeconds(3.1));
+        Assert.False(model.View.Expanded);
+
+        // Losing it comes unasked, and stands as long as a warning.
+        model.AnnounceWait(lost: true);
+        model.Advance(TimeSpan.FromSeconds(7.9));
+        Assert.True(model.View.Expanded);
+        model.Advance(TimeSpan.FromSeconds(0.2));
+        Assert.False(model.View.Expanded);
+        model.Held = true;
+        Assert.True(model.View.Expanded);
+        model.Held = false;
+
+        // Back in the call, the bar folds to its meter with nothing left to announce.
+        model.AnnounceWait(lost: true);
+        model.SetRecording(true, false);
+        Assert.Equal(new DockView(DockMode.Recording, 0, false), model.View);
+        // Without a recording there is nothing that waits.
+        model.SetRecording(false, true, waitsForGuest: true);
+        Assert.Equal(DockMode.Hidden, model.View.Mode);
+    }
 }
 
 public sealed class LevelEnvelopeTests

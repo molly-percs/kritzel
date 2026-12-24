@@ -10,6 +10,8 @@ public enum DockMode
     Paused,
     /// <summary>A moment of the running recording was just marked: its time and a field for a keyword.</summary>
     Marked,
+    /// <summary>The recording waits for the visible guest: why it is paused, and the way on without the guest.</summary>
+    GuestWait,
     /// <summary>"Keep this meeting?" after a recording ended.</summary>
     KeepQuestion,
     /// <summary>"Start notes?" when a call began.</summary>
@@ -106,6 +108,7 @@ public sealed class DockModel
     private TimeSpan announced;
     private bool recording;
     private bool paused;
+    private bool waiting;
     private bool processing;
     private long nextId = 1;
 
@@ -145,7 +148,7 @@ public sealed class DockModel
             {
                 DockMode.Hidden => false,
                 DockMode.KeepQuestion or DockMode.CallQuestion or DockMode.Notice or DockMode.Done or DockMode.Marked => true,
-                DockMode.Recording => Held || announced > TimeSpan.Zero,
+                DockMode.Recording or DockMode.GuestWait => Held || announced > TimeSpan.Zero,
                 // The quiet strip, a pause and the progress bar open for a pointer at
                 // them and for nothing else: nothing of their own keeps them open.
                 DockMode.Idle or DockMode.Paused or DockMode.Processing => Held,
@@ -167,7 +170,7 @@ public sealed class DockModel
 
     private DockMode Mode =>
         notice is not null ? DockMode.Notice
-        : recording ? (paused ? DockMode.Paused : mark is not null ? DockMode.Marked : DockMode.Recording)
+        : recording ? (waiting ? DockMode.GuestWait : paused ? DockMode.Paused : mark is not null ? DockMode.Marked : DockMode.Recording)
         : call is not null ? DockMode.CallQuestion
         : keeps.Count > 0 ? DockMode.KeepQuestion
         : processing ? DockMode.Processing
@@ -200,9 +203,13 @@ public sealed class DockModel
 
     public bool EndKeep(long id) => keeps.RemoveAll(clock => clock.Id == id) > 0;
 
-    public void SetRecording(bool isRecording, bool isPaused)
+    /// <param name="waitsForGuest">The pause is the visible guest's, not the person's.</param>
+    public void SetRecording(bool isRecording, bool isPaused, bool waitsForGuest = false)
     {
-        if (!isRecording) announced = TimeSpan.Zero;
+        var waits = isRecording && isPaused && waitsForGuest;
+        // What was announced is over either way: the start of the recording, or the wait.
+        if (!isRecording || waits != waiting) announced = TimeSpan.Zero;
+        waiting = waits;
         if (!isRecording || isPaused) mark = null;
         recording = isRecording;
         paused = isRecording && isPaused;
@@ -214,8 +221,17 @@ public sealed class DockModel
     /// </summary>
     public void Announce() => announced = times.Announce;
 
+    /// <summary>
+    /// The recording stopped for the guest, and the bar opens to say so. Losing the
+    /// guest comes unasked, in the middle of a call, and gets a warning's time.
+    /// </summary>
+    public void AnnounceWait(bool lost)
+    {
+        if (waiting) announced = lost ? times.Notice : times.Announce;
+    }
+
     /// <summary>Whether a recording is still announcing itself, and so open whether or not anybody points at it.</summary>
-    public bool Announcing => recording && !paused && announced > TimeSpan.Zero;
+    public bool Announcing => recording && (!paused || waiting) && announced > TimeSpan.Zero;
 
     /// <summary>
     /// Ends the announcement early: somebody clicked one of its buttons, so they
@@ -302,7 +318,7 @@ public sealed class DockModel
         if (Held) return ranOut;
         switch (mode)
         {
-            case DockMode.Recording when announced > TimeSpan.Zero:
+            case DockMode.Recording or DockMode.GuestWait when announced > TimeSpan.Zero:
                 announced -= elapsed;
                 if (announced < TimeSpan.Zero) announced = TimeSpan.Zero;
                 break;
