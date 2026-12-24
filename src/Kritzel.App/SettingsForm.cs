@@ -84,7 +84,7 @@ internal sealed class SettingsForm
                 break;
             case SettingsPage.Notes:
                 Section(T("Summary", "Zusammenfassung"),
-                    [SummaryService(), ServiceState(), SummaryKey(), SummaryServer(), Model(), Listed("summary.language", "\uE774", SummariesOn), Background()]);
+                    [SummaryService(), ServiceState(), SummaryKey(), SummaryServer(), Model(), Listed("summary.language", "\uE774", settings => settings.Summary.IsOn), Background()]);
                 Section(T("Names", "Namen"), [OwnName(), NamesFromOffice()]);
                 break;
         }
@@ -120,8 +120,6 @@ internal sealed class SettingsForm
         if (refreshing) return;
         if (!Ui.TryUpdate(Owner, () => runtime.Update(change))) Refresh();
     }
-
-    private static bool SummariesOn(AppSettings settings) => settings.Summary.Enabled && settings.Summary.Backend != "none";
 
     // MARK: building blocks
 
@@ -539,21 +537,21 @@ internal sealed class SettingsForm
 
     // MARK: summary
 
-    private enum Writer { Automatic, ClaudeCode, Codex, Anthropic, OpenAi, OwnServer, Ollama, None }
+    private enum Writer { None, Automatic, ClaudeCode, Codex, Anthropic, OpenAi, OwnServer, Ollama }
 
     private Grid SummaryService()
     {
         var detail = Ui.Detail("");
         var row = Choice<Writer>("\uE8A5", SettingsSchema.Find("summary.backend")!.Label!, detail,
         [
-            (Writer.Automatic, T("Automatic (default)", "Automatisch (Standard)")),
+            (Writer.None, T("Off (default)", "Aus (Standard)")),
+            (Writer.Automatic, T("Automatic", "Automatisch")),
             (Writer.ClaudeCode, T("Claude, with a subscription", "Claude, mit Abo")),
             (Writer.Codex, T("ChatGPT, with a subscription", "ChatGPT, mit Abo")),
             (Writer.Anthropic, T("Claude, with an API key", "Claude, mit API-Schlüssel")),
             (Writer.OpenAi, T("OpenAI, with an API key", "OpenAI, mit API-Schlüssel")),
             (Writer.OwnServer, T("Own OpenAI-compatible server", "Eigener OpenAI-kompatibler Server")),
             (Writer.Ollama, T("Ollama, on this computer", "Ollama, auf diesem Rechner")),
-            (Writer.None, T("Off", "Aus")),
         ], settings => !settings.Summary.Enabled ? Writer.None : settings.Summary.Backend switch
         {
             "auto" => Writer.Automatic,
@@ -730,7 +728,7 @@ internal sealed class SettingsForm
         var path = SummaryOptions.ClaudeModel;
         refreshers.Add(() =>
         {
-            row.Visibility = SummariesOn(runtime.Settings) ? Visibility.Visible : Visibility.Collapsed;
+            row.Visibility = runtime.Settings.Summary.IsOn ? Visibility.Visible : Visibility.Collapsed;
             // A list that arrives while somebody looks through it would move the line under the pointer.
             if (row.Visibility != Visibility.Visible || combo.IsDropDownOpen) return;
             path = SummaryOptions.ModelPath(runtime.SummaryService());
@@ -757,7 +755,7 @@ internal sealed class SettingsForm
         var row = Ui.Row(toggle, Ui.Title(entry.Label!), detail, Ui.Button(T("Choose…", "Auswählen…"), Choose));
         refreshers.Add(() =>
         {
-            row.Visibility = SummariesOn(runtime.Settings) ? Visibility.Visible : Visibility.Collapsed;
+            row.Visibility = runtime.Settings.Summary.IsOn ? Visibility.Visible : Visibility.Collapsed;
             var folders = runtime.Settings.Summary.ContextFolders;
             toggle.IsChecked = folders.Count > 0;
             detail.Text = folders.Count == 0 ? entry.Help! : string.Join(Environment.NewLine, folders);
@@ -890,7 +888,7 @@ internal sealed class SettingsForm
         if (MicrophoneBlocked) left.Add(T("the microphone", "das Mikrofon"));
         if (settings.Transcription.Enabled && !runtime.TranscriptionPlan().Usable)
             left.Add(Provider(settings) is null ? T("the speech model", "das Sprachmodell") : T("the key for the transcription", "der Schlüssel für die Transkription"));
-        if (SummariesOn(settings) && runtime.LanguageModels.For(EgressPurpose.Summary).Count == 0)
+        if (settings.Summary.IsOn && runtime.LanguageModels.For(EgressPurpose.Summary).Count == 0)
             left.Add(T("a service for summaries", "ein Dienst für Zusammenfassungen"));
         return left;
     }

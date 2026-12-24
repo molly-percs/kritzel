@@ -258,7 +258,7 @@ public sealed class ProcessingCoordinator : IAsyncDisposable
         // switching them on is not a request to send every old meeting to a model.
         // Finish on the session is.
         var namesPending = current.SpeakerNames.Enabled && !Has(directory, "speakers.json") && !Has(directory, "speakers.failed") && !Has(directory, "speakers.off");
-        var summaryPending = current.Summary.Enabled && (!Has(directory, "summary.md") || Has(directory, "summary.stale"))
+        var summaryPending = current.Summary.IsOn && (!Has(directory, "summary.md") || Has(directory, "summary.stale"))
                              && !Has(directory, "summary.failed") && !Has(directory, "summary.off");
         return namesPending || summaryPending || !ReadLedger(directory).HookRan;
     }

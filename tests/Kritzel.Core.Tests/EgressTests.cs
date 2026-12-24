@@ -16,6 +16,13 @@ public sealed class EgressTests
     }
 
     [Fact]
+    public void Nothing_reaches_a_language_model_until_somebody_picks_a_service()
+    {
+        var fresh = AppSettings.CreateDefault("C:\\Docs");
+        Assert.All(Enum.GetValues<EgressPurpose>(), purpose => Assert.Null(MeetingEgress.Route(purpose, fresh)));
+    }
+
+    [Fact]
     public void Naming_follows_the_summary_to_ollama()
     {
         Assert.Equal("ollama", MeetingEgress.Route(EgressPurpose.SpeakerNames, Settings(backend: "ollama"))!.Preference);

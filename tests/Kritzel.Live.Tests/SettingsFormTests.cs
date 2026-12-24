@@ -58,16 +58,17 @@ public sealed class SettingsFormTests
     [Fact]
     public void The_summary_page_shows_only_what_the_chosen_service_needs() => On(SettingsPage.Notes, (runtime, form) =>
     {
+        Assert.False(runtime.Settings.Summary.IsOn);
         Pick(form, "Dienst", "Eigener OpenAI-kompatibler Server");
         Assert.True(runtime.Settings.Summary is { Enabled: true, Backend: "openai-api", UsesCompatibleOpenAi: true });
         Assert.Equal(2, Visible<TextBox>(form.View).Count());
         Pick(form, "Dienst", "OpenAI, mit API-Schlüssel");
         Assert.False(runtime.Settings.Summary.UsesCompatibleOpenAi);
         Assert.Single(Visible<TextBox>(form.View));
-        Pick(form, "Dienst", "Aus");
-        Assert.False(runtime.Settings.Summary.Enabled);
+        Pick(form, "Dienst", "Aus (Standard)");
+        Assert.False(runtime.Settings.Summary.IsOn);
         Assert.DoesNotContain(Visible<TextBlock>(form.View), text => text.Text is "Modell" or "Sprache der Zusammenfassung");
-        Pick(form, "Dienst", "Automatisch (Standard)");
+        Pick(form, "Dienst", "Automatisch");
         Assert.True(runtime.Settings.Summary is { Enabled: true, Backend: "auto" });
         Assert.Contains(Visible<TextBlock>(form.View), text => text.Text == "Modell");
     });

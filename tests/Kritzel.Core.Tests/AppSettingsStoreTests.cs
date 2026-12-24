@@ -80,7 +80,8 @@ public sealed class AppSettingsStoreTests
         Assert.Equal(2, load.Problems.Count);
         Assert.True(load.Settings.AutoRecord.Enabled);
         Assert.Equal(5, load.Settings.AutoRecord.StartDelaySeconds);
-        Assert.Equal("auto", load.Settings.Summary.Backend);
+        // A misspelt service means none, not whichever happens to be installed.
+        Assert.Equal("none", load.Settings.Summary.Backend);
     }
 
 
@@ -118,6 +119,23 @@ public sealed class AppSettingsStoreTests
         Assert.True(reread.KeepAudio);
         Assert.Equal(4, reread.AutoRecord.StartDelaySeconds);
         Assert.Equal(4, reread.AutoRecord.StopDelaySeconds);
+    }
+
+    [Theory]
+    [InlineData("claude-cli")]
+    [InlineData("auto")]
+    public void A_summary_service_somebody_picked_stays_picked(string backend)
+    {
+        using var temporary = new TemporaryDirectory();
+        var configPath = Path.Combine(temporary.Path, "config.json");
+        // As 1.0.0 wrote it, when summaries were on by default and only the service was in the file.
+        File.WriteAllText(configPath, $$"""{ "summary": { "backend": "{{backend}}" } }""");
+        var store = new AppSettingsStore(configPath, Documents);
+        var settings = store.Load().Settings;
+        Assert.True(settings.Summary.IsOn);
+
+        store.Save(settings);
+        Assert.Equal(backend, store.Load().Settings.Summary.Backend);
     }
 
     [Fact]

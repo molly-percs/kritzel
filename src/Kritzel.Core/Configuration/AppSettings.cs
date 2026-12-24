@@ -266,8 +266,17 @@ public sealed class SummarySettings
     [JsonPropertyName("enabled")]
     public bool Enabled { get; set; } = true;
 
+    /// <summary>
+    /// <c>none</c> until somebody picks a service. <c>auto</c> takes the first one
+    /// set up on the computer, and a Claude Code installed for other work is not a
+    /// yes to sending it meetings: <c>auto</c> is a choice like any other.
+    /// </summary>
     [JsonPropertyName("backend")]
-    public string Backend { get; set; } = "auto";
+    public string Backend { get; set; } = "none";
+
+    /// <summary>Whether meetings get a summary at all: switched on, and with a service to write it.</summary>
+    [JsonIgnore]
+    public bool IsOn => Enabled && Backend != "none";
 
     [JsonPropertyName("language")]
     public string? Language { get; set; }

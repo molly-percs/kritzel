@@ -17,7 +17,8 @@ public sealed class AppSettingsTests
         // Parakeet on this computer: a fresh install uploads nothing until a cloud engine is picked.
         Assert.Equal("parakeet", settings.Transcription.Engine);
         Assert.True(settings.LiveTranscription.Enabled);
-        Assert.True(settings.Summary.Enabled);
+        // Nor does its transcript reach a language model until a service is picked.
+        Assert.False(settings.Summary.IsOn);
         // No folder is chosen for anybody: copies go nowhere until somebody picks one.
         Assert.Null(settings.Export.Folder);
         Assert.Null(settings.Export.SummaryFolder);

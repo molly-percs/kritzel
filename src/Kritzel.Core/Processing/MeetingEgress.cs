@@ -17,7 +17,7 @@ public sealed record EgressRoute(string Preference, string? AnthropicModel);
 /// </summary>
 /// <remarks>
 /// The summary goes where <c>summary.backend</c> says, and nowhere when summaries
-/// are off or the backend is <c>none</c>. Naming follows the summary unless
+/// are off or the backend is <c>none</c>, which it is until somebody picks one. Naming follows the summary unless
 /// <c>speaker_names.backend</c> names a backend of its own; with summaries off and
 /// no backend of its own, naming asks no model at all. So with
 /// Ollama for the summary no pass sends a transcript elsewhere. Anything new that wants to show a model a transcript asks here.
@@ -27,7 +27,7 @@ public static class MeetingEgress
     public static EgressRoute? Route(EgressPurpose purpose, AppSettings settings)
     {
         var summary = settings.Summary;
-        var summaryRoute = summary.Enabled && summary.Backend != "none"
+        var summaryRoute = summary.IsOn
             ? new EgressRoute(summary.Backend, summary.Model)
             : null;
         if (purpose == EgressPurpose.Summary) return summaryRoute;

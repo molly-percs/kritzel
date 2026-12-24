@@ -258,7 +258,7 @@ internal sealed class RecordingsWindow : Window
             || item.Summary is ProcessingStep.Failed or ProcessingStep.Deferred or ProcessingStep.Stale
             || item.Transcript == ProcessingStep.Pending && item.HasAudio
             || item.Transcript == ProcessingStep.Done && (item.SpeakerNames == ProcessingStep.Pending && runtime.Settings.SpeakerNames.Enabled
-                || item.Summary == ProcessingStep.Pending && runtime.Settings.Summary.Enabled);
+                || item.Summary == ProcessingStep.Pending && runtime.Settings.Summary.IsOn);
         return !IsBusy(row) && canFinish;
     }
 
