@@ -143,6 +143,7 @@ internal sealed class StatusWindow : Window
         runtime.ProcessingStatusChanged += (_, status) => Dispatcher.InvokeAsync(() => ShowProcessing(status));
         runtime.ProcessingQueueChanged += (_, _) => Dispatcher.InvokeAsync(() => ShowQueue(Queue()));
         runtime.LiveLineReady += (_, line) => Dispatcher.InvokeAsync(() => AppendLive(line));
+        runtime.LiveTextRemoved += (_, _) => Dispatcher.InvokeAsync(() => LiveTextRemoved(runtime.State.IsRecording));
         // Without a tray icon this window is where people look for kritzel, so a
         // warning or error is repeated here besides the bar at the screen edge.
         runtime.NotificationRequested += (_, notice) => Dispatcher.InvokeAsync(() =>
@@ -394,10 +395,10 @@ internal sealed class StatusWindow : Window
         ShowQueue(queue);
         processingFade.Stop();
         processingLine.Visibility = Visibility.Visible;
-        working = status.Stage is "transcribing" or "speakers" or "summary" && status.Progress is not null ? status : null;
+        working = status.Stage is "transcribing" or "private" or "speakers" or "summary" && status.Progress is not null ? status : null;
         processingLine.Text = ProcessingText(status);
         processingLine.SetResourceReference(TextBlock.ForegroundProperty, status.Stage == "failed" ? Ui.Critical : Ui.Secondary);
-        if (status.Stage is "complete" or "deferred") processingFade.Start();
+        if (status.Stage is "complete" or "deferred" or "asked") processingFade.Start();
     }
 
     /// <summary>
@@ -444,9 +445,8 @@ internal sealed class StatusWindow : Window
         status.Stage switch
         {
             "queued" => T("Waiting to be processed", "Wartet auf Verarbeitung"),
-            "transcribing" or "speakers" or "summary" when status.Progress is { } progress =>
+            "transcribing" or "private" or "speakers" or "summary" when status.Progress is { } progress =>
                 status.Message + " " + Percent(progress.Fraction),
-            "transcribing" or "speakers" or "summary" => status.Message,
             "complete" => T("Ready to read in Recordings", "Fertig zum Lesen unter Aufnahmen"),
             "failed" => T("Processing failed: ", "Verarbeitung fehlgeschlagen: ") + status.Message,
             "deferred" => T("Waiting: ", "Wartet: ") + status.Message,
@@ -481,6 +481,15 @@ internal sealed class StatusWindow : Window
         }
         liveReveal.Visibility = Visibility.Visible;
         liveText.ScrollToEnd();
+    }
+
+    /// <summary>
+    /// The text of the last call may hold what was just taken out of its
+    /// transcript. While another call runs, the text is that one's already.
+    /// </summary>
+    internal void LiveTextRemoved(bool recording)
+    {
+        if (!recording) ClearLive();
     }
 
     private void ClearLive()

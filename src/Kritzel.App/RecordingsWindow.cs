@@ -20,7 +20,7 @@ namespace Kritzel.App;
 /// few things worth doing to one by hand: finish what gave up, transcribe again,
 /// put a name to a voice, listen, open, delete.
 /// </summary>
-internal sealed class RecordingsWindow : Window
+internal sealed partial class RecordingsWindow : Window
 {
     private readonly KritzelRuntime runtime;
     private readonly DataGrid grid = new()
@@ -171,8 +171,9 @@ internal sealed class RecordingsWindow : Window
         Grid.SetRow(tabs, 1);
         transcriptPanel.Children.Add(tabs);
 
+        BuildPrivateLine();
         var actions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
-        foreach (var button in new[] { finish, retranscribe, listen, folder, delete })
+        foreach (var button in new[] { finish, useAsItIs, retranscribe, listen, folder, delete })
         {
             ToolTipService.SetShowOnDisabled(button, true);
             button.Margin = new Thickness(0, 0, 8, 0);
@@ -191,6 +192,7 @@ internal sealed class RecordingsWindow : Window
         problem.Margin = new Thickness(0, 4, 0, 0);
         var statusPanel = new StackPanel();
         statusPanel.Children.Add(processingStatus);
+        statusPanel.Children.Add(privateLine);
         statusPanel.Children.Add(problem);
         Grid.SetRow(statusPanel, 1);
         detail.Children.Add(statusPanel);
@@ -238,6 +240,7 @@ internal sealed class RecordingsWindow : Window
     /// <summary>The rows of the meeting being processed read their percentage again, and so does the line over its transcript when it is the one chosen.</summary>
     internal void TickProgress()
     {
+        HidePrivateTalkAfterMidnight();
         if (grid.ItemsSource is null) return;
         foreach (var row in grid.ItemsSource.OfType<Row>().Where(row => row.IsMoving))
         {
@@ -257,7 +260,10 @@ internal sealed class RecordingsWindow : Window
     private bool CanFinish(Row row)
     {
         var item = row.Item;
-        var canFinish = item.Transcript is ProcessingStep.Failed or ProcessingStep.Deferred
+        // Only an answer can bring that one further.
+        if (item.PrivateTalk is { State: PrivateTalkState.Asked }) return false;
+        var canFinish = item.PrivateTalk is { State: PrivateTalkState.Open or PrivateTalkState.Unfinished or PrivateTalkState.SoundLeft }
+            || item.Transcript is ProcessingStep.Failed or ProcessingStep.Deferred
             || item.SpeakerNames is ProcessingStep.Failed or ProcessingStep.Deferred
             || item.Summary is ProcessingStep.Failed or ProcessingStep.Deferred or ProcessingStep.Stale
             || item.Transcript == ProcessingStep.Pending && item.HasAudio
@@ -328,6 +334,7 @@ internal sealed class RecordingsWindow : Window
         if (Selected is not { } row)
         {
             foreach (var button in new[] { finish, retranscribe, listen, folder, delete }) button.IsEnabled = false;
+            ShowPrivateTalk(null);
             title.Text = "";
             processingStatus.Text = "";
             problem.Visibility = Visibility.Collapsed;
@@ -356,6 +363,7 @@ internal sealed class RecordingsWindow : Window
         title.Text = item.Title;
         problem.Text = item.Problem ?? "";
         problem.Visibility = item.Problem is null ? Visibility.Collapsed : Visibility.Visible;
+        ShowPrivateTalk(row);
         processingStatus.Text = row.DetailText;
         if (!item.HasAudio && !recording) processingStatus.Text += "\n" + noAudio;
         if (selectedTranscriptSession != item.Directory)
@@ -391,6 +399,7 @@ internal sealed class RecordingsWindow : Window
         SetCopySources(null, null);
         title.Text = T($"{rows.Count} meetings selected", $"{rows.Count} Meetings ausgewählt");
         problem.Visibility = Visibility.Collapsed;
+        ShowPrivateTalk(null);
         const int named = 6;
         var lines = rows.Take(named).Select(row => $"{row.When}  {row.Item.Title}").ToList();
         if (rows.Count > named) lines.Add(T($"and {rows.Count - named} more", $"und {rows.Count - named} weitere"));
@@ -456,6 +465,7 @@ internal sealed class RecordingsWindow : Window
             };
         }
         menu.Items.Add(again);
+        AddRemovePrivateTalk(menu, single);
         menu.Items.Add(new Separator());
         Add(T("Delete", "Löschen"), rows.Any(row => !IsBusy(row)), DeleteSelected, T("Del", "Entf"));
         return menu;
@@ -599,7 +609,8 @@ internal sealed class RecordingsWindow : Window
         var summaryText = storedSummaryText
             ?? (item?.Summary == ProcessingStep.Off ? T("Summaries off", "Zusammenfassungen aus") : T("No summary yet", "Noch keine Zusammenfassung"));
         // One that is only written again belongs to this transcript, and needs no such line.
-        if (await ReadAsync(Path.Combine(directory, "summary.stale")) is { } stale && stale.Trim() != ProcessingCoordinator.RewriteReason)
+        if (await ReadAsync(Path.Combine(directory, "summary.stale")) is { } stale
+            && stale.Trim() is not (ProcessingCoordinator.RewriteReason or PrivateTalkService.BroughtBackReason))
             summaryText = T("Summary of the previous transcript\n\n", "Zusammenfassung des vorherigen Transkripts\n\n") + summaryText;
         if (version != transcriptShown) return;
         await ShowTypeAsync(directory, version);
@@ -951,7 +962,7 @@ internal sealed class RecordingsWindow : Window
 
         public ProcessingStep StateFor(TranscriptVersion version) => version.State != ProcessingStep.Done ? Status?.Stage switch
         {
-            "transcribing" when Status.IsBusy => ProcessingStep.Transcribing,
+            "transcribing" or "private" when Status.IsBusy => ProcessingStep.Transcribing,
             "queued" when Status.IsBusy => ProcessingStep.Pending,
             "deferred" => ProcessingStep.Deferred,
             "failed" => ProcessingStep.Failed,
@@ -965,11 +976,15 @@ internal sealed class RecordingsWindow : Window
             ProcessingStep.Done => T("done", "fertig") + (Item.Engine is { } engine ? $" ({engine})" : ""),
             ProcessingStep.Recording => T("recording", "Aufnahme läuft"),
             ProcessingStep.Off => T("off", "aus"),
-            _ => StepText(Status is { IsBusy: true, Stage: "transcribing" } ? ProcessingStep.Transcribing : Item.Transcript),
+            _ => StepText(Status is { IsBusy: true, Stage: "transcribing" or "private" } && Item.Transcript != ProcessingStep.Done ? ProcessingStep.Transcribing : Item.Transcript),
         };
+
+        /// <summary>Names and summary wait until it is known whether private talk may stay in the transcript.</summary>
+        private bool HeldBack(ProcessingStep step) => step == ProcessingStep.Pending && Item.PrivateTalk is { HoldsBack: true };
 
         public string NamesText => Status is { IsBusy: true, Stage: "speakers" } ? T("naming…", "benennt…") + Percent
             : Item.SpeakerCount > 0 ? $"{Item.NamedSpeakerCount}/{Item.SpeakerCount}"
+            : HeldBack(Item.SpeakerNames) ? Step(ProcessingStep.Deferred)
             : Item.Transcript == ProcessingStep.Done ? Step(Item.SpeakerNames) : "";
 
         /// <summary>
@@ -980,7 +995,8 @@ internal sealed class RecordingsWindow : Window
         public string SummaryText => Status is { IsBusy: true, Stage: "summary" } ? Status.Message + Percent
             : Waiting is not null && !TranscriptWaits ? QueuedText
             : Item.Summary == ProcessingStep.Pending && Item.Transcript is ProcessingStep.Pending or ProcessingStep.Transcribing
-                ? T("after transcription", "nach der Transkription") : Item.Summary switch
+                ? T("after transcription", "nach der Transkription")
+            : HeldBack(Item.Summary) ? Step(ProcessingStep.Deferred) : Item.Summary switch
         {
             ProcessingStep.Stale => T("out of date", "veraltet"),
             _ => Step(Item.Summary),

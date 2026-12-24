@@ -506,17 +506,8 @@ public sealed class KritzelRuntime : IAsyncDisposable
 
     // MARK: private talk
 
-    /// <summary>Whether there is a service to look for private talk, with the switch on or, for the switch itself, as if it were.</summary>
-    public bool CanLookForPrivateTalk(bool asIfOn = false)
-    {
-        var current = Settings;
-        if (asIfOn && !current.PrivateTalk.Enabled)
-        {
-            current = current.Clone();
-            current.PrivateTalk.Enabled = true;
-        }
-        return MeetingEgress.Route(EgressPurpose.PrivateTalk, current) is not null;
-    }
+    /// <summary>Whether something is switched on that looks for private talk.</summary>
+    public bool CanLookForPrivateTalk => MeetingEgress.Route(EgressPurpose.PrivateTalk, Settings) is not null;
 
     /// <summary>What was taken out of a meeting and can still be put back until midnight.</summary>
     public IReadOnlyList<RemovedTalk> RemovedPrivateTalk(string directory) => processing.RemovedPrivateTalk(directory);

@@ -106,6 +106,45 @@ public sealed class SettingsFormTests
         Assert.True(runtime.Settings.Summary.MeetingTypes);
     });
 
+    /// <summary>The row that has to be honest: it needs a model, and says where the meeting is read.</summary>
+    [Fact]
+    public void Removing_private_talk_can_be_switched_on_once_a_service_can_look_for_it() => On(SettingsPage.Notes, (runtime, form) =>
+    {
+        CheckBox Toggle() => Visible<CheckBox>(form.View).Single(box => System.Windows.Automation.AutomationProperties.GetName(box) == "Privates entfernen");
+        bool Says(string text) => Visible<TextBlock>(form.View).Any(block => block.Text == text);
+        Assert.False(Toggle().IsEnabled);
+        Assert.False(Toggle().IsChecked);
+        Assert.True(Says("Braucht ein Sprachmodell, wähle zuerst einen Dienst für die Zusammenfassung"));
+
+        const string elsewhere = "Smalltalk, Privates und Klatsch verschwinden aus dem Transkript. Dafür liest der Dienst alles mit";
+        const string here = "Smalltalk, Privates und Klatsch verschwinden aus dem Transkript, geprüft auf diesem Rechner";
+        Pick(form, "Dienst", "Automatisch");
+        Assert.True(Says(elsewhere));
+        Assert.True(Toggle().IsEnabled);
+        // A service alone switches nothing on.
+        Assert.False(runtime.Settings.PrivateTalk.Enabled);
+        Toggle().IsChecked = true;
+        Toggle().RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Assert.True(runtime.CanLookForPrivateTalk);
+
+        runtime.Update(settings => settings.Summary.Backend = "ollama");
+        Settle(form);
+        Assert.True(Says(here));
+        runtime.Update(settings => settings.Summary.OllamaBaseUrl = "https://ollama.example.com");
+        Settle(form);
+        Assert.True(Says(elsewhere));
+
+        // The service goes: it says so, and can still be switched off.
+        Pick(form, "Dienst", "Aus (Standard)");
+        Assert.True(Says("Braucht ein Sprachmodell, wähle zuerst einen Dienst für die Zusammenfassung"));
+        Assert.True(Toggle().IsEnabled);
+        Toggle().IsChecked = false;
+        Toggle().RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Assert.False(runtime.Settings.PrivateTalk.Enabled);
+        Settle(form);
+        Assert.False(Toggle().IsEnabled);
+    });
+
     private static void On(SettingsPage page, Action<KritzelRuntime, SettingsForm> test) => WindowThread.Run(() =>
     {
         using var german = Localized.Use(InterfaceLanguage.German);
