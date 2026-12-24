@@ -86,14 +86,15 @@ internal static class VoicesCheck
 
         public async Task PlayAsync(Meter meter)
         {
-            var sources = new List<(WaveFileReader From, WaveFileWriter To)>();
+            var sources = new List<(WaveFileReader From, WaveFileWriter To, FileStream File)>();
             foreach (var (path, name) in new[] { (microphone, "mic.wav"), (call, "system.wav") })
             {
                 if (!File.Exists(path)) continue;
                 var reader = new WaveFileReader(path);
-                sources.Add((reader, new WaveFileWriter(new FileStream(Path.Combine(folder, name), FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite), reader.WaveFormat)));
+                var file = new FileStream(Path.Combine(folder, name), FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite);
+                sources.Add((reader, new WaveFileWriter(file, reader.WaveFormat), file));
             }
-            foreach (var (_, to) in sources) to.Flush();
+            foreach (var (_, to, _) in sources) to.Flush();
             Clock.Start();
             CaptureStarted?.Invoke(this, EventArgs.Empty);
             using var measuring = new CancellationTokenSource();
@@ -103,7 +104,7 @@ internal static class VoicesCheck
             {
                 await Task.Delay(200);
                 open = false;
-                foreach (var (from, to) in sources)
+                foreach (var (from, to, _) in sources)
                 {
                     var until = Math.Min(from.Length, (long)(Clock.Elapsed.TotalSeconds * from.WaveFormat.SampleRate) * from.WaveFormat.BlockAlign);
                     var piece = new byte[until - from.Position];
@@ -116,7 +117,8 @@ internal static class VoicesCheck
             await measuring.CancelAsync();
             await measured;
             over = true;
-            foreach (var (from, to) in sources) { from.Dispose(); to.Dispose(); }
+            // The writer leaves a stream it was given open.
+            foreach (var (from, to, file) in sources) { from.Dispose(); to.Dispose(); file.Dispose(); }
         }
     }
 
