@@ -17,4 +17,8 @@
     <Compile Include="../../src/Kritzel.App/ModelManager.cs" Link="ModelManager.cs" />
     <Compile Include="../../src/Kritzel.App/CommandLineToolLocator.cs" Link="CommandLineToolLocator.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Beside the tests, because a published build no longer knows where its source lay. -->
+    <None Include="../private-talk/*.json" Link="private-talk/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

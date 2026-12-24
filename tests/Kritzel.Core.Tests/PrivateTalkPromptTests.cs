@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Kritzel.Core.Processing;
 
@@ -90,7 +89,7 @@ public sealed class PrivateTalkPromptTests
 
     public static TheoryData<string> Conversations => new(Directory.EnumerateFiles(Folder(), "*.json").Select(path => Path.GetFileName(path)));
 
-    private static string Folder([CallerFilePath] string here = "") => Path.Combine(Path.GetDirectoryName(here)!, "..", "private-talk");
+    private static string Folder() => Path.Combine(AppContext.BaseDirectory, "private-talk");
 
     private static (TranscriptSegment[] Lines, string[] Marks) Read(string name)
     {
