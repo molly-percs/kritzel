@@ -1,4 +1,5 @@
 using System.Globalization;
+using Kritzel.Core.Localization;
 
 namespace Kritzel.Core.Processing;
 
@@ -21,8 +22,10 @@ namespace Kritzel.Core.Processing;
 ///
 /// It names no language of its own. <c>SummaryService</c> adds summary.language
 /// after it, or the meeting's own language when that is empty, and a second
-/// language line here would argue with that one; the German labels are then
-/// the model's to translate for a meeting held in English.
+/// language line here would argue with that one; the labels are then the
+/// model's to translate for a meeting held in another language. There is one
+/// text for each language of the windows, because people read it there. Both ask
+/// for the same note, line by line, so a change to one belongs in the other.
 ///
 /// The note's title is the meeting's own: the transcript opens with "# " and
 /// the name Outlook or the person gave it, and a model left to itself renames
@@ -36,7 +39,26 @@ namespace Kritzel.Core.Processing;
 /// </remarks>
 public static class SummaryTemplate
 {
-    public const string Default = """
+    /// <summary>The one in the language kritzel's windows are in.</summary>
+    public static string Default => In(Localized.Current);
+
+    public static string In(InterfaceLanguage language) => language == InterfaceLanguage.German ? German : English;
+
+    public const string English = """
+        Write concise meeting minutes from the transcript in Markdown, the way a seasoned project team sends them: factual, dense, only the essentials.
+
+        **Meeting title | DD.MM.YYYY**
+        Calendar event per Outlook: scheduled HH:MM–HH:MM. Recording from HH:MM
+        **Key takeaway:** one to three sentences
+        **Key topics & decisions**
+        - **Topic:** content, decisions with status (decided, not officially decided, open)
+        **Next steps**
+        - Task – Owner – Deadline
+
+        Each of these parts is its own paragraph. Meeting title is the first line of the transcript verbatim; use a short title from the content only if that line is just a date like “2026.11.14-1844”. The date is the stated date of the recording. Include the calendar event line only if both the start and end times of the event are given; otherwise omit it. If the owner or deadline is missing, write “open”. Write headings only as bold lines, no # headings. No bullet point ends with a period. Omit empty sections. Do not add, reinterpret, or fill in anything; include only what was said. Copy names, numbers, and terms exactly. No introduction, no closing; start directly with the title line.
+        """;
+
+    public const string German = """
         Schreibe aus dem Transkript ein knappes Ergebnisprotokoll in Markdown, wie es ein eingespieltes Projektteam verschickt: sachlich, dicht, nur das Wesentliche.
 
         **Meetingtitel | TT.MM.JJJJ**

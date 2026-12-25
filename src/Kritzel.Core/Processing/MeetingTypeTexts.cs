@@ -1,3 +1,5 @@
+using Kritzel.Core.Localization;
+
 namespace Kritzel.Core.Processing;
 
 public enum TypeNameProblem
@@ -21,16 +23,28 @@ public static class MeetingTypeTexts
     /// <summary>Far more than anybody writes, and well under what is read from the folder.</summary>
     public const int LongestText = 40_000;
 
-    /// <summary>Goes before a text that does not say what is to be done with the transcript.</summary>
-    private const string Task = "Schreibe aus dem Transkript ein knappes Protokoll in Markdown, und zwar so:";
+    /// <summary>What the templates of one language have in common.</summary>
+    /// <param name="Task">Goes before a text that does not say what is to be done with the transcript.</param>
+    /// <param name="Mark">What a text with title lines of its own has in it.</param>
+    /// <param name="Beginnings">What kritzel's own texts begin with, whole and as shown: how the notes are written down is nothing anybody has to know.</param>
+    private sealed record Common(InterfaceLanguage Language, string Task, string Mark, string Title, string Rules, (string Whole, string Shown)[] Beginnings);
 
-    private static readonly string[] StandardParagraphs = Normal(SummaryTemplate.Default).Split("\n\n");
-    private static readonly string Title = string.Join('\n', StandardParagraphs[1].Split('\n').TakeWhile(line => !line.StartsWith("**Kernbotschaft", StringComparison.Ordinal)));
-    private static readonly string Rules = StandardParagraphs[^1];
+    private static readonly Common[] Languages =
+    [
+        In(InterfaceLanguage.English, "Write concise meeting notes from the transcript in Markdown, as follows:", "**Meeting title | "),
+        In(InterfaceLanguage.German, "Schreibe aus dem Transkript ein knappes Protokoll in Markdown, und zwar so:", "**Meetingtitel"),
+    ];
 
-    /// <summary>What kritzel's own texts begin with, whole and as shown: how the notes are written down is nothing anybody has to know.</summary>
-    private static readonly (string Whole, string Shown)[] Beginnings = [.. new[] { MeetingTypes.Standard, MeetingTypes.Client, MeetingTypes.Interview, MeetingTypes.Weekly }
-        .Select(id => Normal(MeetingTypes.BuiltIn(id)).Split("\n\n")[0]).Select(whole => (whole, whole.Replace(" in Markdown", "", StringComparison.Ordinal)))];
+    private static Common In(InterfaceLanguage language, string task, string mark) => new(language, task, mark,
+        MeetingTypes.TitleLines(language), Normal(SummaryTemplate.In(language)).Split("\n\n")[^1],
+        [.. new[] { MeetingTypes.Standard, MeetingTypes.Client, MeetingTypes.Interview, MeetingTypes.Weekly }
+            .Select(id => Normal(MeetingTypes.BuiltIn(id, language)).Split("\n\n")[0])
+            .Select(whole => (whole, whole.Replace(" in Markdown", "", StringComparison.Ordinal)))]);
+
+    /// <summary>The language of a text, as far as something of kritzel's own in it tells. How it begins counts first: that is what somebody sees.</summary>
+    private static Common? LanguageOf(string text) =>
+        Languages.FirstOrDefault(language => language.Beginnings.Any(beginning => text.StartsWith(beginning.Whole, StringComparison.Ordinal) || text.StartsWith(beginning.Shown, StringComparison.Ordinal)))
+        ?? Languages.FirstOrDefault(language => text.Contains(language.Rules, StringComparison.Ordinal));
 
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -43,35 +57,40 @@ public static class MeetingTypeTexts
     public static string Shown(string template)
     {
         var whole = Normal(template);
-        if (!whole.EndsWith("\n\n" + Rules, StringComparison.Ordinal)) return whole;
-        var text = whole[..^(Rules.Length + 2)];
-        if (text.StartsWith(Task + "\n\n", StringComparison.Ordinal)) text = text[(Task.Length + 2)..];
-        var at = ("\n" + text + "\n").IndexOf("\n" + Title + "\n", StringComparison.Ordinal);
-        if (at >= 0) text = (text[..at] + text[Math.Min(text.Length, at + Title.Length + 1)..]).Trim();
-        foreach (var (from, to) in Beginnings)
+        if (Languages.FirstOrDefault(language => whole.EndsWith("\n\n" + language.Rules, StringComparison.Ordinal)) is not { } common) return whole;
+        var text = whole[..^(common.Rules.Length + 2)];
+        if (text.StartsWith(common.Task + "\n\n", StringComparison.Ordinal)) text = text[(common.Task.Length + 2)..];
+        var at = ("\n" + text + "\n").IndexOf("\n" + common.Title + "\n", StringComparison.Ordinal);
+        if (at >= 0) text = (text[..at] + text[Math.Min(text.Length, at + common.Title.Length + 1)..]).Trim();
+        foreach (var (from, to) in common.Beginnings)
             if (text.StartsWith(from, StringComparison.Ordinal)) text = to + text[from.Length..];
         // Only what comes back by itself may be left out.
-        return Whole(text) == whole ? text : whole;
+        return Whole(text, whole) == whole ? text : whole;
     }
 
-    /// <summary>A template with whatever the text does not say itself: the task, the title lines and the rules.</summary>
-    public static string Whole(string text)
+    /// <summary>
+    /// A template with whatever the text does not say itself: the task, the title lines
+    /// and the rules. A whole one stays as it is.
+    /// </summary>
+    /// <param name="earlier">The template the text was made from. What is added stays in its language, whatever the windows are in by now.</param>
+    public static string Whole(string text, string? earlier = null)
     {
         text = Normal(text);
-        foreach (var (from, to) in Beginnings)
+        var common = LanguageOf(text) ?? LanguageOf(Normal(earlier ?? "")) ?? Languages.Single(language => language.Language == Localized.Current);
+        foreach (var (from, to) in common.Beginnings)
             if (text.StartsWith(to, StringComparison.Ordinal)) text = from + text[to.Length..];
-        if (!text.Contains("**Meetingtitel", StringComparison.Ordinal))
+        if (!Languages.Any(language => text.Contains(language.Mark, StringComparison.Ordinal)))
         {
             // Above the first heading, or below a text that has none.
             var heading = ("\n" + text).IndexOf("\n**", StringComparison.Ordinal);
-            text = heading < 0 ? $"{text}\n\n{Title}" : $"{text[..heading]}{Title}\n{text[heading..]}";
+            text = heading < 0 ? $"{text}\n\n{common.Title}" : $"{text[..heading]}{common.Title}\n{text[heading..]}";
         }
-        if (!text.Contains("transkript", StringComparison.OrdinalIgnoreCase) && !text.Contains("transcript", StringComparison.OrdinalIgnoreCase)) text = $"{Task}\n\n{text}";
-        return text.Contains(Rules, StringComparison.Ordinal) ? text : $"{text}\n\n{Rules}";
+        if (!text.Contains("transkript", StringComparison.OrdinalIgnoreCase) && !text.Contains("transcript", StringComparison.OrdinalIgnoreCase)) text = $"{common.Task}\n\n{text}";
+        return Languages.Any(language => text.Contains(language.Rules, StringComparison.Ordinal)) ? text : $"{text}\n\n{common.Rules}";
     }
 
-    /// <summary>Whether a type that comes with kritzel says something else by now.</summary>
-    public static bool IsChanged(MeetingType type) => MeetingTypes.IsBuiltIn(type.Id) && Normal(type.Template) != Normal(MeetingTypes.BuiltIn(type.Id));
+    /// <summary>Whether a type that comes with kritzel says something else by now than it does in either language.</summary>
+    public static bool IsChanged(MeetingType type) => MeetingTypes.IsBuiltIn(type.Id) && !MeetingTypes.IsBuiltInText(type.Id, type.Template);
 
     /// <summary>What keeps a name from being one for somebody's own type, or null. The name is that of a file.</summary>
     /// <param name="earlier">The name the type has now, which it may keep.</param>
@@ -84,7 +103,7 @@ public static class MeetingTypeTexts
         if (Reserved.Contains(name.Split('.')[0].TrimEnd())) return TypeNameProblem.Reserved;
         if (name.Equals(earlier, StringComparison.OrdinalIgnoreCase)) return null;
         // Also what one calls a built-in type in the other language, and a file that is no type at the moment.
-        return MeetingTypes.IsBuiltIn(name) || MeetingTypes.IsBuiltInName(name) || File.Exists(PathOf(folder, name)) ? TypeNameProblem.Taken : null;
+        return MeetingTypes.IsBuiltIn(name) || MeetingTypes.IsBuiltInName(name) || HasFile(folder, name) ? TypeNameProblem.Taken : null;
     }
 
     /// <summary>
@@ -118,6 +137,14 @@ public static class MeetingTypeTexts
 
     /// <summary>Whether two texts of a template are the same but for how their lines end.</summary>
     public static bool Same(string one, string other) => Normal(one) == Normal(other);
+
+    /// <summary>Whether a type still says the same. What kritzel says by itself is the same in either language.</summary>
+    public static bool Same(MeetingType one, MeetingType other) =>
+        Same(one.Template, other.Template) || MeetingTypes.IsBuiltIn(one.Id) && one.Id == other.Id && !IsChanged(one) && !IsChanged(other);
+
+    private static bool HasFile(string folder, string name) =>
+        File.Exists(PathOf(folder, name)) || (Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*.md")
+            .Any(path => Path.GetFileNameWithoutExtension(path).Equals(name, StringComparison.OrdinalIgnoreCase)));
 
     private static string PathOf(string folder, string name) => Path.Combine(folder, name + ".md");
 

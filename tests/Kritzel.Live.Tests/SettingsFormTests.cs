@@ -5,6 +5,7 @@ using System.Windows.Media;
 using Kritzel.App;
 using Kritzel.Core.Configuration;
 using Kritzel.Core.Localization;
+using Kritzel.Core.Processing;
 using Xunit;
 
 namespace Kritzel.Live.Tests;
@@ -72,22 +73,62 @@ public sealed class SettingsFormTests
     });
 
     [Fact]
-    public void The_summary_page_shows_only_what_the_chosen_service_needs() => On(SettingsPage.Notes, (runtime, form) =>
+    public void The_summary_page_shows_only_what_the_chosen_service_needs()
     {
-        Assert.False(runtime.Settings.Summary.IsOn);
-        Pick(form, "Dienst", "Eigener Server (OpenAI-kompatibel)");
-        Assert.True(runtime.Settings.Summary is { Enabled: true, Backend: "openai-api", UsesCompatibleOpenAi: true });
-        Assert.Equal(2, Visible<TextBox>(form.View).Count());
-        Pick(form, "Dienst", "OpenAI (API-Schlüssel)");
-        Assert.False(runtime.Settings.Summary.UsesCompatibleOpenAi);
-        Assert.Single(Visible<TextBox>(form.View));
-        Pick(form, "Dienst", "Aus (Standard)");
-        Assert.False(runtime.Settings.Summary.IsOn);
-        Assert.DoesNotContain(Visible<TextBlock>(form.View), text => text.Text is "Modell" or "Ausgabesprache");
-        Pick(form, "Dienst", "Automatisch");
-        Assert.True(runtime.Settings.Summary is { Enabled: true, Backend: "auto" });
-        Assert.Contains(Visible<TextBlock>(form.View), text => text.Text == "Modell");
-    });
+        ModelPicker? open = null;
+        On(SettingsPage.Notes, (runtime, form) =>
+        {
+            bool Says(string text) => Visible<TextBlock>(form.View).Any(block => block.Text == text);
+            Assert.False(runtime.Settings.Summary.IsOn);
+            Assert.True(Says("Aus (Standard)"));
+            Assert.DoesNotContain(Visible<TextBlock>(form.View), text => text.Text is "Zugang" or "Ausgabesprache");
+
+            // Picking an own server shows the server address and keeps local privacy wording.
+            runtime.Update(settings =>
+            {
+                settings.Summary.Enabled = true;
+                settings.Summary.Backend = "openai-api";
+                settings.Summary.OpenAiCompatible = true;
+                settings.Summary.OpenAiBaseUrl = "http://localhost:8000/v1";
+                settings.Summary.ServerModel = "local-model";
+            });
+            Settle(form);
+            Assert.True(Says("Transkript bleibt auf diesem PC"));
+            Assert.False(Says("Zugang"));
+            Assert.Equal(2, Visible<TextBox>(form.View).Count());
+
+            // Switching to a cloud provider shows Access and the cloud privacy wording.
+            runtime.ChooseModel(new ModelChoice(ModelProvider.Claude, "claude-sonnet-5-6", "medium"));
+            runtime.SetAccess(ModelProvider.Claude, ModelAccess.ApiKey);
+            Settle(form);
+            Assert.True(Says("Transkript verlässt diesen PC"));
+            Assert.True(Says("Zugang"));
+            Assert.Single(Visible<TextBox>(form.View));
+            Assert.Single(Visible<PasswordBox>(form.View));
+
+            // Gemini uses an API key directly, without an Access switch.
+            runtime.ChooseModel(new ModelChoice(ModelProvider.Gemini, "gemini-4-neon", "high"));
+            Settle(form);
+            Assert.True(Says("Transkript verlässt diesen PC"));
+            Assert.False(Says("Zugang"));
+            Assert.Single(Visible<PasswordBox>(form.View));
+
+            // Turning summaries off via the model picker hides the extra rows.
+            Visible<Button>(form.View).Single(button => System.Windows.Automation.AutomationProperties.GetName(button) == "Modell")
+                .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Assert.NotNull(open);
+            Visible<RadioButton>(open!).Single(item => System.Windows.Automation.AutomationProperties.GetName(item) == "Aus (Standard)").IsChecked = true;
+            Settle(form);
+            Assert.False(runtime.Settings.Summary.IsOn);
+            Assert.DoesNotContain(Visible<TextBlock>(form.View), text => text.Text is "Zugang" or "Ausgabesprache");
+
+            // Legacy auto from config.json still shows cleanly.
+            runtime.Update(settings => { settings.Summary.Enabled = true; settings.Summary.Backend = "auto"; });
+            Settle(form);
+            Assert.True(Says("Automatisch"));
+            Assert.True(Says("Erster verfügbarer Dienst: Transkript verlässt diesen PC"));
+        }, new SettingsForm.Surroundings { ShowPicker = picker => open = picker });
+    }
 
     [Fact]
     public void One_switch_covers_everything_read_from_outlook() => On(SettingsPage.Notes, (runtime, form) =>
@@ -170,7 +211,8 @@ public sealed class SettingsFormTests
         const string name = "Meeting-Typen";
         CheckBox[] Toggles() => Visible<CheckBox>(form.View).Where(box => System.Windows.Automation.AutomationProperties.GetName(box) == name).ToArray();
         Assert.Empty(Toggles());
-        Pick(form, "Dienst", "Automatisch");
+        runtime.ChooseModel(new ModelChoice(ModelProvider.Claude, "claude-sonnet-4-6", null));
+        Settle(form);
         var toggle = Assert.Single(Toggles());
         Assert.False(toggle.IsChecked);
         Assert.Contains(Visible<Button>(form.View), button => button.Content as string == "Verwalten…");
@@ -178,7 +220,8 @@ public sealed class SettingsFormTests
         toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Assert.True(runtime.Settings.Summary.MeetingTypes);
         // Without summaries the row goes, and what was switched on is still on when they are back.
-        Pick(form, "Dienst", "Aus (Standard)");
+        runtime.ChooseModel(null);
+        Settle(form);
         Assert.Empty(Toggles());
         Assert.True(runtime.Settings.Summary.MeetingTypes);
     });
@@ -195,7 +238,8 @@ public sealed class SettingsFormTests
 
         const string elsewhere = "Zum Filtern geht das volle Transkript an den Dienst für Zusammenfassungen";
         const string here = "Das Filtern läuft lokal auf diesem PC";
-        Pick(form, "Dienst", "Automatisch");
+        runtime.Update(settings => { settings.Summary.Enabled = true; settings.Summary.Backend = "auto"; });
+        Settle(form);
         Assert.True(Says(elsewhere));
         Assert.True(Toggle().IsEnabled);
         // A service alone switches nothing on.
@@ -211,8 +255,22 @@ public sealed class SettingsFormTests
         Settle(form);
         Assert.True(Says(elsewhere));
 
+        // Local custom OpenAI-compatible server also counts as local; a remote one does not.
+        runtime.Update(settings =>
+        {
+            settings.Summary.Backend = "openai-api";
+            settings.Summary.OpenAiCompatible = true;
+            settings.Summary.OpenAiBaseUrl = "http://localhost:8000/v1";
+        });
+        Settle(form);
+        Assert.True(Says(here));
+        runtime.Update(settings => settings.Summary.OpenAiBaseUrl = "https://server.example/v1");
+        Settle(form);
+        Assert.True(Says(elsewhere));
+
         // The service goes: it says so, and can still be switched off.
-        Pick(form, "Dienst", "Aus (Standard)");
+        runtime.ChooseModel(null);
+        Settle(form);
         Assert.True(Says("Erfordert zuerst einen Dienst für die Zusammenfassung"));
         Assert.True(Toggle().IsEnabled);
         Toggle().IsChecked = false;
@@ -228,7 +286,11 @@ public sealed class SettingsFormTests
     [InlineData(nameof(SettingsPage.Notes))]
     public void A_hint_says_what_holds_now_and_changes_with_its_switch(string page) => On(Enum.Parse<SettingsPage>(page), (runtime, form) =>
     {
-        if (page == nameof(SettingsPage.Notes)) Pick(form, "Dienst", "Automatisch");
+        if (page == nameof(SettingsPage.Notes))
+        {
+            runtime.ChooseModel(new ModelChoice(ModelProvider.Claude, "claude-sonnet-4-6", null));
+            Settle(form);
+        }
         var changing = SettingsSchema.Entries.Where(entry => entry.HelpOff is not null).ToDictionary(entry => entry.Label!);
         var seen = 0;
         foreach (var toggle in Visible<CheckBox>(form.View).ToArray())

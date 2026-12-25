@@ -16,8 +16,14 @@ url=$(arm | sed -n "s/.*Url *= '\(.*\)'.*/\1/p")
 sum=$(arm | sed -n "s/.*Sha256 *= '\(.*\)'.*/\1/p")
 mapfile -t libraries < <(arm | sed -n '/Libraries/,/ForEach/p' | grep -o "'[^']*'" | tr -d "'")
 
+# Keep dotnet's background build servers off: over SSH a lingering VBCSCompiler or MSBuild node
+# inherits stdout/stderr and keeps the session open until its idle timeout after the build finishes.
+export MSBUILDDISABLENODEREUSE=1
+export DOTNET_CLI_USE_MSBUILD_SERVER=0
+
 rm -rf ./artifacts/publish-win-arm64
-dotnet publish src/Kritzel.App --configuration Release --runtime win-arm64 --self-contained --output "$publish" -p:VoicesRequired=true
+dotnet publish src/Kritzel.App --configuration Release --runtime win-arm64 --self-contained --output "$publish" \
+    -p:VoicesRequired=true -p:UseSharedCompilation=false --disable-build-servers
 
 mkdir -p .tools "$publish/hexagon" "$publish/Licenses/Qualcomm"
 package=.tools/onnxruntime-qnn.zip

@@ -2,3 +2,5 @@
 *.ico binary
 *.png binary
 *.onnx binary
+# The logos are the files their owners publish, byte for byte.
+src/Kritzel.App/Assets/logos/* -text

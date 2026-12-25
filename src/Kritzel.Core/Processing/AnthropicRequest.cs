@@ -11,12 +11,17 @@ public static class AnthropicRequest
     /// the current models answer <c>thinking.disabled</c> or a <c>budget_tokens</c>
     /// with a 400.
     /// </summary>
-    public static JsonObject Body(string model, string effort, string system, string prompt) => new()
+    public static JsonObject Body(string model, string effort, string system, string prompt)
     {
-        ["model"] = model,
-        ["max_tokens"] = 8_000,
-        ["system"] = system,
-        ["output_config"] = new JsonObject { ["effort"] = effort },
-        ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = prompt }),
-    };
+        var body = new JsonObject
+        {
+            ["model"] = model,
+            ["max_tokens"] = 8_000,
+            ["system"] = system,
+            ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = prompt }),
+        };
+        if (!string.IsNullOrWhiteSpace(effort))
+            body["output_config"] = new JsonObject { ["effort"] = effort };
+        return body;
+    }
 }

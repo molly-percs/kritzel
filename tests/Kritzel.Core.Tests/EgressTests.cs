@@ -86,6 +86,7 @@ public sealed class EgressTests
     {
         Assert.Empty(LanguageModelChain.Allowed("olama", _ => true));
         Assert.Equal(["ollama"], LanguageModelChain.Allowed("ollama", _ => true));
+        Assert.Equal(["gemini-api"], LanguageModelChain.Allowed("gemini-api", _ => true));
         Assert.Equal(["anthropic-api", "ollama"], LanguageModelChain.Allowed("auto", name => name is "anthropic-api" or "ollama"));
     }
 
@@ -163,13 +164,46 @@ public sealed class CliArgumentsTests
     }
 
     [Fact]
-    public void An_unset_model_and_effort_mean_opus_5_5_at_medium()
+    public void The_api_body_omits_effort_when_empty()
+    {
+        var body = AnthropicRequest.Body("claude-haiku-5-5", "", "sys", "prompt");
+        Assert.Null(body["output_config"]);
+    }
+
+    [Fact]
+    public void OpenAi_request_sends_reasoning_effort_only_when_supported()
+    {
+        var withEffort = OpenAiRequest.Body("gpt-5", "sys", "prompt", "high", supportsEffort: true);
+        Assert.Equal("high", (string?)withEffort["reasoning_effort"]);
+
+        var unsupported = OpenAiRequest.Body("gpt-4o", "sys", "prompt", "high", supportsEffort: false);
+        Assert.Null(unsupported["reasoning_effort"]);
+
+        var none = OpenAiRequest.Body("gpt-5", "sys", "prompt", ModelChoices.NoEffort, supportsEffort: true);
+        Assert.Null(none["reasoning_effort"]);
+    }
+
+    [Fact]
+    public void An_unset_model_and_effort_mean_sonnet_5_6_at_medium()
     {
         var summary = new SummarySettings();
-        Assert.Equal("claude-sonnet-5-5", summary.AnthropicModel);
+        Assert.Equal("claude-sonnet-5-6", summary.AnthropicModel);
         Assert.Equal("medium", summary.EffectiveEffort);
         summary.Effort = "bogus";
         Assert.Equal("medium", summary.EffectiveEffort);
+    }
+
+    [Fact]
+    public void Codex_passes_effort_only_for_supported_levels()
+    {
+        var withEffort = CliArguments.Codex("gpt-6.3-astra", "out.txt", [], "high");
+        Assert.Contains("model_reasoning_effort=high", withEffort);
+
+        var withUltra = CliArguments.Codex("gpt-6.3-astra", "out.txt", [], "ultra");
+        Assert.DoesNotContain(withUltra, arg => arg.Contains("model_reasoning_effort"));
+
+        var withPersistent = CliArguments.Codex("gpt-6.3-astra", "out.txt", [], "persistent");
+        Assert.DoesNotContain(withPersistent, arg => arg.Contains("model_reasoning_effort"));
     }
 
     [Fact]

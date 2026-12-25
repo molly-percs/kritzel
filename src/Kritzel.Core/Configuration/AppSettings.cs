@@ -312,7 +312,7 @@ public sealed class SummarySettings
     /// The order has no say in which service Automatic tries first.
     /// </summary>
     public static readonly IReadOnlyList<string> Backends =
-        ["auto", "ollama", "claude-cli", "anthropic-api", "codex-cli", "openai-api", "none"];
+        ["auto", "ollama", "claude-cli", "anthropic-api", "codex-cli", "openai-api", "gemini-cli", "gemini-api", "none"];
 
     [JsonPropertyName("enabled")]
     public bool Enabled { get; set; } = true;
@@ -343,8 +343,68 @@ public sealed class SummarySettings
     [JsonPropertyName("model")]
     public string? Model { get; set; }
 
+    /// <summary>The model of OpenAI's API. Not in the file: <see cref="DefaultOpenAiModel"/>. Empty: nobody has picked one yet.</summary>
     [JsonPropertyName("openai_model")]
-    public string OpenAiModel { get; set; } = "gpt-5";
+    public string? OpenAiModel { get; set; }
+
+    public const string DefaultOpenAiModel = "gpt-5";
+
+    [JsonIgnore]
+    public string ApiModel => OpenAiModel ?? DefaultOpenAiModel;
+
+    /// <summary>How hard the model behind OpenAI's API thinks. Not in the file: the request says nothing about it.</summary>
+    [JsonPropertyName("openai_effort")]
+    public string? OpenAiEffort { get; set; }
+
+    /// <summary>
+    /// The model of the ChatGPT subscription, <c>default</c> for the one codex
+    /// picks itself. Not in the file: <c>openai_model</c>, which the two shared.
+    /// </summary>
+    [JsonPropertyName("codex_model")]
+    public string? CodexModel { get; set; }
+
+    /// <summary>The API's default says nothing about codex: a ChatGPT sign-in may refuse it.</summary>
+    [JsonIgnore]
+    public string CodexChoice => CodexModel
+        ?? (string.IsNullOrWhiteSpace(OpenAiModel) || OpenAiModel == DefaultOpenAiModel ? Processing.ModelChoices.CodexDefault : OpenAiModel);
+
+    [JsonPropertyName("codex_effort")]
+    public string? CodexEffort { get; set; }
+
+    /// <summary>The Gemini model of the subscription, without the effort Antigravity puts behind its name.</summary>
+    [JsonPropertyName("gemini_model")]
+    public string? GeminiModel { get; set; }
+
+    [JsonPropertyName("gemini_effort")]
+    public string? GeminiEffort { get; set; }
+
+    [JsonPropertyName("gemini_api_model")]
+    public string? GeminiApiModel { get; set; }
+
+    [JsonPropertyName("gemini_api_effort")]
+    public string? GeminiApiEffort { get; set; }
+
+    /// <summary>The model of a server of the user's own. Not in the file: <c>openai_model</c>, which the two shared.</summary>
+    [JsonPropertyName("server_model")]
+    public string? ServerModel { get; set; }
+
+    [JsonIgnore]
+    public string OwnServerModel => ServerModel ?? ApiModel;
+
+    /// <summary><c>ollama</c> when the user's own server was last an Ollama, which has an address and a model of its own.</summary>
+    [JsonPropertyName("server")]
+    public string? Server { get; set; }
+
+    /// <summary>For each provider <c>subscription</c> or <c>api-key</c>, as last used.</summary>
+    [JsonPropertyName("access")]
+    public Dictionary<string, string> Access { get; set => field = value ?? []; } = [];
+
+    /// <summary>The models pinned to the top, as <c>provider/model</c>.</summary>
+    [JsonPropertyName("favourites")]
+    public List<string> Favourites { get; set => field = value ?? []; } = [];
+
+    public SummarySettings Clone() =>
+        JsonSerializer.Deserialize<SummarySettings>(JsonSerializer.Serialize(this, AppSettings.JsonOptions), AppSettings.JsonOptions)!;
 
     [JsonPropertyName("openai_base_url")]
     public string OpenAiBaseUrl { get; set; } = "https://api.openai.com/v1";
@@ -369,21 +429,23 @@ public sealed class SummarySettings
     };
 
     [JsonPropertyName("ollama_model")]
-    public string OllamaModel { get; set; } = "qwen3:8b";
+    public string OllamaModel { get; set; } = DefaultOllamaModel;
+
+    public const string DefaultOllamaModel = "qwen3:8b";
 
     [JsonPropertyName("ollama_base_url")]
     public string OllamaBaseUrl { get; set; } = "http://127.0.0.1:11434";
 
     /// <summary>
-    /// Sonnet 5.5 at medium effort: good notes quickly and at a fifth of Opus's price.
+    /// Sonnet 5.6 at medium effort: good notes quickly and at half of Opus's price.
     /// Bare model IDs only, never dated snapshots, so a setting keeps working
     /// when Anthropic refreshes the model behind the name.
     /// </summary>
-    public const string DefaultAnthropicModel = "claude-sonnet-5-5";
+    public const string DefaultAnthropicModel = "claude-sonnet-5-6";
 
     /// <summary>The Claude models known without asking Anthropic, best default first.</summary>
     public static readonly IReadOnlyList<string> ClaudeModels =
-        ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
+        ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-opus-5-5"];
 
     public static readonly IReadOnlyList<string> Efforts = ["low", "medium", "high", "xhigh", "max"];
 
@@ -399,7 +461,7 @@ public sealed class SummarySettings
     public string Effort { get; set; } = "medium";
 
     [JsonIgnore]
-    public string EffectiveEffort => Efforts.Contains(Effort) ? Effort : "medium";
+    public string EffectiveEffort => Effort == Processing.ModelChoices.NoEffort ? "" : Efforts.Contains(Effort) ? Effort : "medium";
 
     /// <summary>
     /// Copies of files a person added in the settings, kept in the data folder
@@ -417,7 +479,7 @@ public sealed class SpeakerNameSettings
 {
     /// <summary>The services in menu order, the one on this computer before those elsewhere, as for summaries.</summary>
     public static readonly IReadOnlyList<string> Backends =
-        ["summary", "auto", "ollama", "claude-cli", "anthropic-api", "codex-cli", "openai-api", "none"];
+        ["summary", "auto", "ollama", "claude-cli", "anthropic-api", "codex-cli", "openai-api", "gemini-cli", "gemini-api", "none"];
 
     [JsonPropertyName("enabled")]
     public bool Enabled { get; set; } = true;

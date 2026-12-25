@@ -63,11 +63,13 @@ If you have classic Outlook, kritzel names the recording after the appointment
 and knows who was invited. Who said what in a Teams call it learns from the
 kritzel-Bot, if you bring it in.
 
-Summaries are off until you choose who writes them: Claude or ChatGPT with your
-subscription or an API key, your own OpenAI-compatible server, or Ollama on your
-computer. What they are told to write is the *Standard template* in the settings, which
-you can change and reset. You can give kritzel a folder with background knowledge, and it will
-spell the names and terms in there correctly.
+Summaries are off until you choose a model: Claude or ChatGPT with your
+subscription or an API key, Gemini with an API key, or your own OpenAI-compatible
+server (including Ollama on your computer). The model picker shows provider
+logos, search, favorites and effort levels per model. What they are told to write
+is the *Standard template* in the settings, which you can change and reset. You
+can give kritzel a folder with background knowledge, and it will spell the names
+and terms in there correctly.
 
 Every meeting is a folder with Markdown files. With *Export* in the settings,
 kritzel puts copies into another folder, such as one in OneDrive or Obsidian, or

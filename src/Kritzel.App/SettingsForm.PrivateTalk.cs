@@ -45,12 +45,9 @@ internal sealed partial class SettingsForm
     }
 
     /// <summary>
-    /// Whether the transcript stays on this computer for this. Only for an Ollama
+    /// Whether the transcript stays on this computer for this. Only for a server
     /// somebody chose that runs here: "automatic" may end with one and asks the others first.
     /// </summary>
-    private static bool StaysHere(AppSettings settings)
-    {
-        var chosen = settings.PrivateTalk.Backend == "summary" ? settings.Summary.Backend : settings.PrivateTalk.Backend;
-        return chosen == "ollama" && Uri.TryCreate(settings.Summary.OllamaBaseUrl, UriKind.Absolute, out var server) && server.IsLoopback;
-    }
+    private static bool StaysHere(AppSettings settings) =>
+        RunsHere(settings.PrivateTalk.Backend == "summary" ? settings.Summary.Backend : settings.PrivateTalk.Backend, settings.Summary);
 }

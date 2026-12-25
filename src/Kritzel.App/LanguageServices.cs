@@ -54,17 +54,35 @@ public sealed class LanguageModels(HttpClient httpClient, SecretStore secrets, F
         if (secrets.Get(SecretNames.Anthropic) is { Length: > 0 } anthropicKey)
             candidates["anthropic-api"] = new("anthropic-api", claudeModel, false,
                 (system, prompt, token) => AnthropicAsync(anthropicKey, claudeModel, effort, system, prompt, token));
-        // The OpenAI default is an API model; codex on a ChatGPT sign-in refuses
-        // it, so codex is told a model only when somebody chose one.
-        var codexModel = summary.OpenAiModel == new SummarySettings().OpenAiModel ? null : summary.OpenAiModel;
-        if (CommandLineTools.Find("codex") is { } codex)
+        if (!string.IsNullOrWhiteSpace(summary.CodexChoice) && CommandLineTools.Find("codex") is { } codex)
+        {
+            var codexModel = summary.CodexChoice == ModelChoices.CodexDefault ? null : summary.CodexChoice;
+            var codexEffort = summary.CodexEffort;
             candidates["codex-cli"] = new("codex-cli", codexModel, false,
-                (system, prompt, token) => CodexCliAsync(codex, codexModel, system, prompt, token));
-        if (KeyRouting.AcceptableServer(summary.EffectiveOpenAiBaseUrl)
-            && KeyRouting.SummaryOpenAiKey(summary.EffectiveOpenAiBaseUrl, secrets.Get(SecretNames.OpenAi), secrets.Get(SecretNames.OpenAiCompatible)) is { Length: > 0 } openAiKey)
-            candidates["openai-api"] = new("openai-api", summary.OpenAiModel, false,
-                (system, prompt, token) => OpenAiAsync(openAiKey, summary.EffectiveOpenAiBaseUrl, summary.OpenAiModel, system, prompt, token));
-        if (KeyRouting.AcceptableServer(summary.OllamaBaseUrl))
+                (system, prompt, token) => CodexCliAsync(codex, codexModel, codexEffort, system, prompt, token));
+        }
+        var openAiModel = summary.UsesCompatibleOpenAi ? summary.OwnServerModel : summary.ApiModel;
+        var openAiBaseUrl = summary.EffectiveOpenAiBaseUrl;
+        var openAiKey = KeyRouting.SummaryOpenAiKey(openAiBaseUrl, secrets.Get(SecretNames.OpenAi), secrets.Get(SecretNames.OpenAiCompatible));
+        if (!string.IsNullOrWhiteSpace(openAiModel)
+            && KeyRouting.AcceptableServer(openAiBaseUrl)
+            && (!string.IsNullOrWhiteSpace(openAiKey) || (summary.UsesCompatibleOpenAi && KeyRouting.IsLocal(openAiBaseUrl))))
+        {
+            var openAiEffort = summary.UsesCompatibleOpenAi ? null : summary.OpenAiEffort;
+            var supportsEffort = !summary.UsesCompatibleOpenAi && ModelCatalogParser.OpenAiSupportsEffort(openAiModel);
+            candidates["openai-api"] = new("openai-api", openAiModel, false,
+                (system, prompt, token) => OpenAiAsync(openAiKey, openAiBaseUrl, openAiModel, system, prompt, token, openAiEffort, supportsEffort));
+        }
+        if (!string.IsNullOrWhiteSpace(summary.GeminiApiModel)
+            && secrets.Get(SecretNames.Gemini) is { Length: > 0 } geminiKey)
+        {
+            var geminiModel = summary.GeminiApiModel;
+            var geminiEffort = summary.GeminiApiEffort;
+            var supportsEffort = ModelCatalogParser.GeminiSupportsEffort(geminiModel);
+            candidates["gemini-api"] = new("gemini-api", geminiModel, false,
+                (system, prompt, token) => OpenAiAsync(geminiKey, ModelCatalogClient.GeminiBaseUrl, geminiModel, system, prompt, token, geminiEffort, supportsEffort, "Gemini"));
+        }
+        if (!string.IsNullOrWhiteSpace(summary.OllamaModel) && KeyRouting.AcceptableServer(summary.OllamaBaseUrl))
             candidates["ollama"] = new("ollama", summary.OllamaModel, route.Preference != "ollama",
                 (system, prompt, token) => OllamaAsync(summary.OllamaBaseUrl, summary.OllamaModel, system, prompt, token,
                     purpose == EgressPurpose.PrivateTalk ? OllamaContext(system, prompt) : null));
@@ -129,19 +147,18 @@ public sealed class LanguageModels(HttpClient httpClient, SecretStore secrets, F
             .Select(item => item.GetProperty("text").GetString()));
     }
 
-    private async Task<string> OpenAiAsync(string key, string baseUrl, string model, string system, string prompt, CancellationToken cancellationToken)
+    private async Task<string> OpenAiAsync(
+        string? key, string baseUrl, string model, string system, string prompt, CancellationToken cancellationToken,
+        string? effort = null, bool supportsEffort = false, string serviceName = "OpenAI")
     {
         using var response = await Http.SendAsync(httpClient, () =>
         {
             var request = new HttpRequestMessage(HttpMethod.Post, baseUrl.TrimEnd('/') + "/chat/completions");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-            request.Content = JsonContent.Create(new
-            {
-                model,
-                messages = new[] { new { role = "system", content = system }, new { role = "user", content = prompt } },
-            });
+            if (!string.IsNullOrWhiteSpace(key))
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            request.Content = JsonContent.Create(OpenAiRequest.Body(model, system, prompt, effort, supportsEffort));
             return request;
-        }, "OpenAI", cancellationToken).ConfigureAwait(false);
+        }, serviceName, cancellationToken).ConfigureAwait(false);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken).ConfigureAwait(false);
         return json.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString() ?? "";
     }
@@ -195,11 +212,11 @@ public sealed class LanguageModels(HttpClient httpClient, SecretStore secrets, F
         }
     }
 
-    private static async Task<string> CodexCliAsync(string path, string? model, string system, string prompt, CancellationToken cancellationToken)
+    private static async Task<string> CodexCliAsync(string path, string? model, string? effort, string system, string prompt, CancellationToken cancellationToken)
     {
         using var scratch = new ScratchDirectory();
         var output = Path.Combine(scratch.Path, "answer.txt");
-        await CommandLineTools.RunAsync(path, CliArguments.Codex(model, output, CommandLineTools.CodexMcpServers()),
+        await CommandLineTools.RunAsync(path, CliArguments.Codex(model, output, CommandLineTools.CodexMcpServers(), effort),
             system + "\n\n" + prompt, scratch.Path, cancellationToken).ConfigureAwait(false);
         return File.Exists(output) ? await File.ReadAllTextAsync(output, cancellationToken).ConfigureAwait(false) : "";
     }
@@ -328,6 +345,8 @@ public static class SecretNames
     public const string OpenAi = "openai";
     public const string ElevenLabs = "elevenlabs";
     public const string Anthropic = "anthropic";
+    /// <summary>A key for the Gemini API, from Google AI Studio.</summary>
+    public const string Gemini = "gemini";
     /// <summary>The key for an OpenAI-compatible Base URL that is not OpenAI's own.</summary>
     public const string OpenAiCompatible = "openai-compatible";
 }
@@ -462,7 +481,8 @@ public sealed class SummaryService(LanguageModels models, Func<AppSettings> sett
         var template = current.MeetingTypes
             ? MeetingTypeChoice.Settle(sessionDirectory, await ProcessingCoordinator.ReadTitleAsync(sessionDirectory, cancellationToken).ConfigureAwait(false),
                 MeetingTypes.Load(templates ?? "", current.Template)).Template
-            : string.IsNullOrWhiteSpace(current.Template) ? SummaryTemplate.Default : current.Template;
+            : string.IsNullOrWhiteSpace(current.Template) || MeetingTypes.IsBuiltInText(MeetingTypes.Standard, current.Template)
+                ? SummaryTemplate.Default : current.Template;
         var language = string.IsNullOrWhiteSpace(current.Language)
             ? "Write in the language the meeting was held in."
             : $"Write in {current.Language}.";

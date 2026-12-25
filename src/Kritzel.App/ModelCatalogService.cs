@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using Kritzel.Core;
 using Kritzel.Core.Configuration;
@@ -10,15 +12,16 @@ using static Kritzel.Core.Localization.Localized;
 namespace Kritzel.App;
 
 /// <summary>
-/// The models each summary service offers, for the model dropdowns. A list is
+/// The models each summary service offers, for the model picker. A list is
 /// answered at once from memory, from the copy saved on disk or from the
 /// built-in one, and asked of the provider in the background; <see cref="Changed"/>
 /// says when a fresher one has arrived.
 /// </summary>
 /// <remarks>
-/// Neither claude nor codex has a command that lists models, so no tool is run
-/// for this: the subscription is shown the aliases Claude Code resolves to its
-/// newest model, or Anthropic's list when a key can ask for it.
+/// Codex lists its subscription models through <c>codex debug models</c>, falling
+/// back to its own default on older versions. Claude Code has no list command, so
+/// its subscription combines the built-in or API list with the aliases it resolves
+/// to its newest model itself.
 /// </remarks>
 public sealed class ModelCatalogService(HttpClient http, SecretStore secrets, string dataDirectory, CancellationToken lifetime)
 {
@@ -49,8 +52,14 @@ public sealed class ModelCatalogService(HttpClient http, SecretStore secrets, st
             asked[key] = DateTimeOffset.UtcNow;
             _ = Task.Run(() => RefreshAsync(key, fetch));
         }
-        if (lists.TryGetValue(key, out var known)) return known;
-        if (Saved(key) is { } stored) return stored;
+        var found = lists.TryGetValue(key, out var known) ? known : Saved(key);
+        if (found is not null)
+        {
+            // Claude Code always offers its "always latest" aliases beside the pinned versions.
+            return service == "claude-cli"
+                ? found with { Models = ModelCatalogParser.Distinct([.. found.Models, .. ModelCatalogParser.ClaudeAliases()]) }
+                : found;
+        }
         return BuiltIn(service, summary);
     }
 
@@ -77,9 +86,13 @@ public sealed class ModelCatalogService(HttpClient http, SecretStore secrets, st
             }
             case "codex-cli":
             {
-                var key = secrets.Get(SecretNames.OpenAi);
-                return string.IsNullOrWhiteSpace(key) ? (null, null)
-                    : ("openai|https://api.openai.com/v1", token => client.OpenAiAsync("https://api.openai.com/v1", key, token));
+                var codex = CommandLineTools.Find("codex");
+                return codex is null ? (null, null) : ("codex", token => CodexModelsAsync(codex, token));
+            }
+            case "gemini-api":
+            {
+                var key = secrets.Get(SecretNames.Gemini);
+                return string.IsNullOrWhiteSpace(key) ? (null, null) : ("gemini", token => client.GeminiAsync(key, token));
             }
             case "openai-api":
             {
@@ -103,26 +116,54 @@ public sealed class ModelCatalogService(HttpClient http, SecretStore secrets, st
     private static string OllamaKey(string baseUrl) => "ollama|" + baseUrl.TrimEnd('/');
 
     /// <summary>
-    /// What kritzel knows without asking: for Claude Code the aliases it resolves
-    /// to the newest model itself, then the Claude models of this version.
+    /// What kritzel knows without asking: for Claude Code the pinned models plus
+    /// the aliases it resolves to the newest model itself, for Codex its default
+    /// model, and for Gemini the documented API lineup.
     /// </summary>
-    public static ModelList BuiltIn(string service, SummarySettings summary)
+    public static ModelList BuiltIn(string service, SummarySettings summary) => service switch
     {
-        IReadOnlyList<CatalogModel> claude = SettingsSchema.ClaudeModelOptions.Select(option => new CatalogModel(option.Value, option.Label)).ToArray();
-        return service switch
+        "claude-cli" => new ModelList(ModelCatalogParser.BuiltInClaude(withAliases: true), ModelListSource.CommandLine),
+        "anthropic-api" => new ModelList(ModelCatalogParser.BuiltInClaude(withAliases: false), ModelListSource.BuiltIn),
+        "codex-cli" => new ModelList([new CatalogModel(ModelChoices.CodexDefault, T("Codex default model", "Codex-Standardmodell"))], ModelListSource.CommandLine),
+        "gemini-api" => new ModelList(ModelCatalogParser.BuiltInGemini(), ModelListSource.BuiltIn),
+        "ollama" => new ModelList([new CatalogModel(new SummarySettings().OllamaModel, new SummarySettings().OllamaModel)], ModelListSource.BuiltIn),
+        "openai-api" when summary.UsesCompatibleOpenAi => new ModelList([], ModelListSource.BuiltIn),
+        _ => new ModelList([new CatalogModel(SummarySettings.DefaultOpenAiModel, SummarySettings.DefaultOpenAiModel, ["low", "medium", "high"], "medium")], ModelListSource.BuiltIn),
+    };
+
+    private static async Task<IReadOnlyList<CatalogModel>?> CodexModelsAsync(string executable, CancellationToken cancellationToken)
+    {
+        try
         {
-            "claude-cli" => new ModelList(
-            [
-                .. claude,
-                new CatalogModel("sonnet", T("Claude Sonnet (Latest)", "Claude Sonnet (Aktuell)")),
-                new CatalogModel("opus", T("Claude Opus (Latest)", "Claude Opus (Aktuell)")),
-                new CatalogModel("haiku", T("Claude Haiku (Latest)", "Claude Haiku (Aktuell)")),
-            ], ModelListSource.CommandLine),
-            "anthropic-api" => new ModelList(claude, ModelListSource.BuiltIn),
-            "ollama" => new ModelList([new CatalogModel(new SummarySettings().OllamaModel, new SummarySettings().OllamaModel)], ModelListSource.BuiltIn),
-            _ => new ModelList([new CatalogModel(new SummarySettings().OpenAiModel, new SummarySettings().OpenAiModel)], ModelListSource.BuiltIn),
-        };
+            var start = BackgroundProcess.StartInfo(executable, ["debug", "models"]);
+            start.RedirectStandardInput = true;
+            start.RedirectStandardOutput = true;
+            start.RedirectStandardError = true;
+            start.StandardOutputEncoding = Encoding.UTF8;
+            start.StandardErrorEncoding = Encoding.UTF8;
+            using var process = Process.Start(start);
+            if (process is null) return null;
+            process.StandardInput.Close();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            using var registration = timeout.Token.Register(() => { try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } });
+            var output = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+            var error = process.StandardError.ReadToEndAsync(CancellationToken.None);
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            var stdout = await output.ConfigureAwait(false);
+            _ = await error.ConfigureAwait(false);
+            if (timeout.IsCancellationRequested || process.ExitCode != 0) return null;
+            return ModelCatalogParser.Codex(stdout);
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or OperationCanceledException)
+        {
+            return null;
+        }
     }
+
+    /// <summary>A line for a model no list has: codex's own choice by its words, anything else by its id.</summary>
+    public static CatalogModel Unlisted(ModelChoice choice) => new(choice.ModelId,
+        choice is { Provider: ModelProvider.ChatGpt, ModelId: ModelChoices.CodexDefault } ? T("Codex default model", "Codex-Standardmodell") : choice.ModelId);
 
     private async Task RefreshAsync(string key, Func<CancellationToken, Task<IReadOnlyList<CatalogModel>?>> fetch)
     {

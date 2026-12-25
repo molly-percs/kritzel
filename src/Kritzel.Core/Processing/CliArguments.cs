@@ -58,7 +58,7 @@ public static partial class CliArguments
     /// one the account can use: a ChatGPT sign-in refuses <c>gpt-5</c>, the API
     /// default, with a 400.
     /// </param>
-    public static IReadOnlyList<string> Codex(string? model, string outputFile, IReadOnlyList<string>? mcpServers)
+    public static IReadOnlyList<string> Codex(string? model, string outputFile, IReadOnlyList<string>? mcpServers, string? effort = null)
     {
         var arguments = new List<string> { "exec", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral" };
         if (mcpServers is not null && mcpServers.All(IsBareTomlKey))
@@ -67,6 +67,8 @@ public static partial class CliArguments
         }
         else arguments.Add("--ignore-user-config");
         if (!string.IsNullOrWhiteSpace(model)) arguments.AddRange(["--model", model]);
+        if (!string.IsNullOrWhiteSpace(effort) && Configuration.SummarySettings.Efforts.Contains(effort))
+            arguments.AddRange(["-c", $"model_reasoning_effort={effort}"]);
         arguments.AddRange(["--output-last-message", outputFile, "-"]);
         return arguments;
     }

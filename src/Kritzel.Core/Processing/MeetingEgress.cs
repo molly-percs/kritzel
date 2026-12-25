@@ -55,7 +55,7 @@ public static class MeetingEgress
 /// </summary>
 public static class LanguageModelChain
 {
-    public static readonly IReadOnlyList<string> Order = ["claude-cli", "anthropic-api", "codex-cli", "openai-api", "ollama"];
+    public static readonly IReadOnlyList<string> Order = ["claude-cli", "anthropic-api", "codex-cli", "openai-api", "gemini-api", "ollama"];
 
     /// <summary>
     /// An explicit name returns just that backend, so a deliberate choice is never
@@ -91,6 +91,9 @@ public static class KeyRouting
 
     public static bool IsLocal(Uri uri) =>
         uri.IsLoopback || uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsLocal(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && IsLocal(uri);
 
     /// <summary>
     /// Whether a server may be sent a meeting: https anywhere, plain http only on

@@ -197,6 +197,10 @@ internal sealed class AboutWindow : Window
         var links = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
         links.Children.Add(Ui.Link("Amanu", "https://github.com/gsamat/amanu"));
         stack.Children.Add(links);
+        var marks = Ui.Detail(T("Independent project, not affiliated with OpenAI, Anthropic or Google. Names and logos belong to their owners.",
+            "Eigenständiges Projekt ohne Verbindung zu OpenAI, Anthropic oder Google. Namen und Logos gehören ihren Inhabern."));
+        marks.Margin = new Thickness(0, 12, 0, 0);
+        stack.Children.Add(marks);
         // The rare options no page shows: here rather than under the settings,
         // where nobody who only wants a setting has a use for a file.
         var config = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(T("Expert options (config.json)", "Expertenoptionen (config.json)")));

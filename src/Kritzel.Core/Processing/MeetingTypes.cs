@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Kritzel.Core.Localization;
 using static Kritzel.Core.Localization.Localized;
 
 namespace Kritzel.Core.Processing;
@@ -24,10 +25,30 @@ public static partial class MeetingTypes
     private const int MaximumBytes = 200_000;
 
     // The parts between the title lines and the rules, which all of them share with
-    // SummaryTemplate.Default. In German like that one: the line about the language
-    // decides what the note is written in.
+    // SummaryTemplate.Default. In both languages like that one, and the line about the
+    // summary's language decides what the note is written in.
 
-    private const string ClientParts = """
+    private const string ClientEnglish = """
+        Write concise client meeting notes from the transcript in Markdown, the kind a project team files internally and could stand behind with the client at any time: factual, dense, only the essentials.
+
+        **Key takeaway:** one to three sentences: what the client wants and what was agreed
+        **Client requests & expectations**
+        - **Request:** background, scope, timeline, or budget, where mentioned
+        **Topics & decisions**
+        - **Topic:** content, decisions with status (decided, not officially decided, open)
+        **Our commitments**
+        - Commitment – Owner – Deadline
+        **Client commitments**
+        - Commitment – Owner – Deadline
+        **Open items & risks**
+        - Item and what is missing to resolve it
+        **Next steps**
+        - Step that is not already a commitment above – Owner – Deadline
+
+        Always state prices, quantities, and deadlines with their condition. List each item only once, where it fits best. Do not mention anything that did not come up. Anyone on the client side without a name is called Client, never “them”.
+        """;
+
+    private const string ClientGerman = """
         Schreibe aus dem Transkript ein knappes Protokoll eines Kundentermins in Markdown, wie es ein Projektteam intern ablegt und jederzeit vor dem Kunden vertreten könnte: sachlich, dicht, nur das Wesentliche.
 
         **Kernbotschaft:** ein bis drei Sätze: was der Kunde will und was vereinbart ist
@@ -47,7 +68,23 @@ public static partial class MeetingTypes
         Preise, Mengen und Fristen immer mit ihrer Bedingung nennen. Jeder Punkt steht nur einmal, dort, wo er am besten passt. Was nicht zur Sprache kam, nicht erwähnen. Wer auf Kundenseite keinen Namen hat, heißt Kunde, nie „them“.
         """;
 
-    private const string InterviewParts = """
+    private const string InterviewEnglish = """
+        Write concise interview or job interview notes from the transcript in Markdown, so someone who was not there can work with them: factual, dense, without evaluating the person.
+
+        **Interviewee:** name, current role, since when, on one line
+        **Key takeaways**
+        - Statement in one short sentence
+        **Questions & answers**
+        - **Question in brief:** answer in one to two sentences
+        **Quotes**
+        - “Exact wording” (MM:SS)
+        **Open questions & agreements**
+        - Item – Owner – Deadline
+
+        Keep Key takeaways to at most three: what someone needs to know if they read nothing else. They summarize and do not repeat an answer. List Questions & answers in the order of the conversation, combine follow-ups on the same point, omit greetings and tech checks, and mark questions from the interviewee with “(interviewee question)”. Keep Quotes to at most five: only statements from the interviewee that say more than their summary, word for word from the transcript and in its language, with the line’s timestamp. Mark judgments about others as the interviewee’s view; simply report what they say about themselves. Under Open questions & agreements, include only what still needs to be clarified or done. Anyone without a name is referred to by their role, such as applicant or interviewer, never “me” or “them”.
+        """;
+
+    private const string InterviewGerman = """
         Schreibe aus dem Transkript ein knappes Protokoll eines Interviews oder Bewerbungsgesprächs in Markdown, mit dem jemand arbeiten kann, der nicht dabei war: sachlich, dicht, ohne Bewertung der Person.
 
         **Gesprächspartner:** Name, heutige Rolle, seit wann, in einer Zeile
@@ -63,7 +100,23 @@ public static partial class MeetingTypes
         Kernaussagen sind höchstens drei: was jemand wissen muss, der sonst nichts liest. Sie fassen zusammen und wiederholen keine Antwort. Fragen und Antworten in der Reihenfolge des Gesprächs, Nachfragen zur selben Sache zusammengefasst, Begrüßung und Technik weglassen, Fragen des Gesprächspartners mit „(Rückfrage)“. Zitate sind höchstens fünf, nur Aussagen des Gesprächspartners, die mehr sagen als ihre Zusammenfassung, Wort für Wort aus dem Transkript und in dessen Sprache, mit der Zeit der Zeile. Urteile über andere als seine Sicht kennzeichnen, was er über sich selbst sagt, einfach berichten. Unter Vereinbarungen nur, was noch zu klären oder zu tun ist. Wer keinen Namen hat, heißt nach seiner Rolle, etwa Bewerberin oder Interviewer, nie „me“ oder „them“.
         """;
 
-    private const string WeeklyParts = """
+    private const string WeeklyEnglish = """
+        Write concise recurring team meeting notes from the transcript in Markdown, short enough to read in a minute: factual, dense, only what changed since last time or needs to be done now.
+
+        **Key takeaway:** one to two sentences
+        **Status**
+        - **Topic or person:** done, in progress, or blocked, plus the main point in one sentence
+        **Decisions**
+        - What applies from now on
+        **Blockers**
+        - Blocker – what or who is needed
+        **Tasks**
+        - Task – Owner – Deadline
+
+        Group by topic, and by person only if people gave updates in turn. List each item only once: what applies from now on under Decisions, what someone will do under Tasks, and everything else under Status. Anything left open or waiting on someone goes under Status. Absences that affect the plan go under Status.
+        """;
+
+    private const string WeeklyGerman = """
         Schreibe aus dem Transkript ein knappes Protokoll eines regelmäßigen Teamtermins in Markdown, das in einer Minute gelesen ist: sachlich, dicht, nur was sich seit dem letzten Mal geändert hat oder jetzt zu tun ist.
 
         **Kernbotschaft:** ein bis zwei Sätze
@@ -79,7 +132,8 @@ public static partial class MeetingTypes
         Nach Themen gliedern, nach Personen nur, wenn reihum berichtet wurde. Jeder Punkt steht nur einmal: was ab jetzt gilt, unter Entscheidungen, was jemand tun wird, unter Aufgaben, alles Übrige im Stand. Was offen bleibt oder auf jemanden wartet, gehört zum Stand. Abwesenheiten, die den Plan betreffen, gehören zum Stand.
         """;
 
-    private static readonly IReadOnlyList<(string Id, string Parts)> Own = [(Client, ClientParts), (Interview, InterviewParts), (Weekly, WeeklyParts)];
+    private static readonly IReadOnlyList<(string Id, string English, string German)> Own =
+        [(Client, ClientEnglish, ClientGerman), (Interview, InterviewEnglish, InterviewGerman), (Weekly, WeeklyEnglish, WeeklyGerman)];
 
     /// <summary>What a built-in type is called on screen, or null for one of somebody's own.</summary>
     private static string? BuiltInName(string id) => id switch
@@ -96,9 +150,9 @@ public static partial class MeetingTypes
 
     /// <summary>Whether a built-in type is called so on screen, in either language.</summary>
     internal static bool IsBuiltInName(string name) =>
-        Enum.GetValues<Localization.InterfaceLanguage>().Any(language =>
+        Enum.GetValues<InterfaceLanguage>().Any(language =>
         {
-            using var _ = Localization.Localized.Use(language);
+            using var _ = Localized.Use(language);
             return new[] { Standard, Client, Interview, Weekly }.Any(id => name.Equals(BuiltInName(id), StringComparison.CurrentCultureIgnoreCase));
         });
 
@@ -107,15 +161,25 @@ public static partial class MeetingTypes
     /// of the standard template, the parts and rules of the type, and the standard
     /// rules. So one that is changed there holds for all of them.
     /// </summary>
-    public static string BuiltIn(string id)
+    public static string BuiltIn(string id) => BuiltIn(id, Localized.Current);
+
+    public static string BuiltIn(string id, InterfaceLanguage language)
     {
-        var standard = Paragraphs(SummaryTemplate.Default);
         var own = Own.FirstOrDefault(type => type.Id == id);
-        if (own.Parts is null) return SummaryTemplate.Default;
-        var parts = Paragraphs(own.Parts);
-        var title = string.Join('\n', standard[1].Split('\n').TakeWhile(line => !line.StartsWith("**Kernbotschaft", StringComparison.Ordinal)));
-        return $"{parts[0]}\n\n{title}\n{parts[1]}\n\n{parts[2]}\n\n{standard[2]}";
+        if (own.Id is null) return SummaryTemplate.In(language);
+        var parts = Paragraphs(language == InterfaceLanguage.German ? own.German : own.English);
+        return $"{parts[0]}\n\n{TitleLines(language)}\n{parts[1]}\n\n{parts[2]}\n\n{Paragraphs(SummaryTemplate.In(language))[2]}";
     }
+
+    /// <summary>What every note begins with: the line with the title, and the one about the appointment.</summary>
+    internal static string TitleLines(InterfaceLanguage language) => string.Join('\n', Paragraphs(SummaryTemplate.In(language))[1].Split('\n').Take(2));
+
+    /// <summary>
+    /// Whether a text is kritzel's own for a type, in whichever language. Files and
+    /// settings may hold it in the one the windows were in when it was written.
+    /// </summary>
+    public static bool IsBuiltInText(string id, string text) =>
+        Enum.GetValues<InterfaceLanguage>().Any(language => MeetingTypeTexts.Same(text, BuiltIn(id, language)));
 
     private static string[] Paragraphs(string text) => text.ReplaceLineEndings("\n").Split("\n\n", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
@@ -124,17 +188,21 @@ public static partial class MeetingTypes
     /// <summary>
     /// The types to choose from, the standard one first and somebody's own last. A
     /// file named like a built-in type stands in for its template; one that is empty
-    /// or cannot be read is as good as none.
+    /// or cannot be read is as good as none, and so is one that says what kritzel does
+    /// by itself: that follows the language of the windows.
     /// </summary>
     /// <param name="summaryTemplate">summary.template of the settings, which is the standard type where somebody wrote one.</param>
     public static IReadOnlyList<MeetingType> Load(string folder, string? summaryTemplate)
     {
         var files = Files(folder);
-        var types = new List<MeetingType> { new(Standard, BuiltInName(Standard)!, string.IsNullOrWhiteSpace(summaryTemplate) ? SummaryTemplate.Default : summaryTemplate) };
-        types.AddRange(Own.Select(type => new MeetingType(type.Id, BuiltInName(type.Id)!, files.GetValueOrDefault(type.Id) ?? BuiltIn(type.Id))));
+        var types = new List<MeetingType> { Known(Standard, summaryTemplate) };
+        types.AddRange(Own.Select(type => Known(type.Id, files.GetValueOrDefault(type.Id))));
         types.AddRange(files.Where(file => !IsBuiltIn(file.Key))
             .OrderBy(file => file.Key, StringComparer.CurrentCultureIgnoreCase).Select(file => new MeetingType(file.Key, file.Key, file.Value)));
         return types;
+
+        static MeetingType Known(string id, string? text) =>
+            new(id, BuiltInName(id)!, string.IsNullOrWhiteSpace(text) || IsBuiltInText(id, text) ? BuiltIn(id) : text);
     }
 
     /// <summary>The type with this id, or the standard one when its file is gone.</summary>

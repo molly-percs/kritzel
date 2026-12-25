@@ -51,6 +51,8 @@ internal sealed partial class SettingsForm
         public Func<string, string?, string?>? PickFolder { get; init; }
         /// <summary>Shows a dialog until it is closed.</summary>
         public Action<Window> ShowDialog { get; init; } = dialog => dialog.ShowDialog();
+        /// <summary>Shows the model picker at its button; without it, as a popup.</summary>
+        public Action<ModelPicker>? ShowPicker { get; init; }
     }
 
     public StackPanel View { get; } = new() { Margin = new Thickness(Ui.Gutter, 20, Ui.Gutter, 8) };
@@ -71,7 +73,7 @@ internal sealed partial class SettingsForm
         {
             case SettingsPage.Setup:
                 Section(T("Transcription", "Transkription"), [Transcription(), TranscriptionServer(), CloudKey(), Accelerator()]);
-                Section(T("Summary", "Zusammenfassung"), [SummaryService(), ServiceState(), SummaryKey(), SummaryServer()]);
+                Section(T("Summary", "Zusammenfassung"), [Model(), Access(), SummaryServer(), ServiceState(), SummaryKey()]);
                 Section(T("Recording", "Aufnahme"), [DetectedCalls(), Switch("start_at_login", settings => settings.StartAtLogin, (settings, on) => settings.StartAtLogin = on)]);
                 break;
             case SettingsPage.General:
@@ -103,7 +105,7 @@ internal sealed partial class SettingsForm
                 break;
             case SettingsPage.Notes:
                 Section(T("Summary", "Zusammenfassung"),
-                    [SummaryService(), ServiceState(), SummaryKey(), SummaryServer(), Model(), Listed("summary.language", "\uE774", settings => settings.Summary.IsOn), Background(), Template(), MeetingTypes()]);
+                    [Model(), Access(), SummaryServer(), ServiceState(), SummaryKey(), Listed("summary.language", "\uE774", settings => settings.Summary.IsOn), Background(), Template(), MeetingTypes()]);
                 Section(T("Names", "Namen"), [OwnName(), NamesFromOutlook()]);
                 Section(T("Private talk", "Privates"), [PrivateTalk()]);
                 break;
@@ -117,13 +119,18 @@ internal sealed partial class SettingsForm
 
     public void Detach()
     {
+        ClosePicker();
         runtime.SettingsChanged -= OnChanged;
         runtime.ModelCatalog.Changed -= OnChanged;
         runtime.DownloadProgressChanged -= OnDownload;
         runtime.AcceleratorChanged -= OnChanged;
     }
 
-    private void OnChanged(object? sender, EventArgs e) => View.Dispatcher.InvokeAsync(Refresh);
+    private void OnChanged(object? sender, EventArgs e) => View.Dispatcher.InvokeAsync(() =>
+    {
+        Refresh();
+        picker?.Refresh();
+    });
 
     private Window? Owner => Ui.OwnerOf(View);
 
@@ -565,161 +572,6 @@ internal sealed partial class SettingsForm
 
     // MARK: summary
 
-    private enum Writer { None, Automatic, ClaudeCode, Codex, Anthropic, OpenAi, OwnServer, Ollama }
-
-    private Grid SummaryService()
-    {
-        var detail = Ui.Detail("");
-        var row = Choice<Writer>("\uE8A5", SettingsSchema.Find("summary.backend")!.Label!, detail,
-        [
-            (Writer.None, T("Off (default)", "Aus (Standard)")),
-            (Writer.Automatic, T("Automatic", "Automatisch")),
-            (Writer.ClaudeCode, T("Claude (Subscription)", "Claude (Abo)")),
-            (Writer.Codex, T("ChatGPT (Subscription)", "ChatGPT (Abo)")),
-            (Writer.Anthropic, T("Claude (API key)", "Claude (API-Schlüssel)")),
-            (Writer.OpenAi, T("OpenAI (API key)", "OpenAI (API-Schlüssel)")),
-            (Writer.OwnServer, T("Custom server (OpenAI-compatible)", "Eigener Server (OpenAI-kompatibel)")),
-            (Writer.Ollama, T("Ollama (Local)", "Ollama (Lokal)")),
-        ], settings => !settings.Summary.Enabled ? Writer.None : settings.Summary.Backend switch
-        {
-            "auto" => Writer.Automatic,
-            "claude-cli" => Writer.ClaudeCode,
-            "codex-cli" => Writer.Codex,
-            "anthropic-api" => Writer.Anthropic,
-            "openai-api" => settings.Summary.UsesCompatibleOpenAi ? Writer.OwnServer : Writer.OpenAi,
-            "ollama" => Writer.Ollama,
-            "none" => Writer.None,
-            _ => null,
-        }, (settings, writer) =>
-        {
-            settings.Summary.Enabled = writer != Writer.None;
-            if (writer == Writer.None) return;
-            settings.Summary.Backend = writer switch
-            {
-                Writer.ClaudeCode => "claude-cli",
-                Writer.Codex => "codex-cli",
-                Writer.Anthropic => "anthropic-api",
-                Writer.OpenAi or Writer.OwnServer => "openai-api",
-                Writer.Ollama => "ollama",
-                _ => "auto",
-            };
-            if (writer is Writer.OpenAi or Writer.OwnServer) settings.Summary.OpenAiCompatible = writer == Writer.OwnServer;
-        });
-        refreshers.Add(() => detail.Text = runtime.Settings.Summary switch
-        {
-            { Enabled: false } or { Backend: "none" } => T("Summaries only: recording and transcripts work without an AI account",
-                "Nur für Zusammenfassungen: Aufnahme und Transkript laufen ohne KI-Konto"),
-            { Backend: "ollama" } summary when Uri.TryCreate(summary.OllamaBaseUrl, UriKind.Absolute, out var server) && KeyRouting.IsLocal(server) =>
-                "",
-            { Backend: "auto" } => T("First available service: transcript leaves this PC", "Erster verfügbarer Dienst: Transkript verlässt diesen PC"),
-            _ => T("Transcript leaves this PC", "Transkript verlässt diesen PC"),
-        });
-        return row;
-    }
-
-    /// <summary>
-    /// Whether the chosen program is here and signed in, with the one next step
-    /// if it is not. Only the chosen one is looked for: each look starts a
-    /// program or knocks on a server.
-    /// </summary>
-    private FrameworkElement ServiceState()
-    {
-        var words = Ui.Status();
-        var install = new ContentControl { Margin = new Thickness(10, 0, 0, 0), Focusable = false };
-        var signIn = Ui.Button(T("Sign in…", "Anmelden…"), () => { });
-        var said = new StackPanel { Orientation = Orientation.Horizontal };
-        said.Children.Add(words);
-        said.Children.Add(install);
-        var row = Below(WithAction(said, signIn));
-        string? shown = null;
-
-        async Task ShowAsync(string service)
-        {
-            words.Text = T("Checking…", "Suche läuft…");
-            words.SetResourceReference(TextBlock.ForegroundProperty, Ui.Secondary);
-            install.Visibility = signIn.Visibility = Visibility.Collapsed;
-            var (good, text) = (false, "");
-            if (service == "ollama") (good, text) = await OllamaAsync();
-            else
-            {
-                var status = await CliProbe.ProbeAsync(Tool(service));
-                (good, text) = (status.State == CliState.Ready, status.Text);
-                if (shown == service) signIn.Visibility = status.State == CliState.SignedOut ? Visibility.Visible : Visibility.Collapsed;
-            }
-            if (shown != service) return;
-            words.Text = text;
-            words.SetResourceReference(TextBlock.ForegroundProperty, good ? Ui.Good : Ui.Caution);
-            if (good || signIn.Visibility == Visibility.Visible) return;
-            install.Content = Ui.Link(T("Install", "Installieren"), service switch
-            {
-                "claude-cli" => "https://claude.com/product/claude-code",
-                "codex-cli" => "https://developers.openai.com/codex/cli/",
-                _ => "https://ollama.com/download/windows",
-            });
-            install.Visibility = Visibility.Visible;
-        }
-
-        signIn.Click += async (_, _) =>
-        {
-            if (shown is not { } service) return;
-            signIn.IsEnabled = false;
-            words.Text = T("Sign in via browser…", "Anmeldung im Browser…");
-            try { await CliProbe.SignInAsync(Tool(service)); }
-            finally { signIn.IsEnabled = true; }
-            await ShowAsync(service);
-        };
-        refreshers.Add(() =>
-        {
-            var summary = runtime.Settings.Summary;
-            var service = summary is { Enabled: true, Backend: "claude-cli" or "codex-cli" or "ollama" } ? summary.Backend : null;
-            row.Visibility = service is null ? Visibility.Collapsed : Visibility.Visible;
-            if (service == shown) return;
-            shown = service;
-            if (service is not null) _ = ShowAsync(service);
-        });
-        return row;
-    }
-
-    private static string Tool(string service) => service == "codex-cli" ? "codex" : "claude";
-
-    private async Task<(bool Good, string Text)> OllamaAsync()
-    {
-        try
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            using var response = await runtime.Http.GetAsync(runtime.Settings.Summary.OllamaBaseUrl.TrimEnd('/') + "/api/tags", timeout.Token);
-            return (response.IsSuccessStatusCode, T("Running", "Aktiv"));
-        }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException)
-        {
-            return (false, T("Not reachable", "Nicht erreichbar"));
-        }
-    }
-
-    private FrameworkElement SummaryKey()
-    {
-        var key = new KeyField(this);
-        var row = Below(key.View);
-        refreshers.Add(() =>
-        {
-            var summary = runtime.Settings.Summary;
-            var slot = !summary.Enabled ? null
-                : summary.Backend == "anthropic-api" ? SecretNames.Anthropic
-                : summary.Backend != "openai-api" ? null
-                : summary.UsesCompatibleOpenAi ? SecretNames.OpenAiCompatible : SecretNames.OpenAi;
-            row.Visibility = slot is null ? Visibility.Collapsed : Visibility.Visible;
-            if (slot is null) return;
-            key.Show(slot, slot == SecretNames.Anthropic ? "https://console.anthropic.com/settings/keys"
-                : slot == SecretNames.OpenAi ? "https://platform.openai.com/api-keys" : null);
-        });
-        return row;
-    }
-
-    private FrameworkElement SummaryServer() => Server("summary.openai_base_url",
-        settings => settings.Summary is { Enabled: true, Backend: "openai-api", UsesCompatibleOpenAi: true },
-        settings => settings.Summary.EffectiveOpenAiBaseUrl,
-        (settings, address) => settings.Summary.OpenAiBaseUrl = address.Length > 0 ? address : new SummarySettings().OpenAiBaseUrl);
-
     private FrameworkElement TranscriptionServer() => Server("transcription.own_server.base_url",
         settings => Provider(settings) == TranscriptionSettings.OwnServer,
         settings => settings.Transcription.Server.BaseUrl,
@@ -728,14 +580,16 @@ internal sealed partial class SettingsForm
     /// <summary>The address of a server of the user's own, under the service that uses it.</summary>
     private FrameworkElement Server(string path, Func<AppSettings, bool> used, Func<AppSettings, string> read, Action<AppSettings, string> write)
     {
-        var (view, box) = Ui.Field("https://server.example/v1", 340);
+        var row = Below(Address(path, read, write));
+        refreshers.Add(() => row.Visibility = used(runtime.Settings) ? Visibility.Visible : Visibility.Collapsed);
+        return row;
+    }
+
+    private Grid Address(string path, Func<AppSettings, string> read, Action<AppSettings, string> write, double width = 340)
+    {
+        var (view, box) = Ui.Field("https://server.example/v1", width);
         System.Windows.Automation.AutomationProperties.SetName(box, SettingsSchema.Find(path)!.Label!);
-        var row = Below(view);
-        refreshers.Add(() =>
-        {
-            row.Visibility = used(runtime.Settings) ? Visibility.Visible : Visibility.Collapsed;
-            if (!box.IsKeyboardFocusWithin) box.Text = read(runtime.Settings);
-        });
+        refreshers.Add(() => { if (!box.IsKeyboardFocusWithin) box.Text = read(runtime.Settings); });
         OnLeave(box, () =>
         {
             var address = box.Text.Trim();
@@ -749,32 +603,7 @@ internal sealed partial class SettingsForm
             }
             Change(settings => write(settings, address));
         });
-        return row;
-    }
-
-    /// <summary>
-    /// The model of the service that writes the notes, picked from what the
-    /// provider offers now: a typed name only showed its typo after the next meeting.
-    /// </summary>
-    private Grid Model()
-    {
-        var label = SettingsSchema.Find(SummaryOptions.ClaudeModel)!.Label!;
-        var combo = Combo(label);
-        combo.DisplayMemberPath = nameof(SettingMenuItem.Label);
-        var row = Ui.Row(Ui.Symbol("\uE950"), Ui.Title(label), null, combo);
-        var path = SummaryOptions.ClaudeModel;
-        refreshers.Add(() =>
-        {
-            row.Visibility = runtime.Settings.Summary.IsOn ? Visibility.Visible : Visibility.Collapsed;
-            // A list that arrives while somebody looks through it would move the line under the pointer.
-            if (row.Visibility != Visibility.Visible || combo.IsDropDownOpen) return;
-            path = SummaryOptions.ModelPath(runtime.SummaryService());
-            var (items, selected) = runtime.ModelMenu(path);
-            combo.ItemsSource = items;
-            combo.SelectedIndex = selected;
-        });
-        combo.SelectionChanged += (_, _) => Store(path, combo);
-        return row;
+        return view;
     }
 
     /// <summary>One folder on screen; config.json takes more, and single files.</summary>
@@ -927,7 +756,8 @@ internal sealed partial class SettingsForm
         if (settings.Transcription.Enabled && !runtime.TranscriptionPlan().Usable)
             left.Add(Provider(settings) is null ? T("speech model", "Sprachmodell")
                 : Provider(settings) == TranscriptionSettings.OwnServer ? T("server URL", "Server-Adresse") : T("transcription API key", "Transkriptions-Schlüssel"));
-        if (settings.Summary.IsOn && runtime.LanguageModels.For(EgressPurpose.Summary).Count == 0)
+        if (NeedsModel(settings)) left.Add(T("model", "Modell"));
+        else if (settings.Summary.IsOn && runtime.LanguageModels.For(EgressPurpose.Summary).Count == 0)
             left.Add(T("summary service", "Zusammenfassungsdienst"));
         return left;
     }

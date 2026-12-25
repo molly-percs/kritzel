@@ -171,4 +171,88 @@ public sealed class ModelCatalogTests
         var (_, onDefault) = SummaryOptions.Menu(listed, null, "qwen3:8b");
         Assert.Equal(0, onDefault);
     }
+
+    [Fact]
+    public void Codex_lists_only_visible_models_in_priority_order_without_ultra_or_persistent()
+    {
+        const string json = """
+            {"models":[
+              {"slug":"gpt-6-luna","display_name":"GPT-6-Luna","visibility":"list","priority":9,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"}]},
+              {"slug":"gpt-reserve","display_name":"GPT-Reserve","visibility":"hide","priority":4,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"}]},
+              {"slug":"gpt-6.3-astra","display_name":"GPT-6.3-Astra","visibility":"list","priority":1,"default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"},{"effort":"ultra"},{"effort":"persistent"}]}
+            ]}
+            """;
+        var models = ModelCatalogParser.Codex(json)!;
+
+        Assert.Equal(["gpt-6.3-astra", "gpt-6-luna"], models.Select(model => model.Id));
+        Assert.Equal("GPT-6.3-Astra", models[0].Label);
+        Assert.Equal(["low", "medium", "high", "xhigh", "max"], models[0].Efforts);
+        Assert.Equal("low", models[0].DefaultEffort);
+        Assert.Equal(["low", "medium", "high"], models[1].Efforts);
+        Assert.Equal("medium", models[1].DefaultEffort);
+    }
+
+    [Fact]
+    public void Anthropic_marks_older_models_of_each_family_and_includes_latest_aliases_for_cli()
+    {
+        var builtInApi = ModelCatalogParser.BuiltInClaude(withAliases: false);
+        Assert.Contains(builtInApi, model => model.Id == "claude-sonnet-5-6" && !model.Older);
+        Assert.Contains(builtInApi, model => model.Id == "claude-opus-5-6" && !model.Older);
+        Assert.Contains(builtInApi, model => model.Id == "claude-sonnet-5-5" && model.Older);
+        Assert.Contains(builtInApi, model => model.Id == "claude-opus-5-5" && model.Older);
+        Assert.DoesNotContain(builtInApi, model => model.Id == "sonnet");
+
+        var builtInCli = ModelCatalogParser.BuiltInClaude(withAliases: true);
+        Assert.Contains(builtInCli, model => model.Id == "sonnet");
+        Assert.Contains(builtInCli, model => model.Id == "opus");
+        Assert.Contains(builtInCli, model => model.Id == "haiku");
+        Assert.Contains(builtInCli, model => model.Id == "fable");
+    }
+
+    [Fact]
+    public void OpenAi_attaches_efforts_only_to_reasoning_models()
+    {
+        const string body = """
+            {"data":[
+              {"id":"gpt-5","created":200},
+              {"id":"gpt-4o","created":150},
+              {"id":"gpt-5-chat-latest","created":210},
+              {"id":"o3-mini","created":180}
+            ]}
+            """;
+        var official = ModelCatalogParser.OpenAi(body, officialOpenAi: true)!;
+        Assert.Equal(["low", "medium", "high"], official.Single(model => model.Id == "gpt-5").Efforts);
+        Assert.Equal(["low", "medium", "high"], official.Single(model => model.Id == "o3-mini").Efforts);
+        Assert.Empty(official.Single(model => model.Id == "gpt-4o").Efforts!);
+        Assert.Empty(official.Single(model => model.Id == "gpt-5-chat-latest").Efforts!);
+
+        var ownServer = ModelCatalogParser.OpenAi(body, officialOpenAi: false)!;
+        Assert.All(ownServer, model => Assert.Null(model.Efforts));
+    }
+
+    [Fact]
+    public async Task Gemini_lists_text_models_with_documented_efforts_and_marks_older_generations()
+    {
+        const string body = """
+            {"data":[
+              {"id":"models/gemini-3.8-flash"},
+              {"id":"models/gemini-4-neon"},
+              {"id":"models/gemini-helium"},
+              {"id":"models/text-embedding-004"},
+              {"id":"models/gemini-3-pro-image"}
+            ]}
+            """;
+        var stub = new Stub(_ => Json(body));
+        var models = await new ModelCatalogClient(new HttpClient(stub)).GeminiAsync("gem-key", CancellationToken.None);
+
+        Assert.Equal(ModelCatalogClient.GeminiModelsUrl, stub.Requests.Single().RequestUri!.ToString());
+        Assert.Equal("Bearer gem-key", stub.Requests.Single().Headers.Authorization!.ToString());
+        Assert.Equal(["gemini-4-neon", "gemini-helium", "gemini-3.8-flash"], models!.Select(model => model.Id));
+        Assert.Equal(["low", "medium", "high", "xhigh"], models![0].Efforts);
+        Assert.False(models[0].Older);
+        Assert.Equal(["minimal", "low", "medium", "high", "xhigh"], models[1].Efforts);
+        Assert.False(models[1].Older);
+        Assert.Equal(["low", "medium", "high"], models[2].Efforts);
+        Assert.True(models[2].Older);
+    }
 }

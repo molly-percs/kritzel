@@ -1,26 +1,33 @@
+using Kritzel.Core.Localization;
 using Kritzel.Core.Processing;
 
 namespace Kritzel.Core.Tests;
 
 public sealed class MeetingTypeTextsTests
 {
-    private const string Rules = "Jeder dieser Teile ist ein eigener Absatz.";
+    private static string Rules => Localized.T("Each of these parts is its own paragraph.", "Jeder dieser Teile ist ein eigener Absatz.");
+    private static string Title => Localized.T("**Meeting title | DD.MM.YYYY**", "**Meetingtitel | TT.MM.JJJJ**");
+    public static TheoryData<InterfaceLanguage> Languages => new(Enum.GetValues<InterfaceLanguage>());
     private static readonly string[] BuiltIn = [MeetingTypes.Standard, MeetingTypes.Client, MeetingTypes.Interview, MeetingTypes.Weekly];
 
     private static MeetingType Type(string folder, string id) => MeetingTypes.Load(folder, null).Single(type => type.Id == id);
 
-    [Fact]
-    public void A_built_in_text_is_shown_without_what_all_of_them_share_and_comes_back_whole()
+    [Theory, MemberData(nameof(Languages))]
+    public void A_built_in_text_is_shown_without_what_all_of_them_share_and_comes_back_whole(InterfaceLanguage language)
     {
         foreach (var id in BuiltIn)
         {
+            using var _ = Localized.Use(language);
             var template = MeetingTypes.BuiltIn(id);
             var shown = MeetingTypeTexts.Shown(template.ReplaceLineEndings("\r\n") + "\r\n");
             Assert.DoesNotContain(Rules, shown);
-            Assert.DoesNotContain("Meetingtitel", shown);
+            Assert.DoesNotContain(Title, shown);
             Assert.DoesNotContain("Markdown", shown);
-            Assert.StartsWith("Schreibe aus dem Transkript", shown);
+            Assert.StartsWith(Localized.T("Write concise", "Schreibe aus dem Transkript"), shown);
             Assert.Equal(template.ReplaceLineEndings("\n"), MeetingTypeTexts.Whole(shown));
+            // The windows may be in the other language by the time it is saved.
+            using var other = Localized.Use(language == InterfaceLanguage.German ? InterfaceLanguage.English : InterfaceLanguage.German);
+            Assert.Equal(shown, MeetingTypeTexts.Shown(template));
             Assert.Equal(template.ReplaceLineEndings("\n"), MeetingTypeTexts.Whole(shown.ReplaceLineEndings("\r\n")));
         }
     }
@@ -31,16 +38,61 @@ public sealed class MeetingTypeTextsTests
     [InlineData("**Decisions**\n- From the transcript")]
     public void A_few_words_become_a_whole_instruction_and_are_shown_as_they_were_written(string text)
     {
-        var whole = MeetingTypeTexts.Whole(text);
-        Assert.Contains(Rules, whole);
-        Assert.Contains("**Meetingtitel | TT.MM.JJJJ**\n", whole);
-        // What is to be done with the transcript is added only where nothing says it.
-        Assert.Equal(!text.Contains("transcript"), whole.StartsWith("Schreibe aus dem Transkript", StringComparison.Ordinal));
-        Assert.All(text.Split('\n'), line => Assert.Contains(line, whole));
-        Assert.Equal(text, MeetingTypeTexts.Shown(whole));
-        Assert.Equal(whole, MeetingTypeTexts.Whole(MeetingTypeTexts.Shown(whole)));
-        // The title stands above the first heading.
-        if (text.Contains("**Decisions**")) Assert.True(whole.IndexOf("**Meetingtitel", StringComparison.Ordinal) < whole.IndexOf("**Decisions**", StringComparison.Ordinal));
+        foreach (var language in Enum.GetValues<InterfaceLanguage>())
+        {
+            using var _ = Localized.Use(language);
+            var whole = MeetingTypeTexts.Whole(text);
+            Assert.Contains(Rules, whole);
+            Assert.Contains(Title + "\n", whole);
+            // What is to be done with the transcript is added only where nothing says it.
+            Assert.Equal(!text.Contains("transcript"), whole.StartsWith(Localized.T("Write concise meeting notes", "Schreibe aus dem Transkript"), StringComparison.Ordinal));
+            Assert.All(text.Split('\n'), line => Assert.Contains(line, whole));
+            // The title stands above the first heading.
+            if (text.Contains("**Decisions**")) Assert.True(whole.IndexOf(Title, StringComparison.Ordinal) < whole.IndexOf("**Decisions**", StringComparison.Ordinal));
+            foreach (var later in Enum.GetValues<InterfaceLanguage>())
+            {
+                using var then = Localized.Use(later);
+                Assert.Equal(text, MeetingTypeTexts.Shown(whole));
+                Assert.Equal(whole, MeetingTypeTexts.Whole(whole));
+                Assert.Equal(whole, MeetingTypeTexts.Whole(text, whole));
+            }
+        }
+    }
+
+    [Fact]
+    public void A_text_changed_after_the_windows_got_another_language_keeps_its_own()
+    {
+        using var folder = new TemporaryDirectory();
+        const string german = "Jeder dieser Teile ist ein eigener Absatz.", english = "Each of these parts";
+        string first;
+        using (Localized.Use(InterfaceLanguage.German)) first = MeetingTypeTexts.Whole("Nur Beschlüsse");
+        using var _ = Localized.Use(InterfaceLanguage.English);
+        MeetingTypeTexts.Save(folder.Path, null, "Runde", MeetingTypeTexts.Whole("Nur Beschlüsse und Fristen", first));
+        var changed = Type(folder.Path, "Runde").Template;
+        Assert.True(changed.Contains(german) && !changed.Contains(english));
+        Assert.Equal("Nur Beschlüsse und Fristen", MeetingTypeTexts.Shown(changed));
+
+        // A changed text of kritzel's own, and the way back from it, which is in the new language.
+        var client = MeetingTypes.BuiltIn("client", InterfaceLanguage.German);
+        var shown = MeetingTypeTexts.Shown(client) + "\nKurz.";
+        MeetingTypeTexts.Save(folder.Path, "client", "client", shown);
+        changed = Type(folder.Path, "client").Template;
+        Assert.True(changed.Contains(german) && !changed.Contains(english));
+        Assert.Equal(shown, MeetingTypeTexts.Shown(changed));
+        MeetingTypeTexts.Save(folder.Path, "client", "client", MeetingTypeTexts.Whole(MeetingTypeTexts.Shown(MeetingTypes.BuiltIn("client")), changed));
+        Assert.False(File.Exists(Path.Combine(folder.Path, "client.md")));
+        Assert.StartsWith("Write concise client meeting notes", Type(folder.Path, "client").Template);
+    }
+
+    [Fact]
+    public void Only_ones_own_words_make_a_type_another_one()
+    {
+        MeetingType Client(string template) => new("client", "Client", template);
+        var english = Client(MeetingTypes.BuiltIn("client", InterfaceLanguage.English));
+        var german = Client(MeetingTypes.BuiltIn("client", InterfaceLanguage.German));
+        Assert.True(MeetingTypeTexts.Same(english, german));
+        Assert.False(MeetingTypeTexts.Same(english, Client("mine")));
+        Assert.False(MeetingTypeTexts.Same(english with { Id = "Board" }, german with { Id = "Board" }));
     }
 
     [Fact]
@@ -52,7 +104,7 @@ public sealed class MeetingTypeTextsTests
         Assert.Equal(byHand, Type(folder.Path, "Board").Template);
         Assert.Equal(byHand.ReplaceLineEndings("\n"), MeetingTypeTexts.Shown(byHand));
         // The rules changed by one word are somebody's own.
-        var changed = SummaryTemplate.Default.Replace("Keine Einleitung", "Eine Einleitung");
+        var changed = SummaryTemplate.German.Replace("Keine Einleitung", "Eine Einleitung");
         Assert.Equal(changed.ReplaceLineEndings("\n"), MeetingTypeTexts.Shown(changed));
     }
 

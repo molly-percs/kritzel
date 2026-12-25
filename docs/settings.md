@@ -49,6 +49,12 @@ it changes, and says so in the settings window if a line has a mistake.
 | Key | Default | Meaning |
 |---|---|---|
 | `summary.effort` | `"medium"` | How hard Claude thinks: `low`, `medium`, `high`, `xhigh` or `max` |
+| `summary.codex_model`, `summary.codex_effort` | empty | Last chosen ChatGPT subscription (Codex) model and effort (`low` to `max`) |
+| `summary.openai_model`, `summary.openai_effort` | empty | Last chosen OpenAI API model and effort |
+| `summary.gemini_api_model`, `summary.gemini_api_effort` | empty | Last chosen Gemini API model and effort |
+| `summary.server_model`, `summary.server` | empty | Last chosen model on a custom server (`"ollama"` when using Ollama) |
+| `summary.access` | `{}` | Remembered access mode (`subscription` or `api-key`) per provider |
+| `summary.favourites` | `[]` | Models pinned to the top of the picker as `"provider/model"` |
 | `summary.template` | built in | Your own instructions for the summary, as text. In the settings window it is the *Standard template*, and among the meeting types the one called *Standard*. Without this line kritzel uses its own |
 | `summary.meeting_types` | `false` | A structure of its own for client meetings, interviews, weeklies and the types you add. See [Meeting types](#meeting-types) |
 | `summary.context_files` | none | Single files with background knowledge, besides the folder |

@@ -297,6 +297,71 @@ public sealed class KritzelRuntime : IAsyncDisposable
     /// <summary>The models each summary service offers, asked of the provider in the background.</summary>
     public ModelCatalogService ModelCatalog { get; }
 
+    /// <summary>A provider's models in its own order, at once from memory; <see cref="ModelCatalogService.Changed"/> tells of a newer list.</summary>
+    /// <remarks>A model in use or used last that the provider does not list stays at the end, so it is never lost by looking.</remarks>
+    public IReadOnlyList<CatalogModel> Models(ModelProvider provider)
+    {
+        var summary = SettledAccess(Settings.Summary, provider);
+        var models = ModelCatalog.For(ModelChoices.Service(summary, provider), ModelChoices.As(summary, provider)).Models;
+        return ModelChoices.Remembered(summary, provider) is { } kept && !models.Any(model => model.Id == kept.ModelId)
+            ? [.. models, ModelCatalogService.Unlisted(kept)]
+            : models;
+    }
+
+    /// <summary>The model that writes the notes. Null: off, <c>auto</c> from the file, or nothing picked yet.</summary>
+    public ModelChoice? CurrentModel => ModelChoices.Current(Settings.Summary);
+
+    /// <summary>The model a provider was last used with, or null.</summary>
+    public ModelChoice? RememberedModel(ModelProvider provider) => ModelChoices.Remembered(SettledAccess(Settings.Summary, provider), provider);
+
+    /// <summary>Puts a model in use; null turns summaries off. Without an effort the last one is kept where the model has it, else its default.</summary>
+    public void ChooseModel(ModelChoice? choice)
+    {
+        if (choice is not null && Models(choice.Provider).FirstOrDefault(model => model.Id == choice.ModelId) is { Efforts: not null } model)
+            choice = choice with { Effort = ModelChoices.Effort(model, choice.Effort ?? RememberedModel(choice.Provider)?.Effort) };
+        Update(settings =>
+        {
+            if (choice is not null) settings.Summary = SettledAccess(settings.Summary, choice.Provider);
+            ModelChoices.Choose(settings.Summary, choice);
+        });
+    }
+
+    public ModelAccess Access(ModelProvider provider) =>
+        ModelChoices.Access(SettledAccess(Settings.Summary, provider), provider) ?? ModelAccess.Subscription;
+
+    public void SetAccess(ModelProvider provider, ModelAccess access)
+    {
+        // What is on offer the other way decides whether the model in use can stay.
+        var other = Settings.Summary.Clone();
+        ModelChoices.SetAccess(other, provider, access, []);
+        var offered = ModelCatalog.For(ModelChoices.Service(other, provider), ModelChoices.As(other, provider)).Models;
+        Update(settings => ModelChoices.SetAccess(settings.Summary, provider, access, offered));
+    }
+
+    public IReadOnlyList<FavouriteModel> FavouriteModels => ModelChoices.Favourites(Settings.Summary);
+
+    public void SetFavourite(FavouriteModel model, bool on) => Update(settings => ModelChoices.SetFavourite(settings.Summary, model, on));
+
+    /// <summary>The address of the user's own server with <c>/v1</c>; the Ollama on this computer when none was given.</summary>
+    public string ServerAddress => ModelChoices.ServerAddress(Settings.Summary);
+
+    public void SetServerAddress(string address) => Update(settings => ModelChoices.SetServerAddress(settings.Summary, address));
+
+    /// <summary>Where nobody has said how a provider is paid, a key without its program says it.</summary>
+    private SummarySettings SettledAccess(SummarySettings summary, ModelProvider provider)
+    {
+        if (ModelChoices.Access(summary, provider) is not null) return summary;
+        var (secret, tool) = provider switch
+        {
+            ModelProvider.Claude => (SecretNames.Anthropic, "claude"),
+            _ => (SecretNames.OpenAi, "codex"),
+        };
+        if (string.IsNullOrWhiteSpace(secrets.Get(secret)) || CommandLineTools.Find(tool) is not null) return summary;
+        var settled = summary.Clone();
+        ModelChoices.SetAccess(settled, provider, ModelAccess.ApiKey, []);
+        return settled;
+    }
+
     /// <summary>A setting's dropdown.</summary>
     public (IReadOnlyList<SettingMenuItem> Items, int Selected) Menu(SettingEntry entry) =>
         SettingsSchema.Menu(entry, GetValue(entry.Path), store.HomeDirectory);
@@ -332,7 +397,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
                 var openAi = SummaryService() == "codex-cli" ? "codex-cli" : "openai-api";
                 // codex is told no model while the default is stored, so there the
                 // default is Codex's own choice rather than the API model's name.
-                return SummaryOptions.Menu(ModelCatalog.For(openAi, summary).Models, summary.OpenAiModel, new SummarySettings().OpenAiModel,
+                return SummaryOptions.Menu(ModelCatalog.For(openAi, summary).Models, summary.OpenAiModel, SummarySettings.DefaultOpenAiModel,
                     openAi == "codex-cli" ? T("Codex default model", "Codex-Standardmodell") : null);
             default:
                 return SummaryOptions.Menu(ModelCatalog.For("ollama", summary).Models, summary.OllamaModel, new SummarySettings().OllamaModel);
@@ -496,7 +561,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
         else
         {
             var template = MeetingTypeTexts.Whole(text);
-            Update(settings => settings.Summary.Template = MeetingTypeTexts.Same(template, SummaryTemplate.Default) ? null : template);
+            Update(settings => settings.Summary.Template = Kritzel.Core.Processing.MeetingTypes.IsBuiltInText(Kritzel.Core.Processing.MeetingTypes.Standard, template) ? null : template);
         }
     }
 

@@ -34,6 +34,7 @@ public static class KeyCheck
                 message.Headers.TryAddWithoutValidation("x-api-key", key);
                 message.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01");
             }),
+            SecretNames.Gemini => Get(ModelCatalogClient.GeminiModelsUrl, message => message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key)),
             _ => throw new ArgumentOutOfRangeException(nameof(service)),
         };
         using (request)

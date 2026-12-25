@@ -23,6 +23,7 @@
     <ApplicationDefinition Remove="App.xaml" />
     <Page Include="App.xaml" />
     <Resource Include="Assets\kritzel.ico" />
+    <Resource Include="Assets\logos\*.svg" />
     <!-- kritzel is built on Amanu; its MIT licence travels with every copy. -->
     <Content Include="../../LICENSE" Link="Licenses/LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../Licenses/*.txt" LinkBase="Licenses" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

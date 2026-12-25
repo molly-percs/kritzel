@@ -28,6 +28,9 @@ public sealed class SettingsSchemaTests
         settings.Summary.Template = "t";
         settings.Summary.Model = "m";
         settings.Summary.OpenAiCompatible = true;
+        settings.Summary.OpenAiModel = settings.Summary.OpenAiEffort = settings.Summary.CodexModel = settings.Summary.CodexEffort = "m";
+        settings.Summary.GeminiModel = settings.Summary.GeminiEffort = settings.Summary.GeminiApiModel = settings.Summary.GeminiApiEffort = "m";
+        settings.Summary.ServerModel = settings.Summary.Server = "m";
         settings.SpeakerNames.Model = "m";
         settings.UserName = "me";
         settings.Guest.Name = "Notes";
@@ -52,6 +55,9 @@ public sealed class SettingsSchemaTests
         settings.Summary.Template = "t";
         settings.Summary.Model = "m";
         settings.Summary.OpenAiCompatible = true;
+        settings.Summary.OpenAiModel = settings.Summary.OpenAiEffort = settings.Summary.CodexModel = settings.Summary.CodexEffort = "m";
+        settings.Summary.GeminiModel = settings.Summary.GeminiEffort = settings.Summary.GeminiApiModel = settings.Summary.GeminiApiEffort = "m";
+        settings.Summary.ServerModel = settings.Summary.Server = "m";
         settings.SpeakerNames.Model = "m";
         settings.UserName = "me";
         settings.Guest.Name = "Notes";

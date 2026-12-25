@@ -12,7 +12,9 @@ namespace Kritzel.Core.Processing;
 /// The thinking depths the model accepts, when the provider says; null when it
 /// does not, which keeps every depth on offer as before.
 /// </param>
-public sealed record CatalogModel(string Id, string Label, IReadOnlyList<string>? Efforts = null);
+/// <param name="DefaultEffort">The depth the provider recommends for the model.</param>
+/// <param name="Older">Has a newer model of its family beside it and belongs under "more".</param>
+public sealed record CatalogModel(string Id, string Label, IReadOnlyList<string>? Efforts = null, string? DefaultEffort = null, bool Older = false);
 
 /// <summary>Where a list of models came from, so the settings can say how current it is.</summary>
 public enum ModelListSource
@@ -42,6 +44,8 @@ public sealed record ModelList(IReadOnlyList<CatalogModel> Models, ModelListSour
 public sealed class ModelCatalogClient(HttpClient http, TimeSpan? timeout = null)
 {
     public const string AnthropicModelsUrl = "https://api.anthropic.com/v1/models";
+    public const string GeminiBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai";
+    public const string GeminiModelsUrl = GeminiBaseUrl + "/models";
 
     private readonly TimeSpan timeout = timeout ?? TimeSpan.FromSeconds(5);
 
@@ -67,7 +71,17 @@ public sealed class ModelCatalogClient(HttpClient http, TimeSpan? timeout = null
             if (!parsed.Value.HasMore || parsed.Value.LastId is null) break;
             after = parsed.Value.LastId;
         }
-        return ModelCatalogParser.Distinct(models);
+        return ModelCatalogParser.MarkOlderClaude(ModelCatalogParser.Distinct(models));
+    }
+
+    /// <summary>The Gemini models available through Google's OpenAI-compatible endpoint.</summary>
+    public async Task<IReadOnlyList<CatalogModel>?> GeminiAsync(string key, CancellationToken cancellationToken)
+    {
+        using var deadline = Deadline(cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, GeminiModelsUrl);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        var body = await SendAsync(request, deadline.Token).ConfigureAwait(false);
+        return body is null ? null : ModelCatalogParser.Gemini(body);
     }
 
     /// <summary>The models of OpenAI or of an OpenAI-compatible server, from <c>{base}/models</c>.</summary>
@@ -128,11 +142,111 @@ public static partial class ModelCatalogParser
                 if (item["id"]?.GetValueKind() != JsonValueKind.String) continue;
                 var id = Bare(item["id"]!.GetValue<string>());
                 var label = item["display_name"]?.GetValueKind() == JsonValueKind.String ? item["display_name"]!.GetValue<string>() : id;
-                models.Add(new CatalogModel(id, label, Efforts(item["capabilities"])));
+                var efforts = Efforts(item["capabilities"]);
+                var defaultEffort = efforts is { Count: > 0 } && efforts.Contains("medium") ? "medium" : null;
+                models.Add(new CatalogModel(id, label, efforts, defaultEffort));
             }
             var hasMore = root["has_more"]?.GetValueKind() == JsonValueKind.True;
             var last = root["last_id"]?.GetValueKind() == JsonValueKind.String ? root["last_id"]!.GetValue<string>() : null;
             return (models, hasMore, last);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Marks every older model of a Claude family (opus, sonnet, haiku, fable) as
+    /// <see cref="CatalogModel.Older"/> while keeping the newest of each family on top.
+    /// </summary>
+    public static IReadOnlyList<CatalogModel> MarkOlderClaude(IReadOnlyList<CatalogModel> models)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        return models.Select(model =>
+        {
+            var family = ClaudeFamily(model.Id);
+            var older = family is not null && !seen.Add(family);
+            return older ? model with { Older = true } : model;
+        }).ToArray();
+    }
+
+    private static string? ClaudeFamily(string id)
+    {
+        foreach (var family in new[] { "opus", "sonnet", "haiku", "fable" })
+            if (id.StartsWith("claude-" + family + "-", StringComparison.OrdinalIgnoreCase)) return family;
+        return null;
+    }
+
+    /// <summary>
+    /// The aliases Claude Code resolves to the latest model of each family, offered
+    /// as explicit "always latest" choices alongside the pinned model versions.
+    /// </summary>
+    public static IReadOnlyList<CatalogModel> ClaudeAliases() =>
+    [
+        new("sonnet", T("Claude Sonnet (Latest)", "Claude Sonnet (Aktuell)"), SummarySettings.Efforts, "medium"),
+        new("opus", T("Claude Opus (Latest)", "Claude Opus (Aktuell)"), SummarySettings.Efforts, "medium"),
+        new("haiku", T("Claude Haiku (Latest)", "Claude Haiku (Aktuell)"), ["low", "medium", "high"], "medium"),
+        new("fable", T("Claude Fable (Latest)", "Claude Fable (Aktuell)"), SummarySettings.Efforts, "medium"),
+    ];
+
+    /// <summary>The built-in Claude lineup when no live Models API list is available.</summary>
+    public static IReadOnlyList<CatalogModel> BuiltInClaude(bool withAliases)
+    {
+        var models = SettingsSchema.ClaudeModelOptions.Select(option =>
+        {
+            IReadOnlyList<string> efforts = option.Value.Contains("haiku", StringComparison.OrdinalIgnoreCase)
+                ? ["low", "medium", "high"]
+                : SummarySettings.Efforts;
+            return new CatalogModel(option.Value, option.Label, efforts, "medium");
+        }).ToArray();
+        var marked = MarkOlderClaude(models);
+        return withAliases ? [.. marked, .. ClaudeAliases()] : marked;
+    }
+
+    /// <summary>
+    /// The ChatGPT subscription models from <c>codex debug models</c>: only models
+    /// with <c>visibility == "list"</c>, ordered by <c>priority</c>, with effort
+    /// levels restricted to <c>low</c>.. <c>max</c> (<c>ultra</c> and <c>persistent</c>
+    /// do not fit a meeting summary).
+    /// </summary>
+    public static IReadOnlyList<CatalogModel>? Codex(string json)
+    {
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject root || root["models"] is not JsonArray list) return null;
+            var allowed = SummarySettings.Efforts;
+            var parsed = new List<(int Priority, CatalogModel Model)>();
+            foreach (var item in list.OfType<JsonObject>())
+            {
+                if (item["visibility"]?.GetValueKind() != JsonValueKind.String
+                    || !string.Equals(item["visibility"]!.GetValue<string>(), "list", StringComparison.Ordinal))
+                    continue;
+                if (item["slug"]?.GetValueKind() != JsonValueKind.String) continue;
+                var slug = item["slug"]!.GetValue<string>().Trim();
+                if (slug.Length == 0) continue;
+                var label = item["display_name"]?.GetValueKind() == JsonValueKind.String && !string.IsNullOrWhiteSpace(item["display_name"]!.GetValue<string>())
+                    ? item["display_name"]!.GetValue<string>()
+                    : slug;
+                var priority = item["priority"]?.GetValueKind() == JsonValueKind.Number ? item["priority"]!.GetValue<int>() : int.MaxValue;
+                IReadOnlyList<string>? efforts = null;
+                if (item["supported_reasoning_levels"] is JsonArray levels)
+                {
+                    efforts = levels.OfType<JsonObject>()
+                        .Select(level => level["effort"]?.GetValueKind() == JsonValueKind.String ? level["effort"]!.GetValue<string>() : null)
+                        .OfType<string>()
+                        .Where(level => allowed.Contains(level))
+                        .Distinct(StringComparer.Ordinal)
+                        .ToArray();
+                }
+                var defaultEffort = item["default_reasoning_level"]?.GetValueKind() == JsonValueKind.String
+                    ? item["default_reasoning_level"]!.GetValue<string>()
+                    : null;
+                if (defaultEffort is not null && (efforts is null || !efforts.Contains(defaultEffort)))
+                    defaultEffort = null;
+                parsed.Add((priority, new CatalogModel(slug, label, efforts, defaultEffort)));
+            }
+            return Distinct(parsed.OrderBy(entry => entry.Priority).ThenBy(entry => entry.Model.Id, StringComparer.Ordinal).Select(entry => entry.Model));
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
         {
@@ -156,7 +270,11 @@ public static partial class ModelCatalogParser
                 .Where(item => !officialOpenAi || WritesText(item.Id))
                 .OrderByDescending(item => item.Created)
                 .ThenBy(item => item.Id, StringComparer.Ordinal)
-                .Select(item => new CatalogModel(item.Id, item.Id));
+                .Select(item => officialOpenAi
+                    ? OpenAiSupportsEffort(item.Id)
+                        ? new CatalogModel(item.Id, item.Id, ["low", "medium", "high"], "medium")
+                        : new CatalogModel(item.Id, item.Id, [])
+                    : new CatalogModel(item.Id, item.Id));
             return Distinct(models);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
@@ -164,6 +282,87 @@ public static partial class ModelCatalogParser
             return null;
         }
     }
+
+    /// <summary>Whether an official OpenAI API model accepts the <c>reasoning_effort</c> parameter.</summary>
+    public static bool OpenAiSupportsEffort(string id)
+    {
+        var lower = id.ToLowerInvariant();
+        if (lower.Contains("-chat-latest") || lower.StartsWith("o1-mini") || lower.StartsWith("o1-preview")) return false;
+        return lower.StartsWith("o1") || lower.StartsWith("o3") || lower.StartsWith("o4")
+            || lower.StartsWith("gpt-5") || lower.StartsWith("gpt-6");
+    }
+
+    /// <summary>The Gemini models known from Google's official documentation.</summary>
+    public static IReadOnlyList<CatalogModel> BuiltInGemini() =>
+    [
+        new("gemini-4-neon", "Gemini 4 Neon", ["low", "medium", "high", "xhigh"], "medium"),
+        new("gemini-4-carbon", "Gemini 4 Carbon", ["low", "medium", "high"], "medium"),
+        new("gemini-4-hydrogen", "Gemini 4 Hydrogen", ["low", "medium", "high", "xhigh"], "medium"),
+        new("gemini-helium", "Gemini Helium", ["minimal", "low", "medium", "high", "xhigh"], "medium"),
+        new("gemini-3.8-flash", "Gemini 3.8 Flash", ["low", "medium", "high"], "medium", Older: true),
+        new("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", ["low", "medium", "high"], "medium", Older: true),
+    ];
+
+    /// <summary>The Gemini text models from Google's OpenAI-compatible <c>/models</c> endpoint.</summary>
+    public static IReadOnlyList<CatalogModel>? Gemini(string json)
+    {
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject root || root["data"] is not JsonArray data) return null;
+            var known = BuiltInGemini().ToDictionary(model => model.Id, StringComparer.Ordinal);
+            var order = BuiltInGemini().Select((model, index) => (model.Id, index)).ToDictionary(pair => pair.Id, pair => pair.index, StringComparer.Ordinal);
+            var models = new List<CatalogModel>();
+            foreach (var item in data.OfType<JsonObject>())
+            {
+                if (item["id"]?.GetValueKind() != JsonValueKind.String) continue;
+                var raw = item["id"]!.GetValue<string>().Trim();
+                var id = raw.StartsWith("models/", StringComparison.OrdinalIgnoreCase) ? raw["models/".Length..] : raw;
+                if (!id.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase) || !WritesGeminiText(id)) continue;
+                if (known.TryGetValue(id, out var builtIn))
+                {
+                    models.Add(builtIn);
+                    continue;
+                }
+                var efforts = GeminiEfforts(id);
+                var defaultEffort = efforts.Count > 0 && efforts.Contains("medium") ? "medium" : null;
+                var older = IsOlderGemini(id);
+                models.Add(new CatalogModel(id, id, efforts, defaultEffort, older));
+            }
+            return Distinct(models
+                .OrderBy(model => model.Older ? 1 : 0)
+                .ThenBy(model => order.TryGetValue(model.Id, out var index) ? index : int.MaxValue)
+                .ThenBy(model => model.Id, StringComparer.Ordinal));
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Whether a Gemini API model accepts <c>reasoning_effort</c> on the OpenAI-compatible endpoint.</summary>
+    public static bool GeminiSupportsEffort(string id) => GeminiEfforts(id).Count > 0;
+
+    /// <summary>The <c>reasoning_effort</c> values documented for a Gemini model on Google's OpenAI-compatible endpoint.</summary>
+    public static IReadOnlyList<string> GeminiEfforts(string id)
+    {
+        var lower = id.ToLowerInvariant();
+        if (lower.StartsWith("gemini-helium")) return ["minimal", "low", "medium", "high", "xhigh"];
+        if (lower.StartsWith("gemini-4-neon") || lower.StartsWith("gemini-4-hydrogen")) return ["low", "medium", "high", "xhigh"];
+        if (lower.StartsWith("gemini-4-")) return ["low", "medium", "high"];
+        if (lower.StartsWith("gemini-3") || lower.StartsWith("gemini-2.5")) return ["low", "medium", "high"];
+        return [];
+    }
+
+    private static bool IsOlderGemini(string id) =>
+        id.StartsWith("gemini-3", StringComparison.OrdinalIgnoreCase)
+        || id.StartsWith("gemini-2", StringComparison.OrdinalIgnoreCase)
+        || id.StartsWith("gemini-1", StringComparison.OrdinalIgnoreCase);
+
+    private static readonly string[] NotForGeminiNotes =
+        ["embedding", "imagen", "veo", "aqa", "tts", "audio", "live", "image", "lyria", "robotics", "computer-use"];
+
+    private static bool WritesGeminiText(string id) =>
+        !NotForGeminiNotes.Any(part => id.Contains(part, StringComparison.OrdinalIgnoreCase));
 
     public static IReadOnlyList<CatalogModel>? Ollama(string json)
     {

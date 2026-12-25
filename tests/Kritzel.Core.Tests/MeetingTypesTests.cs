@@ -12,20 +12,43 @@ public sealed class MeetingTypesTests
     // MARK: templates
 
     [Theory]
-    [InlineData(MeetingTypes.Client, "**Zusagen des Kunden**")]
-    [InlineData(MeetingTypes.Interview, "**Zitate**")]
-    [InlineData(MeetingTypes.Weekly, "**Hindernisse**")]
-    public void A_built_in_template_has_the_title_lines_and_the_rules_of_the_standard_one(string id, string own)
+    [InlineData(MeetingTypes.Client, "**Client commitments**", "**Zusagen des Kunden**")]
+    [InlineData(MeetingTypes.Interview, "**Quotes**", "**Zitate**")]
+    [InlineData(MeetingTypes.Weekly, "**Blockers**", "**Hindernisse**")]
+    public void A_built_in_template_has_the_title_lines_and_the_rules_of_the_standard_one(string id, string english, string german)
     {
-        var template = MeetingTypes.BuiltIn(id);
-        var standard = Lines(SummaryTemplate.Default);
-        Assert.Equal(standard[2..4], Lines(template)[2..4]);
-        Assert.StartsWith("**Meetingtitel | TT.MM.JJJJ**", standard[2]);
-        Assert.Equal(standard[^1], Lines(template)[^1]);
-        Assert.StartsWith("Jeder dieser Teile ist ein eigener Absatz.", standard[^1]);
-        Assert.Contains(own, Lines(template));
-        Assert.Single(Lines(template), line => line.StartsWith("**Meetingtitel"));
-        Assert.DoesNotContain("Wesentliche Themen", template);
+        foreach (var (language, own, title, rules, topics) in new[]
+        {
+            (InterfaceLanguage.English, english, "**Meeting title | DD.MM.YYYY**", "Each of these parts is its own paragraph.", "Key topics"),
+            (InterfaceLanguage.German, german, "**Meetingtitel | TT.MM.JJJJ**", "Jeder dieser Teile ist ein eigener Absatz.", "Wesentliche Themen"),
+        })
+        {
+            using var _ = Localized.Use(language);
+            var template = MeetingTypes.BuiltIn(id);
+            var standard = Lines(SummaryTemplate.Default);
+            Assert.Equal(standard[2..4], Lines(template)[2..4]);
+            Assert.Equal(title, standard[2]);
+            Assert.Equal(standard[^1], Lines(template)[^1]);
+            Assert.StartsWith(rules, standard[^1]);
+            Assert.Contains(own, Lines(template));
+            Assert.Single(Lines(template), line => line == title);
+            Assert.DoesNotContain(topics, template);
+        }
+    }
+
+    [Theory]
+    [InlineData(MeetingTypes.Standard)]
+    [InlineData(MeetingTypes.Client)]
+    [InlineData(MeetingTypes.Interview)]
+    [InlineData(MeetingTypes.Weekly)]
+    public void Both_languages_ask_for_the_same_note_line_by_line(string id)
+    {
+        static string Shape(string line) => line.Length == 0 ? "" : line.StartsWith("- **") ? "- **" : line.StartsWith("- ") ? "- " + line.Split(" – ").Length
+            : line.StartsWith("**") ? line.EndsWith("**") ? "** alone" : "** and text" : "text";
+        var english = Lines(MeetingTypes.BuiltIn(id, InterfaceLanguage.English));
+        var german = Lines(MeetingTypes.BuiltIn(id, InterfaceLanguage.German));
+        Assert.Equal(german.Select(Shape), english.Select(Shape));
+        Assert.DoesNotContain(english, line => line.Any(letter => "äöüßÄÖÜ„".Contains(letter)));
     }
 
     [Fact]
@@ -77,6 +100,48 @@ public sealed class MeetingTypesTests
         File.WriteAllText(Path.Combine(folder.Path, "client.md"), "mine");
         using var held = new FileStream(Path.Combine(folder.Path, "client.md"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         Assert.Equal(MeetingTypes.BuiltIn("client"), MeetingTypes.Load(folder.Path, null)[1].Template);
+    }
+
+    [Fact]
+    public void Kritzels_own_text_in_the_other_language_is_nobodys_own()
+    {
+        using var folder = new TemporaryDirectory();
+        string[] ids = [MeetingTypes.Client, MeetingTypes.Interview, MeetingTypes.Weekly];
+        foreach (var written in Enum.GetValues<InterfaceLanguage>())
+        {
+            // As a kritzel that put all of them there wrote them, with the line ends of Windows.
+            foreach (var id in ids) File.WriteAllText(Path.Combine(folder.Path, id + ".md"), MeetingTypes.BuiltIn(id, written).ReplaceLineEndings("\r\n") + "\r\n");
+            var setting = SummaryTemplate.In(written).ReplaceLineEndings("\r\n") + "\r\n";
+            foreach (var shown in Enum.GetValues<InterfaceLanguage>())
+            {
+                using var _ = Localized.Use(shown);
+                Assert.All(MeetingTypes.Load(folder.Path, setting), type =>
+                {
+                    Assert.Equal(MeetingTypes.BuiltIn(type.Id, shown), type.Template);
+                    Assert.False(MeetingTypeTexts.IsChanged(type));
+                });
+            }
+        }
+        Assert.Equal(3, Directory.GetFiles(folder.Path).Length);
+    }
+
+    [Fact]
+    public void Ones_own_text_is_the_same_in_every_language()
+    {
+        using var folder = new TemporaryDirectory();
+        var client = MeetingTypes.BuiltIn(MeetingTypes.Client, InterfaceLanguage.German).Replace("Jeder Punkt", "Ein Punkt");
+        var standard = SummaryTemplate.German + " Kurz.";
+        File.WriteAllText(Path.Combine(folder.Path, "client.md"), client);
+        // Kritzel's text under a name of one's own is one's own.
+        File.WriteAllText(Path.Combine(folder.Path, "Vorstand.md"), MeetingTypes.BuiltIn(MeetingTypes.Weekly, InterfaceLanguage.German));
+        foreach (var language in Enum.GetValues<InterfaceLanguage>())
+        {
+            using var _ = Localized.Use(language);
+            var types = MeetingTypes.Load(folder.Path, standard);
+            Assert.Equal((standard, client), (types[0].Template, types[1].Template));
+            Assert.True(MeetingTypeTexts.IsChanged(types[0]) && MeetingTypeTexts.IsChanged(types[1]));
+            Assert.Equal(MeetingTypes.BuiltIn(MeetingTypes.Weekly, InterfaceLanguage.German), types[4].Template);
+        }
     }
 
     // MARK: the suggestion

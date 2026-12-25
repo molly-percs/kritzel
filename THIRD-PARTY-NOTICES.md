@@ -39,3 +39,17 @@ NVIDIA, under the [OpenMDW License Agreement 1.1](https://openmdw.ai/license/1-1
 converted to ONNX by the sherpa-onnx project. kritzel keeps an unchanged copy in a
 [release of its own](https://github.com/palatine-dev/kritzel/releases/tag/voice-model-1)
 (`scripts/voice-model`).
+
+## Provider logos
+
+kritzel is an independent project and is not affiliated with, endorsed by, or
+sponsored by OpenAI, Anthropic, or Google. The provider marks in
+`src/Kritzel.App/Assets/logos/` are official files kept unchanged and rendered
+only beside their provider's models in the model picker, smaller than kritzel's
+own logo. All trademarks and logos belong to their respective owners.
+
+| Provider | Files | Source | Terms |
+|---|---|---|---|
+| ChatGPT (OpenAI) | `OAI_OpenAI-Blossom_Black.svg`, `OAI_OpenAI-Blossom_White.svg` | [OpenAI Brand Guidelines](https://openai.com/brand/) | Unmodified official blossom mark in black/white; referential identification of OpenAI/ChatGPT models only, subject to OpenAI Brand Guidelines |
+| Claude (Anthropic) | `Claude-Spark-Clay.svg` | [Anthropic / Claude Brand Assets](https://www.anthropic.com/) | Unmodified official Claude spark mark; referential identification of Claude models only, subject to Anthropic brand terms |
+| Gemini (Google / Antigravity) | `antigravity-symbol-full-color.svg` | [Google Antigravity](https://antigravity.google/) | Unmodified official Antigravity symbol; referential identification of Gemini models only, subject to Google brand terms |

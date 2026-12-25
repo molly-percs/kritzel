@@ -169,11 +169,13 @@ internal sealed class MeetingTypeDialog : Window
             }
             // Written elsewhere in the meantime: in a file, or by hand in the settings.
             var known = type.Id == MeetingTypes.Standard ? SettingsSchema.Find("summary.template")!.Label! : type.Name;
-            if (runtime.MeetingTypes().FirstOrDefault(other => other.Id == type.Id) is { } now && !MeetingTypeTexts.Same(now.Template, type.Template)
+            if (runtime.MeetingTypes().FirstOrDefault(other => other.Id == type.Id) is { } now && !MeetingTypeTexts.Same(now, type)
                 && !Confirm(T($"“{known}” was changed elsewhere. Replace it with this text?", $"„{known}“ wurde inzwischen an anderer Stelle geändert. Durch diesen Text ersetzen?"),
                     T("Type changed", "Typ geändert"))) return;
         }
-        if (Ui.TryUpdate(this, () => runtime.SaveMeetingType(type?.Id, called, text.Text))) Close();
+        // Whole already, because only this window knows which language the template was in.
+        var whole = MeetingTypeTexts.Whole(text.Text, type?.Template);
+        if (Ui.TryUpdate(this, () => runtime.SaveMeetingType(type?.Id, called, whole))) Close();
     }
 }
 

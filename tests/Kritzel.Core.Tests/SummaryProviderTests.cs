@@ -34,13 +34,13 @@ public sealed class SummaryProviderTests
     [Fact]
     public void The_default_note_puts_the_outcome_and_decisions_first_and_leaves_the_language_to_the_setting()
     {
-        var lines = SummaryTemplate.Default.Split('\n').Select(line => line.Trim()).ToArray();
+        var lines = SummaryTemplate.German.Split('\n').Select(line => line.Trim()).ToArray();
         var bold = lines.Where(line => line.StartsWith("**")).ToArray();
         Assert.Equal(["**Meetingtitel | TT.MM.JJJJ**", "**Kernbotschaft:** ein bis drei Sätze", "**Wesentliche Themen & Entscheidungen**", "**Nächste Schritte**"], bold);
-        Assert.Contains("- **Thema:**", SummaryTemplate.Default);
-        Assert.Contains("beschlossen, nicht offiziell beschlossen, offen", SummaryTemplate.Default);
-        Assert.Contains("- Aufgabe – Verantwortliche(r) – Frist", SummaryTemplate.Default);
-        Assert.DoesNotContain("Write in", SummaryTemplate.Default);
+        Assert.Contains("- **Thema:**", SummaryTemplate.German);
+        Assert.Contains("beschlossen, nicht offiziell beschlossen, offen", SummaryTemplate.German);
+        Assert.Contains("- Aufgabe – Verantwortliche(r) – Frist", SummaryTemplate.German);
+        Assert.DoesNotContain("Write in", SummaryTemplate.German);
     }
 
     [Fact]
@@ -48,18 +48,18 @@ public sealed class SummaryProviderTests
     {
         // The notes go into mails and OneNote, where a Markdown heading arrives
         // far too large, and the team's own notes end no bullet with a stop.
-        Assert.DoesNotContain(SummaryTemplate.Default.Split('\n'), line => line.TrimStart().StartsWith('#'));
-        Assert.Contains("Überschriften nur als fette Zeilen, keine #-Überschriften", SummaryTemplate.Default);
-        Assert.Contains("Kein Stichpunkt endet mit einem Punkt", SummaryTemplate.Default);
+        Assert.DoesNotContain(SummaryTemplate.German.Split('\n'), line => line.TrimStart().StartsWith('#'));
+        Assert.Contains("Überschriften nur als fette Zeilen, keine #-Überschriften", SummaryTemplate.German);
+        Assert.Contains("Kein Stichpunkt endet mit einem Punkt", SummaryTemplate.German);
         // The template's own example bullets follow the rule they state.
-        Assert.All(SummaryTemplate.Default.Split('\n').Select(line => line.Trim()).Where(line => line.StartsWith("- ")),
+        Assert.All(SummaryTemplate.German.Split('\n').Select(line => line.Trim()).Where(line => line.StartsWith("- ")),
             bullet => Assert.False(bullet.EndsWith('.'), bullet));
     }
 
     [Fact]
     public void The_calendar_line_is_asked_for_only_with_its_times_and_the_date_comes_from_the_recording()
     {
-        Assert.Contains("Die Zeile zum Kalendertermin nur, wenn Beginn und Ende des Termins angegeben sind, sonst weglassen", SummaryTemplate.Default);
+        Assert.Contains("Die Zeile zum Kalendertermin nur, wenn Beginn und Ende des Termins angegeben sind, sonst weglassen", SummaryTemplate.German);
         var started = new DateTimeOffset(2026, 11, 12, 8, 14, 0, TimeSpan.FromHours(1));
         var line = SummaryTemplate.RecordingInstruction(started);
         Assert.Contains("12.11.2026 at 08:14", line);
@@ -74,11 +74,28 @@ public sealed class SummaryProviderTests
     {
         // The title from Outlook stays as it is, so the note is found under the
         // name everyone knows the meeting by.
-        Assert.Contains("erste Zeile des Transkripts, wörtlich übernommen", SummaryTemplate.Default);
-        Assert.Contains("Nichts hinzufügen", SummaryTemplate.Default);
-        Assert.Contains("Namen, Zahlen und Begriffe exakt übernehmen", SummaryTemplate.Default);
-        Assert.Contains("Abschnitte ohne Inhalt weglassen", SummaryTemplate.Default);
-        Assert.InRange(SummaryTemplate.Default.Split('\n').Count(line => line.Trim().Length > 0), 5, 12);
+        Assert.Contains("erste Zeile des Transkripts, wörtlich übernommen", SummaryTemplate.German);
+        Assert.Contains("Nichts hinzufügen", SummaryTemplate.German);
+        Assert.Contains("Namen, Zahlen und Begriffe exakt übernehmen", SummaryTemplate.German);
+        Assert.Contains("Abschnitte ohne Inhalt weglassen", SummaryTemplate.German);
+        Assert.InRange(SummaryTemplate.German.Split('\n').Count(line => line.Trim().Length > 0), 5, 12);
+    }
+
+    [Fact]
+    public void The_English_note_is_the_German_one_line_by_line()
+    {
+        var english = SummaryTemplate.English.Split('\n').Select(line => line.Trim()).ToArray();
+        Assert.Equal(["**Meeting title | DD.MM.YYYY**", "**Key takeaway:** one to three sentences", "**Key topics & decisions**", "**Next steps**"], english.Where(line => line.StartsWith("**")));
+        Assert.Contains("decided, not officially decided, open", SummaryTemplate.English);
+        Assert.Contains("Include the calendar event line only if both the start and end times of the event are given", SummaryTemplate.English);
+        Assert.Contains("first line of the transcript verbatim", SummaryTemplate.English);
+        Assert.Contains("Write headings only as bold lines, no # headings", SummaryTemplate.English);
+        Assert.Contains("No bullet point ends with a period", SummaryTemplate.English);
+        Assert.Contains("Do not add, reinterpret, or fill in anything", SummaryTemplate.English);
+        Assert.Contains("Copy names, numbers, and terms exactly", SummaryTemplate.English);
+        Assert.Contains("Omit empty sections", SummaryTemplate.English);
+        // The setting decides that, and the text would argue with it.
+        Assert.DoesNotContain("English", SummaryTemplate.English);
     }
 
     [Fact]

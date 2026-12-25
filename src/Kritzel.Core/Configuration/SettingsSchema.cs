@@ -150,7 +150,18 @@ public static class SettingsSchema
         new("summary.model", SettingKind.Text, T("Model", "Modell"), EmptyMeans: SummarySettings.DefaultAnthropicModel, Presets: ClaudeModelOptions),
         new("summary.openai_model", SettingKind.Text, T("Model", "Modell")),
         new("summary.ollama_model", SettingKind.Text, T("Model", "Modell")),
-        new("summary.effort", SettingKind.Choice, Options: SummarySettings.Efforts),
+        new("summary.effort", SettingKind.Choice, Options: [.. SummarySettings.Efforts, Processing.ModelChoices.NoEffort]),
+        new("summary.openai_effort", SettingKind.Text),
+        new("summary.codex_model", SettingKind.Text),
+        new("summary.codex_effort", SettingKind.Text),
+        new("summary.gemini_model", SettingKind.Text),
+        new("summary.gemini_effort", SettingKind.Text),
+        new("summary.gemini_api_model", SettingKind.Text),
+        new("summary.gemini_api_effort", SettingKind.Text),
+        new("summary.server_model", SettingKind.Text),
+        new("summary.server", SettingKind.Text),
+        new("summary.access", SettingKind.Words),
+        new("summary.favourites", SettingKind.List),
         new("summary.openai_base_url", SettingKind.Text, T("Server URL", "Server-Adresse")),
         new("summary.openai_compatible", SettingKind.Toggle),
         new("summary.ollama_base_url", SettingKind.Text),
@@ -220,10 +231,12 @@ public static class SettingsSchema
     /// <summary>The Claude models by the names Anthropic gives them, with what each is for.</summary>
     public static IReadOnlyList<SettingOption> ClaudeModelOptions => Named(SummarySettings.ClaudeModels, id => id switch
     {
-        "claude-sonnet-5-5" => "Claude Sonnet 5.5",
-        "claude-opus-5-5" => T("Claude Opus 5.5 (High quality)", "Claude Opus 5.5 (Hohe Qualität)"),
+        "claude-sonnet-5-6" => "Claude Sonnet 5.6",
+        "claude-opus-5-6" => T("Claude Opus 5.6 (High quality)", "Claude Opus 5.6 (Hohe Qualität)"),
         "claude-haiku-5-5" => T("Claude Haiku 5.5 (Fast)", "Claude Haiku 5.5 (Schnell)"),
         "claude-fable-5-2" => T("Claude Fable 5.2 (Maximum)", "Claude Fable 5.2 (Maximal)"),
+        "claude-sonnet-5-5" => "Claude Sonnet 5.5",
+        "claude-opus-5-5" => "Claude Opus 5.5",
         _ => id,
     });
 }
