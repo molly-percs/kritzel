@@ -179,7 +179,7 @@ public sealed partial class ProcessingCoordinator
     {
         var export = settings().Export;
         return ReadLedger(directory).HookRan
-            && (!string.IsNullOrWhiteSpace(export.Folder) || export.OneNote && !string.IsNullOrWhiteSpace(export.OneNoteSection) || export.SummaryTarget is not null);
+            && (export.TranscriptTarget is not null || export.OneNote && !string.IsNullOrWhiteSpace(export.OneNoteSection) || export.SummaryTarget is not null);
     }
 
     private static void CutDone(string directory, bool wroteAnew)

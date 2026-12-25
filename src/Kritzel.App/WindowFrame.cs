@@ -64,8 +64,8 @@ internal static class WindowFrame
     }
 
     /// <summary>
-    /// A small window of one size that is itself a card, with corners as round
-    /// as those of the cards in it, a smooth edge and its own shadow. Windows
+    /// A small window of one size that is itself a card, with corners that run
+    /// beside those of the cards in it, a smooth edge and its own shadow. Windows
     /// has one radius for its windows; this one is drawn by kritzel to the edge.
     /// </summary>
     public static void ApplyRound(Window window)

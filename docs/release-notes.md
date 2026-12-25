@@ -27,12 +27,19 @@ updates, and copies without installation.
   transcripts stay as they are. *Only here* takes that back
 - New: a dictionary with all these words. Add names before kritzel gets them wrong,
   change or remove what it learned, or switch the learning off
+- New: import a whole list into the dictionary, pasted or from an Excel, CSV or text
+  file. A pair is written with an equals sign: `Cloud Code = Claude Code`
+- New: the text summaries are written after is in the settings, to change and to reset
+- New: write the types of meetings in kritzel itself, in your own words and without files
+- Export is one choice now: off, a folder, OneNote or both
+- Buttons one under another have the same width
+- The line under a switch says what holds now and changes with the switch
 - kritzel now starts in English even on German Windows, and you can switch to German
   right away in Settings
 - Switch between light and dark mode in Settings, or follow Windows
 - The title bar now blends into the rest of the window
-- Choices and switches have no heavy frames any more, and the small window is as round
-  as the cards in it
+- Choices and switches have no heavy frames any more, and the round corners of the small
+  window run alongside those of the cards and buttons in it
 - Settings stay where you are when you change the theme or the language
 - New: your own server can make the transcripts if it speaks OpenAI's interface
 - The bar at the screen edge folds without cutting its buttons, and the texts in the

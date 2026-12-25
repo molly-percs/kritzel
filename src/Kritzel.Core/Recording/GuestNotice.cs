@@ -56,8 +56,7 @@ public static class GuestNotice
         && KeyRouting.IsLocal(server);
 
     private static bool MayBeCopied(AppSettings settings) =>
-        !string.IsNullOrWhiteSpace(settings.Export.Folder)
-        || settings.Export.SummaryTarget is not null
+        settings.Export.SummaryTarget is not null
         || settings.Export.OneNote
         || settings.OnStop is not null
         || InOneDrive(settings.RecordingsDirectory);

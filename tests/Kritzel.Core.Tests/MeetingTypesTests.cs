@@ -74,25 +74,9 @@ public sealed class MeetingTypesTests
     public void A_file_that_cannot_be_read_leaves_the_built_in_template()
     {
         using var folder = new TemporaryDirectory();
-        MeetingTypes.PrepareFolder(folder.Path);
         File.WriteAllText(Path.Combine(folder.Path, "client.md"), "mine");
         using var held = new FileStream(Path.Combine(folder.Path, "client.md"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         Assert.Equal(MeetingTypes.BuiltIn("client"), MeetingTypes.Load(folder.Path, null)[1].Template);
-    }
-
-    [Fact]
-    public void Preparing_the_folder_writes_what_is_missing_and_touches_nothing_else()
-    {
-        using var folder = new TemporaryDirectory();
-        var templates = Path.Combine(folder.Path, "templates");
-        MeetingTypes.PrepareFolder(templates);
-        Assert.Equal(["client.md", "interview.md", "weekly.md"], Directory.GetFiles(templates).Select(Path.GetFileName).Order());
-        Assert.Equal(MeetingTypes.BuiltIn("weekly"), MeetingTypes.Load(templates, null)[3].Template.ReplaceLineEndings("\n"));
-        File.WriteAllText(Path.Combine(templates, "client.md"), "mine");
-        File.Delete(Path.Combine(templates, "weekly.md"));
-        MeetingTypes.PrepareFolder(templates);
-        Assert.Equal("mine", File.ReadAllText(Path.Combine(templates, "client.md")));
-        Assert.True(File.Exists(Path.Combine(templates, "weekly.md")));
     }
 
     // MARK: the suggestion

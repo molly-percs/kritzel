@@ -91,6 +91,17 @@ public static partial class MeetingTypes
         _ => null,
     };
 
+    /// <summary>Whether a type comes with kritzel, by its id.</summary>
+    public static bool IsBuiltIn(string id) => BuiltInName(id.ToLowerInvariant()) is not null;
+
+    /// <summary>Whether a built-in type is called so on screen, in either language.</summary>
+    internal static bool IsBuiltInName(string name) =>
+        Enum.GetValues<Localization.InterfaceLanguage>().Any(language =>
+        {
+            using var _ = Localization.Localized.Use(language);
+            return new[] { Standard, Client, Interview, Weekly }.Any(id => name.Equals(BuiltInName(id), StringComparison.CurrentCultureIgnoreCase));
+        });
+
     /// <summary>
     /// A template of kritzel's own for a type: its first paragraph, the title lines
     /// of the standard template, the parts and rules of the type, and the standard
@@ -121,7 +132,7 @@ public static partial class MeetingTypes
         var files = Files(folder);
         var types = new List<MeetingType> { new(Standard, BuiltInName(Standard)!, string.IsNullOrWhiteSpace(summaryTemplate) ? SummaryTemplate.Default : summaryTemplate) };
         types.AddRange(Own.Select(type => new MeetingType(type.Id, BuiltInName(type.Id)!, files.GetValueOrDefault(type.Id) ?? BuiltIn(type.Id))));
-        types.AddRange(files.Where(file => BuiltInName(file.Key.ToLowerInvariant()) is null)
+        types.AddRange(files.Where(file => !IsBuiltIn(file.Key))
             .OrderBy(file => file.Key, StringComparer.CurrentCultureIgnoreCase).Select(file => new MeetingType(file.Key, file.Key, file.Value)));
         return types;
     }
@@ -129,18 +140,6 @@ public static partial class MeetingTypes
     /// <summary>The type with this id, or the standard one when its file is gone.</summary>
     public static MeetingType Find(IReadOnlyList<MeetingType> types, string? id) =>
         types.FirstOrDefault(type => type.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) ?? types[0];
-
-    /// <summary>Puts the three built-in templates into the folder where they are missing, for somebody about to change them.</summary>
-    public static void PrepareFolder(string folder)
-    {
-        Directory.CreateDirectory(folder);
-        foreach (var (id, _) in Own)
-        {
-            var path = Path.Combine(folder, id + ".md");
-            // With the line ends of Windows, because it is Notepad that opens them.
-            if (!File.Exists(path)) AtomicFiles.Write(path, BuiltIn(id).ReplaceLineEndings("\r\n") + "\r\n");
-        }
-    }
 
     private static Dictionary<string, string> Files(string folder)
     {

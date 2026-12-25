@@ -33,6 +33,16 @@ namespace Kritzel.App;
 /// </remarks>
 internal sealed class StatusWindow : Window
 {
+    /// <summary>The line around the window and every card in it, which counts towards the distance to what is inside.</summary>
+    private const double Edge = 1;
+    private const double Gap = Rounding.CardGap - Edge;
+    private const double ButtonInset = Rounding.ControlInset - Edge;
+    /// <summary>What the words in the top card stand in further than its buttons.</summary>
+    private const double WordInset = 18 - ButtonInset;
+    private const double CardWidth = 326;
+    /// <summary>The room the window's shadow takes on its left and right.</summary>
+    private const double ShadowRoom = 24;
+
     private readonly KritzelRuntime runtime;
     private readonly Ellipse dot = new() { Width = 12, Height = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly SoundBars bars = new() { BarWidth = 4, Gap = 3.5, TallestBar = 30, Visibility = Visibility.Collapsed };
@@ -63,7 +73,7 @@ internal sealed class StatusWindow : Window
     private readonly System.Windows.Controls.Button pause;
     private readonly CheckBox autoRecord = Ui.Switch("");
     private readonly TextBlock autoRecordTitle = Ui.Title("");
-    private readonly StackPanel places = new() { Margin = new Thickness(4) };
+    private readonly StackPanel places = new() { Margin = new Thickness(Rounding.LineInset - Edge) };
     private string spoken = "";
     private readonly Grid livePanel = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
     private readonly TextBlock liveReveal = new() { FontSize = 12, Visibility = Visibility.Collapsed, Margin = new Thickness(4, 10, 0, 0) };
@@ -92,10 +102,9 @@ internal sealed class StatusWindow : Window
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KRITZEL_TEST_DATA")))
             Title = "kritzel - Live transcript test";
 #endif
-        // With the room its shadow takes on both sides.
-        Width = 414;
+        Width = CardWidth + 2 * (Rounding.CardGap + ShadowRoom);
         SizeToContent = SizeToContent.Height;
-        MinWidth = 374;
+        MinWidth = Width;
         ResizeMode = ResizeMode.CanMinimize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Icon = App.WindowIcon;
@@ -108,12 +117,11 @@ internal sealed class StatusWindow : Window
         liveText.Document = new FlowDocument { PagePadding = new Thickness(6), FontFamily = SystemFonts.MessageFontFamily, FontSize = 13 };
         Ui.KeepOnScreen(this);
 
-        var stack = new StackPanel { Margin = new Thickness(20, 8, 20, 20) };
+        var stack = new StackPanel { Margin = new Thickness(Gap, 4, Gap, Gap) };
         stack.Children.Add(Hero());
 
-        var switches = Ui.Box(
-            Ui.Row(autoRecord, autoRecordTitle));
-        switches.Margin = new Thickness(0, 14, 0, 0);
+        var switches = Card(Ui.Row(autoRecord, autoRecordTitle));
+        switches.Margin = new Thickness(0, Rounding.CardGap, 0, 0);
         stack.Children.Add(switches);
         liveReveal.Inlines.Add(new Hyperlink(liveRevealText));
         ((Hyperlink)liveReveal.Inlines.FirstInline).Click += (_, _) => ShowLive(livePanel.Visibility != Visibility.Visible);
@@ -122,8 +130,8 @@ internal sealed class StatusWindow : Window
         livePanel.Children.Add(liveText);
         stack.Children.Add(livePanel);
 
-        var list = Ui.Box(places);
-        list.Margin = new Thickness(0, 14, 0, 0);
+        var list = Card(places);
+        list.Margin = new Thickness(0, Rounding.CardGap, 0, 0);
         stack.Children.Add(list);
         Content = stack;
 
@@ -186,6 +194,14 @@ internal sealed class StatusWindow : Window
         Refresh();
     }
 
+    /// <summary>A card whose shadow has faded out where the window ends.</summary>
+    private static Border Card(UIElement content)
+    {
+        var card = Ui.Box(content);
+        card.SetValue(GlassCard.ShadowReachProperty, Gap - GlassCard.ShadowOffset);
+        return card;
+    }
+
     /// <summary>The card at the top: the sign, the state in large type, what is going on, and the buttons.</summary>
     private Border Hero()
     {
@@ -214,7 +230,8 @@ internal sealed class StatusWindow : Window
         buttons.Children.Add(record);
         buttons.Children.Add(pause);
 
-        var content = new StackPanel { Margin = new Thickness(18, 16, 18, 18) };
+        // The words keep clear of the round corners, the buttons run along with them.
+        var content = new StackPanel { Margin = new Thickness(WordInset, 0, WordInset, 0) };
         content.Children.Add(top);
         processingTitle.Margin = new Thickness(0, 10, 0, 0);
         processingTitle.SetResourceReference(TextBlock.ForegroundProperty, Ui.Primary);
@@ -227,8 +244,10 @@ internal sealed class StatusWindow : Window
         content.Children.Add(waitingPanel);
         problemLine.Margin = new Thickness(0, 6, 0, 0);
         content.Children.Add(problemLine);
-        content.Children.Add(buttons);
-        return Ui.Box(content);
+        var card = new StackPanel { Margin = new Thickness(ButtonInset, 16, ButtonInset, ButtonInset) };
+        card.Children.Add(content);
+        card.Children.Add(buttons);
+        return Card(card);
     }
 
     /// <summary>One line of the quiet list: a symbol, the words, a chevron.</summary>

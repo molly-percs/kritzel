@@ -23,6 +23,7 @@ public enum SettingKind
 /// <param name="Path">The keys from the file's root, e.g. <c>auto_record.start_delay_seconds</c>.</param>
 /// <param name="Label">Its name in the settings window, or null for a setting only config.json has.</param>
 /// <param name="Help">One short sentence, only where the name leaves a question open.</param>
+/// <param name="HelpOff">What holds while a switch is off, where <paramref name="Help"/> is true only while it is on.</param>
 /// <param name="EmptyMeans">The value an unset setting stands for, when it has no default of its own.</param>
 public sealed record SettingEntry(
     string Path,
@@ -31,7 +32,8 @@ public sealed record SettingEntry(
     string? Help = null,
     IReadOnlyList<string>? Options = null,
     IReadOnlyList<SettingOption>? Presets = null,
-    string? EmptyMeans = null)
+    string? EmptyMeans = null,
+    string? HelpOff = null)
 {
     public string[] Keys => Path.Split('.');
 }
@@ -64,7 +66,8 @@ public static class SettingsSchema
         new("meeting_prompts.start_if_unanswered", SettingKind.Toggle),
         new("meeting_prompts.ask_after_meeting", SettingKind.Toggle,
             T("Prompt when a call ends", "Nachfrage am Call-Ende"),
-            T("Name or discard the meeting", "Meeting benennen oder verwerfen")),
+            T("Name or discard the meeting", "Meeting benennen oder verwerfen"),
+            HelpOff: T("Every recording is kept automatically", "Jede Aufnahme wird automatisch behalten")),
         new("dock.remember_button", SettingKind.Toggle,
             T("Bookmark button", "Merken-Taste"),
             T("Marks important moments in the transcript with one click", "Markiert wichtige Stellen per Klick im Transkript")),
@@ -107,20 +110,20 @@ public static class SettingsSchema
 
         new("recordings_dir", SettingKind.Text, T("Recordings folder", "Aufnahmeordner")),
         new("keep_audio", SettingKind.Toggle,
-            T("Audio retention", "Audio-Aufbewahrung"),
-            T("Off: deleted after transcription", "Aus: Löschung nach der Transkription")),
-        new("export.folder", SettingKind.Text,
-            T("Export folder", "Exportordner"),
-            T("Saves extra copies of transcripts and summaries here", "Speichert zusätzliche Kopien von Transkript und Zusammenfassung")),
+            T("Audio file", "Audiodatei"),
+            T("Stays in the recording folder until you delete it", "Bleibt dauerhaft im Aufnahmeordner bis zum manuellen Löschen"),
+            HelpOff: T("Deleted once the transcript is ready", "Wird direkt nach dem Transkribieren gelöscht")),
+        // Where copies go is one dropdown on screen, written into this and the switch for OneNote.
+        new("export.to_folder", SettingKind.Toggle, T("Export", "Export")),
+        new("export.folder", SettingKind.Text, T("Export folder", "Exportordner")),
         new("export.summary_folder", SettingKind.Text),
-        new("export.onenote", SettingKind.Toggle,
-            T("OneNote export", "OneNote-Export"),
-            T("Creates one OneNote page per meeting in the chosen section", "Erstellt pro Meeting eine Seite im gewählten Abschnitt")),
-        new("export.onenote_section", SettingKind.Text),
+        new("export.onenote", SettingKind.Toggle),
+        new("export.onenote_section", SettingKind.Text, T("OneNote section", "OneNote-Abschnitt")),
 
         new("dock.always_visible", SettingKind.Toggle,
             T("Screen-edge bar", "Leiste am Bildschirmrand"),
-            T("Off: only during recordings and for questions", "Aus: nur bei Aufnahmen und Rückfragen")),
+            T("Always visible", "Immer sichtbar"),
+            HelpOff: T("Shown only during recordings and prompts", "Nur bei Aufnahmen und Rückfragen sichtbar")),
         new("dock.sounds", SettingKind.Toggle, T("Sounds", "Signaltöne")),
         new("dock.sound_start", SettingKind.Toggle),
         new("dock.sound_stop", SettingKind.Toggle),
@@ -156,10 +159,11 @@ public static class SettingsSchema
             EmptyMeans: "",
             Presets: [new("", T("Match meeting language", "Wie im Meeting")),
                 new("German", "Deutsch"), new("English", "English"), new("French", "Français"), new("Spanish", "Español")]),
-        new("summary.template", SettingKind.Text),
+        new("summary.template", SettingKind.Text, T("Standard template", "Standardvorlage")),
         new("summary.meeting_types", SettingKind.Toggle,
             T("Meeting types", "Meeting-Typen"),
-            T("Uses tailored templates for Client / Interview / Weekly", "Nutzt eigene Vorlagen für Kundentermin / Interview / Weekly")),
+            T("Each kind of meeting uses its own summary structure", "Jede Art von Meeting nutzt einen eigenen Aufbau der Zusammenfassung"),
+            HelpOff: T("All meetings use the standard template", "Alle Meetings nutzen die Standardvorlage")),
         new("summary.context_files", SettingKind.List),
         new("summary.context_folders", SettingKind.List,
             T("Context folder", "Kontextordner"),

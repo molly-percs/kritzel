@@ -1053,14 +1053,14 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
     private async Task ExportAsync(string directory, CancellationToken cancellationToken)
     {
         var export = settings().Export;
-        var toFolder = !string.IsNullOrWhiteSpace(export.Folder);
+        var transcriptFolder = export.TranscriptTarget;
         var toOneNote = export.OneNote && !string.IsNullOrWhiteSpace(export.OneNoteSection);
         var summaryFolder = export.SummaryTarget;
         var transcriptPath = Path.Combine(directory, "transcript.md");
         // A summary still marked stale belongs to an earlier transcript and is no summary of this one.
         var summaryPath = Path.Combine(directory, "summary.md");
         var toSummaryFolder = summaryFolder is not null && File.Exists(summaryPath) && !Has(directory, "summary.stale");
-        if ((!toFolder && !toOneNote && !toSummaryFolder) || !File.Exists(transcriptPath)) return;
+        if ((transcriptFolder is null && !toOneNote && !toSummaryFolder) || !File.Exists(transcriptPath)) return;
 
         var markdown = await AtomicFiles.ReadTextAsync(transcriptPath, cancellationToken).ConfigureAwait(false);
         var (started, title) = await ReadStartAndTitleAsync(directory, cancellationToken).ConfigureAwait(false);
@@ -1079,18 +1079,18 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
                     $"{summaryFolder}: {exception.Message}").ConfigureAwait(false);
             }
         }
-        if (toFolder)
+        if (transcriptFolder is not null)
         {
             try
             {
-                Directory.CreateDirectory(export.Folder!);
-                var path = MeetingExport.UniquePath(export.Folder!, MeetingExport.FileName(started, title));
+                Directory.CreateDirectory(transcriptFolder);
+                var path = MeetingExport.UniquePath(transcriptFolder, MeetingExport.FileName(started, title));
                 await File.WriteAllTextAsync(path, markdown, new System.Text.UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 await ReportExportProblemAsync(directory, T("Transcript export failed", "Export des Transkripts fehlgeschlagen"),
-                    $"{export.Folder}: {exception.Message}").ConfigureAwait(false);
+                    $"{transcriptFolder}: {exception.Message}").ConfigureAwait(false);
             }
         }
         if (toOneNote)

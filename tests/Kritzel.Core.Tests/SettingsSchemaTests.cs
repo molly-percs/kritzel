@@ -106,23 +106,36 @@ public sealed class SettingsSchemaTests
         var german = Words(InterfaceLanguage.German);
         Assert.Equal(english.Keys, german.Keys);
         // The settings window is for people, not for every key in the file.
-        Assert.InRange(german.Count, 10, 30);
-        foreach (var (path, (label, help)) in english.Concat(german))
+        Assert.InRange(german.Count, 10, 32);
+        foreach (var (path, (label, _)) in english.Concat(german)) Assert.False(string.IsNullOrWhiteSpace(label), path);
+        foreach (var (path, help) in Hints(english).Concat(Hints(german)))
         {
-            Assert.False(string.IsNullOrWhiteSpace(label), path);
-            if (help is null) continue;
+            // A hint says what holds now, and there is another one for the other state.
+            foreach (var state in new[] { "On:", "Off:", "An:", "Aus:" }) Assert.False(help.StartsWith(state, StringComparison.OrdinalIgnoreCase), $"{path}: '{help}'");
             foreach (var separator in new[] { ".", "·", ";", "—", "," })
                 Assert.False(help.Contains(separator, StringComparison.Ordinal), $"{path}: '{help}' contains '{separator}'");
         }
-        foreach (var (path, (_, help)) in german)
+        foreach (var (path, help) in Hints(german))
             foreach (var word in new[] { " aber ", " nicht " })
                 Assert.False($" {help} ".Contains(word, StringComparison.OrdinalIgnoreCase), $"{path}: '{help}' says '{word.Trim()}'");
     }
 
-    private static Dictionary<string, (string Label, string? Help)> Words(InterfaceLanguage language)
+    [Fact]
+    public void Only_a_switch_has_a_hint_for_each_of_its_states() =>
+        Assert.All(SettingsSchema.Entries.Where(entry => entry.HelpOff is not null), entry =>
+        {
+            Assert.Equal(SettingKind.Toggle, entry.Kind);
+            Assert.NotNull(entry.Help);
+            Assert.NotEqual(entry.Help, entry.HelpOff);
+        });
+
+    private static IEnumerable<(string Path, string Help)> Hints(Dictionary<string, (string Label, string?[] Help)> words) =>
+        words.SelectMany(entry => entry.Value.Help.OfType<string>().Select(help => (entry.Key, help)));
+
+    private static Dictionary<string, (string Label, string?[] Help)> Words(InterfaceLanguage language)
     {
         using var scope = Localized.Use(language);
-        return SettingsSchema.Entries.Where(entry => entry.Label is not null).ToDictionary(entry => entry.Path, entry => (entry.Label!, entry.Help));
+        return SettingsSchema.Entries.Where(entry => entry.Label is not null).ToDictionary(entry => entry.Path, entry => (entry.Label!, new[] { entry.Help, entry.HelpOff }));
     }
 
     [Theory]

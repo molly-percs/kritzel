@@ -613,6 +613,26 @@ public static class Rounding
     /// <summary>Menus and drop-down lists: their lines' radius plus the 4 px around them.</summary>
     public const double Popup = Control + 4;
 
+    // One in the other, corners run side by side when the outer radius is the
+    // inner one plus the distance between them. So each level is made of the next.
+
+    /// <summary>How far in from a card's edge its controls stand.</summary>
+    public const double ControlInset = 12;
+    public const double Card = Control + ControlInset;
+    /// <summary>How far in from a card's edge a line of a list lights up, and how round it is for that.</summary>
+    public const double LineInset = 8;
+    public const double Line = Card - LineInset;
+    /// <summary>In the small window: between two cards, and between a card and the window's edge.</summary>
+    public const double CardGap = 14;
+    public const double SmallWindow = Card + CardGap;
+
+    // The same for BrandStyles.xaml, which cannot make a corner of a number.
+    public static readonly CornerRadius CardCorner = new(Card);
+    public static readonly CornerRadius LineCorner = new(Line);
+    /// <summary>The focus ring of a line, 2 px inside it.</summary>
+    public static readonly CornerRadius LineFocusCorner = new(Line - 2);
+    public static readonly CornerRadius SmallWindowCorner = new(SmallWindow);
+
     public static readonly DependencyProperty RadiusProperty = DependencyProperty.RegisterAttached(
         "Radius", typeof(CornerRadius), typeof(Rounding), new FrameworkPropertyMetadata(new CornerRadius(Control)));
 

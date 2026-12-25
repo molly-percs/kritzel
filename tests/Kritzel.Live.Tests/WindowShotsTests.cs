@@ -691,14 +691,15 @@ public sealed partial class WindowShotsTests
     /// </param>
     private static void Save(FrameworkElement root, string path, Color backdrop, double scale = 1.5)
     {
-        var width = (int)Math.Ceiling(root.ActualWidth * scale);
-        var height = (int)Math.Ceiling(root.ActualHeight * scale);
+        // The small window's shadow lies in the margin around its card.
+        var area = new Rect(0, 0, root.ActualWidth + root.Margin.Left + root.Margin.Right, root.ActualHeight + root.Margin.Top + root.Margin.Bottom);
+        var width = (int)Math.Ceiling(area.Width * scale);
+        var height = (int)Math.Ceiling(area.Height * scale);
         var drawn = new RenderTargetBitmap(width, height, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         drawn.Render(root);
         var composed = new DrawingVisual();
         using (var context = composed.RenderOpen())
         {
-            var area = new Rect(0, 0, root.ActualWidth, root.ActualHeight);
             context.DrawRectangle(new SolidColorBrush(backdrop), null, area);
             context.DrawImage(drawn, area);
         }

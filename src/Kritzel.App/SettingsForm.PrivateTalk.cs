@@ -9,7 +9,8 @@ internal sealed partial class SettingsForm
 {
     /// <summary>
     /// Taking private talk out of the transcript. The line under it says who reads
-    /// the meeting for that, because with a service it leaves this computer.
+    /// the meeting for that, because with a service it leaves this computer. It is
+    /// worded to hold before the switch is on, when it matters most.
     /// </summary>
     private FrameworkElement? PrivateTalk()
     {
@@ -29,10 +30,9 @@ internal sealed partial class SettingsForm
             detail.Text = !can
                 ? T("Requires an active summary service", "Erfordert zuerst einen Dienst für die Zusammenfassung")
                 : StaysHere(asOn)
-                    ? T("Filters detected private content locally on this PC",
-                        "Entfernt erkannte private Inhalte lokal auf diesem PC")
-                    : T("Sends the full transcript to the service to filter private content",
-                        "Sendet das volle Transkript zum Filtern privater Inhalte an den Dienst");
+                    ? T("Filtering runs locally on this PC", "Das Filtern läuft lokal auf diesem PC")
+                    : T("Filtering sends the full transcript to the summary service",
+                        "Zum Filtern geht das volle Transkript an den Dienst für Zusammenfassungen");
         });
         return row;
     }

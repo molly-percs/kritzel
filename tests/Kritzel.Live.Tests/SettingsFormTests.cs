@@ -103,6 +103,67 @@ public sealed class SettingsFormTests
         }
     });
 
+    /// <summary>The text every summary is written after is a row of its own, also for somebody who never switched the types on.</summary>
+    [Fact]
+    public void The_text_for_summaries_is_changed_from_its_row_and_reaches_the_service()
+    {
+        MeetingTypeDialog? dialog = null;
+        On(SettingsPage.Notes, (runtime, form) =>
+        {
+            bool Says(string text) => Visible<TextBlock>(form.View).Any(block => block.Text == text);
+            void Press(DependencyObject root, string words) =>
+                Visible<Button>(root).Single(button => button.Content as string == words).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            string Asked()
+            {
+                var session = System.IO.Path.Combine(runtime.DataDirectory, "session");
+                System.IO.Directory.CreateDirectory(session);
+                System.IO.File.WriteAllText(System.IO.Path.Combine(session, "meta.json"), """{"title":"Budget","started":"2026-12-01T09:00:00+01:00"}""");
+                var model = new TestOllama((_, _) => "The note");
+                using var http = new System.Net.Http.HttpClient(model);
+                Task.Run(() => new SummaryService(new LanguageModels(http, new SecretStore(), () => runtime.Settings), () => runtime.Settings)
+                    .GenerateAsync(session, "**me:** Good morning", CancellationToken.None)).GetAwaiter().GetResult();
+                return Assert.Single(model.Asked).System;
+            }
+            Assert.False(Says("Standardvorlage"));
+            runtime.Update(TestOllama.Use);
+            Settle(form);
+            Assert.False(runtime.Settings.Summary.MeetingTypes);
+            Assert.True(Says("Standardvorlage") && Says("Anweisungen von kritzel für Aufbau und Stil") && !Says("Eigene Anweisungen für Aufbau und Stil"));
+            Assert.Contains(Kritzel.Core.Processing.SummaryTemplate.Default, Asked());
+
+            Press(form.View, "Bearbeiten…");
+            Assert.Equal("kritzel - Standardvorlage", dialog!.Title);
+            var text = Visible<TextBox>(dialog).Single();
+            Assert.StartsWith("Schreibe aus dem Transkript", text.Text);
+            text.Text = "Nur Beschlüsse und Aufgaben.";
+            Press(dialog, "Speichern");
+            Settle(form);
+            Assert.True(Says("Eigene Anweisungen für Aufbau und Stil") && !Says("Anweisungen von kritzel für Aufbau und Stil"));
+            Assert.Contains("Nur Beschlüsse und Aufgaben.", Asked());
+            Assert.DoesNotContain(Kritzel.Core.Processing.SummaryTemplate.Default, Asked());
+
+            Press(form.View, "Bearbeiten…");
+            Assert.Equal("Nur Beschlüsse und Aufgaben.", Visible<TextBox>(dialog).Single().Text);
+            Press(dialog, "Zurücksetzen");
+            Assert.NotNull(runtime.Settings.Summary.Template);
+            Press(dialog, "Speichern");
+            Settle(form);
+            Assert.Null(runtime.Settings.Summary.Template);
+            Assert.True(Says("Anweisungen von kritzel für Aufbau und Stil"));
+            Assert.Contains(Kritzel.Core.Processing.SummaryTemplate.Default, Asked());
+        }, new SettingsForm.Surroundings
+        {
+            ShowDialog = window =>
+            {
+                dialog = (MeetingTypeDialog)window;
+                (dialog.WindowStartupLocation, dialog.Left, dialog.Top, dialog.ShowActivated) = (WindowStartupLocation.Manual, -12000, -12000, false);
+                BrandTheme.Apply(dialog.Resources, false, glass: true);
+                dialog.Show();
+                dialog.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            },
+        });
+    }
+
     [Fact]
     public void Summaries_by_meeting_type_are_offered_once_there_are_summaries() => On(SettingsPage.Notes, (runtime, form) =>
     {
@@ -112,7 +173,7 @@ public sealed class SettingsFormTests
         Pick(form, "Dienst", "Automatisch");
         var toggle = Assert.Single(Toggles());
         Assert.False(toggle.IsChecked);
-        Assert.Contains(Visible<Button>(form.View), button => button.Content as string == "Vorlagen bearbeiten");
+        Assert.Contains(Visible<Button>(form.View), button => button.Content as string == "Verwalten…");
         toggle.IsChecked = true;
         toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Assert.True(runtime.Settings.Summary.MeetingTypes);
@@ -132,8 +193,8 @@ public sealed class SettingsFormTests
         Assert.False(Toggle().IsChecked);
         Assert.True(Says("Erfordert zuerst einen Dienst für die Zusammenfassung"));
 
-        const string elsewhere = "Sendet das volle Transkript zum Filtern privater Inhalte an den Dienst";
-        const string here = "Entfernt erkannte private Inhalte lokal auf diesem PC";
+        const string elsewhere = "Zum Filtern geht das volle Transkript an den Dienst für Zusammenfassungen";
+        const string here = "Das Filtern läuft lokal auf diesem PC";
         Pick(form, "Dienst", "Automatisch");
         Assert.True(Says(elsewhere));
         Assert.True(Toggle().IsEnabled);
@@ -161,13 +222,107 @@ public sealed class SettingsFormTests
         Assert.False(Toggle().IsEnabled);
     });
 
-    private static void On(SettingsPage page, Action<KritzelRuntime, SettingsForm> test) => WindowThread.Run(() =>
+    /// <summary>A line under a switch says what holds now, never what would hold in the other state, and the page stays where it is.</summary>
+    [Theory]
+    [InlineData(nameof(SettingsPage.General))]
+    [InlineData(nameof(SettingsPage.Notes))]
+    public void A_hint_says_what_holds_now_and_changes_with_its_switch(string page) => On(Enum.Parse<SettingsPage>(page), (runtime, form) =>
+    {
+        if (page == nameof(SettingsPage.Notes)) Pick(form, "Dienst", "Automatisch");
+        var changing = SettingsSchema.Entries.Where(entry => entry.HelpOff is not null).ToDictionary(entry => entry.Label!);
+        var seen = 0;
+        foreach (var toggle in Visible<CheckBox>(form.View).ToArray())
+        {
+            string[] Lines() => Visible<TextBlock>(form.View).Select(text => text.Text).ToArray();
+            for (var turn = 0; turn < 2; turn++)
+            {
+                Assert.DoesNotContain(Lines(), line => new[] { "An:", "Aus:", "On:", "Off:" }.Any(state => line.StartsWith(state, StringComparison.Ordinal)));
+                if (!changing.TryGetValue(System.Windows.Automation.AutomationProperties.GetName(toggle), out var entry)) break;
+                seen++;
+                var (now, other) = toggle.IsChecked == true ? (entry.Help, entry.HelpOff) : (entry.HelpOff, entry.Help);
+                Assert.Contains(now, Lines());
+                Assert.DoesNotContain(other, Lines());
+                var height = form.View.ActualHeight;
+                toggle.IsChecked = !toggle.IsChecked;
+                toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Settle(form);
+                Assert.Contains(other, Lines());
+                Assert.DoesNotContain(now, Lines());
+                Assert.Equal(height, form.View.ActualHeight);
+            }
+        }
+        Assert.Equal(page == nameof(SettingsPage.General) ? 6 : 2, seen);
+    });
+
+    [Fact]
+    public void One_dropdown_decides_where_copies_go_and_shows_what_that_needs()
+    {
+        string? answer = null;
+        var asked = 0;
+        On(SettingsPage.General, (runtime, form) =>
+        {
+            string Chosen() => (string)((ComboBoxItem)Combo(form, "Export").SelectedItem).Content;
+            bool Says(string text) => Visible<TextBlock>(form.View).Any(block => block.Text == text);
+            Assert.Equal("Aus (Standard)", Chosen());
+            Assert.False(Says("Exportordner") || Says("OneNote-Abschnitt"));
+
+            // A folder has to be named; with none the choice goes back.
+            Pick(form, "Export", "Ordner");
+            Assert.Equal((1, "Aus (Standard)"), (asked, Chosen()));
+            Assert.Null(runtime.Settings.Export.Folder);
+            answer = @"C:\Copies";
+            Pick(form, "Export", "Ordner");
+            Assert.Equal((2, "Ordner"), (asked, Chosen()));
+            Assert.Equal(@"C:\Copies", runtime.Settings.Export.TranscriptTarget);
+            Assert.True(Says("Exportordner") && Says(@"C:\Copies") && !Says("OneNote-Abschnitt"));
+            Assert.True(Says("Kopien als Dateien in einem gewählten Ordner wie OneDrive / Obsidian"));
+
+            Pick(form, "Export", "Ordner und OneNote");
+            Assert.Equal((ExportChoice.FolderAndOneNote, 2), (Export.Read(runtime.Settings)!.Value, asked));
+            Assert.True(Says("Exportordner") && Says("OneNote-Abschnitt"));
+            Assert.Contains("Work > Meetings", Combo(form, "OneNote-Abschnitt").Items.OfType<string>());
+            Combo(form, "OneNote-Abschnitt").SelectedItem = "Work > Meetings";
+            Assert.Equal("Work > Meetings", runtime.Settings.Export.OneNoteSection);
+
+            Pick(form, "Export", "OneNote");
+            Assert.Null(runtime.Settings.Export.TranscriptTarget);
+            Assert.True(!Says("Exportordner") && Says("OneNote-Abschnitt") && Says("Nur das Transkript als eigene Seite pro Meeting"));
+
+            // Off forgets neither the folder nor the section.
+            Pick(form, "Export", "Aus (Standard)");
+            Assert.Equal((null, false), (runtime.Settings.Export.TranscriptTarget, runtime.Settings.Export.OneNote));
+            Assert.False(Says("Exportordner") || Says("OneNote-Abschnitt"));
+            Pick(form, "Export", "Ordner und OneNote");
+            Assert.Equal((@"C:\Copies", "Work > Meetings", 2), (runtime.Settings.Export.TranscriptTarget, runtime.Settings.Export.OneNoteSection, asked));
+        }, new SettingsForm.Surroundings
+        {
+            OneNoteInstalled = () => true,
+            OneNoteSections = () => Task.FromResult<IReadOnlyList<string>>(["Work > Meetings"]),
+            PickFolder = (_, _) => { asked++; return answer; },
+        });
+    }
+
+    [Fact]
+    public void Without_OneNote_only_the_folder_is_offered() => On(SettingsPage.General, (runtime, form) =>
+    {
+        string[] Offered() => Combo(form, "Export").Items.OfType<ComboBoxItem>().Where(item => item.Visibility == Visibility.Visible).Select(item => (string)item.Content).ToArray();
+        Assert.Equal(["Aus (Standard)", "Ordner"], Offered());
+        // Switched on elsewhere, it says what is missing and can still be switched off.
+        runtime.Update(settings => settings.Export.OneNote = true);
+        Settle(form);
+        Assert.Equal(["Aus (Standard)", "Ordner", "OneNote"], Offered());
+        Assert.Contains(Visible<TextBlock>(form.View), text => text.Text == "kritzel braucht die OneNote-App auf diesem Rechner");
+        Pick(form, "Export", "Aus (Standard)");
+        Assert.False(runtime.Settings.Export.OneNote);
+    }, new SettingsForm.Surroundings { OneNoteInstalled = () => false });
+
+    private static void On(SettingsPage page, Action<KritzelRuntime, SettingsForm> test, SettingsForm.Surroundings? around = null) => WindowThread.Run(() =>
     {
         using var german = Localized.Use(InterfaceLanguage.German);
         WindowShotsTests.WithRuntime(runtime =>
         {
             runtime.Update(settings => settings.UserName = "Test");
-            var form = new SettingsForm(runtime, page);
+            var form = new SettingsForm(runtime, page, around);
             var window = new Window { Width = 860, Height = 1400, Content = form.View, Left = -12000, Top = -12000, ShowInTaskbar = false, ShowActivated = false };
             window.Show();
             Settle(form);

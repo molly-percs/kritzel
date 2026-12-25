@@ -488,6 +488,10 @@ public sealed class ExportSettings
     [JsonPropertyName("folder")]
     public string? Folder { get; set; }
 
+    /// <summary>Whether the folders are used. Off, they stay in the file for the day somebody wants copies again.</summary>
+    [JsonPropertyName("to_folder")]
+    public bool ToFolder { get; set; } = true;
+
     /// <summary>A page per meeting in OneNote, through the OneNote desktop app on this computer.</summary>
     [JsonPropertyName("onenote")]
     public bool OneNote { get; set; }
@@ -505,12 +509,13 @@ public sealed class ExportSettings
     [JsonPropertyName("summary_folder")]
     public string? SummaryFolder { get; set; }
 
+    /// <summary>Where a transcript is filed after all, or nowhere.</summary>
+    [JsonIgnore]
+    public string? TranscriptTarget => ToFolder && !string.IsNullOrWhiteSpace(Folder) ? Folder : null;
+
     /// <summary>Where a summary is filed after all: its own folder, else the transcript folder, else nowhere.</summary>
     [JsonIgnore]
-    public string? SummaryTarget =>
-        !string.IsNullOrWhiteSpace(SummaryFolder) ? SummaryFolder
-        : !string.IsNullOrWhiteSpace(Folder) ? Folder
-        : null;
+    public string? SummaryTarget => ToFolder && !string.IsNullOrWhiteSpace(SummaryFolder) ? SummaryFolder : TranscriptTarget;
 }
 
 /// <summary>The bar at the right edge of the screen that says what kritzel is doing. Windows only.</summary>

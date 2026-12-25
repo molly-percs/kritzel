@@ -39,17 +39,32 @@ internal sealed partial class SettingsForm
     private readonly KritzelRuntime runtime;
     private readonly SettingsPage page;
     private readonly List<Action> refreshers = [];
+    private readonly Surroundings around;
     private bool refreshing;
+
+    /// <summary>What the form asks of the computer beyond its settings: a test answers for it.</summary>
+    internal sealed record Surroundings
+    {
+        public Func<bool> OneNoteInstalled { get; init; } = () => OneNoteNotebook.Installed;
+        public Func<Task<IReadOnlyList<string>>> OneNoteSections { get; init; } = OneNoteNotebook.SectionsAsync;
+        /// <summary>Asks for a folder, given a title and the one there is now.</summary>
+        public Func<string, string?, string?>? PickFolder { get; init; }
+        /// <summary>Shows a dialog until it is closed.</summary>
+        public Action<Window> ShowDialog { get; init; } = dialog => dialog.ShowDialog();
+    }
 
     public StackPanel View { get; } = new() { Margin = new Thickness(Ui.Gutter, 20, Ui.Gutter, 8) };
 
     /// <summary>What is left to do may have changed.</summary>
     public event EventHandler? StateChanged;
 
-    public SettingsForm(KritzelRuntime runtime, SettingsPage page)
+    public SettingsForm(KritzelRuntime runtime, SettingsPage page, Surroundings? around = null)
     {
+        this.around = around ?? new Surroundings();
         this.runtime = runtime;
         this.page = page;
+        // A page is one column of buttons, whatever the other pages have on theirs.
+        Grid.SetIsSharedSizeScope(View, true);
         if (page == SettingsPage.Setup) View.Children.Add(LanguageCorner());
         if (page != SettingsPage.Notes) View.Children.Add(MicrophoneNotice());
         switch (page)
@@ -73,8 +88,9 @@ internal sealed partial class SettingsForm
                 [
                     RecordingsFolder(),
                     Switch("keep_audio", settings => settings.KeepAudio, (settings, on) => settings.KeepAudio = on),
-                    CopiesFolder(),
-                    OneNote(),
+                    ExportTarget(),
+                    ExportFolder(),
+                    OneNoteSection(),
                 ]);
                 Section(T("Display", "Anzeige"),
                 [
@@ -87,7 +103,7 @@ internal sealed partial class SettingsForm
                 break;
             case SettingsPage.Notes:
                 Section(T("Summary", "Zusammenfassung"),
-                    [SummaryService(), ServiceState(), SummaryKey(), SummaryServer(), Model(), Listed("summary.language", "\uE774", settings => settings.Summary.IsOn), Background(), MeetingTypes()]);
+                    [SummaryService(), ServiceState(), SummaryKey(), SummaryServer(), Model(), Listed("summary.language", "\uE774", settings => settings.Summary.IsOn), Background(), Template(), MeetingTypes()]);
                 Section(T("Names", "Namen"), [OwnName(), NamesFromOutlook()]);
                 Section(T("Private talk", "Privates"), [PrivateTalk()]);
                 break;
@@ -171,21 +187,61 @@ internal sealed partial class SettingsForm
         return row;
     }
 
+    /// <summary>A line with a button at its end, in the column of those in the rows above and below.</summary>
+    private static DockPanel WithAction(UIElement line, System.Windows.Controls.Button button)
+    {
+        var row = new DockPanel();
+        var action = Ui.Actions(button);
+        DockPanel.SetDock(action, Dock.Right);
+        row.Children.Add(action);
+        row.Children.Add(line);
+        return row;
+    }
+
     private static TextBlock? Help(string path) => SettingsSchema.Find(path)!.Help is { } help ? Ui.Detail(help) : null;
 
-    private Grid Switch(string path, Func<AppSettings, bool> read, Action<AppSettings, bool> write)
+    private Grid Switch(string path, Func<AppSettings, bool> read, Action<AppSettings, bool> write, params UIElement[] trailing)
     {
         var label = SettingsSchema.Find(path)!.Label!;
         var toggle = Ui.Switch(label);
         refreshers.Add(() => toggle.IsChecked = read(runtime.Settings));
         toggle.Click += (_, _) => Change(settings => write(settings, toggle.IsChecked == true));
-        return Ui.Row(toggle, Ui.Title(label), Help(path));
+        var detail = Help(path);
+        var row = Ui.Row(toggle, Ui.Title(label), detail, trailing);
+        if (detail is not null) SayState(path, toggle, detail);
+        return row;
+    }
+
+    /// <summary>
+    /// Has the line under a switch say what holds now, for a switch with a hint for
+    /// each state. Both take their room from the start, so the page never moves.
+    /// </summary>
+    private static void SayState(string path, CheckBox toggle, TextBlock detail)
+    {
+        if (SettingsSchema.Find(path) is not { Help: { } on, HelpOff: { } off }) return;
+        var words = (StackPanel)detail.Parent;
+        words.Children.Remove(detail);
+        var room = new Grid();
+        foreach (var help in new[] { on, off })
+        {
+            var twin = Ui.Detail(help);
+            twin.Visibility = Visibility.Hidden;
+            room.Children.Add(twin);
+        }
+        room.Children.Add(detail);
+        words.Children.Add(room);
+        void Say() => detail.Text = toggle.IsChecked == true ? on : off;
+        toggle.Checked += (_, _) => Say();
+        toggle.Unchecked += (_, _) => Say();
+        Say();
     }
 
     /// <summary>A dropdown over fixed choices.</summary>
     /// <param name="read">The choice in force, or null when the file holds something the list does not offer.</param>
+    /// <param name="offered">Whether a choice can be made on this computer. The one in force is always there.</param>
+    /// <param name="choose">What a choice does, where that is more than to write it.</param>
     private Grid Choice<TValue>(string glyph, string label, TextBlock? detail, IReadOnlyList<(TValue Value, string Name)> choices,
-        Func<AppSettings, TValue?> read, Action<AppSettings, TValue> write) where TValue : struct
+        Func<AppSettings, TValue?> read, Action<AppSettings, TValue> write, Func<TValue, bool>? offered = null, Action<TValue>? choose = null) where TValue : struct
     {
         var combo = Combo(label);
         foreach (var (value, name) in choices) combo.Items.Add(new ComboBoxItem { Content = name, Tag = value });
@@ -196,12 +252,16 @@ internal sealed partial class SettingsForm
             var current = read(runtime.Settings);
             var selected = combo.Items.OfType<ComboBoxItem>().FirstOrDefault(item => current is { } value && item.Tag is TValue tag && tag.Equals(value)) ?? own;
             own.Visibility = selected == own ? Visibility.Visible : Visibility.Collapsed;
+            if (offered is not null)
+                foreach (var item in combo.Items.OfType<ComboBoxItem>())
+                    if (item.Tag is TValue tag) item.Visibility = item == selected || offered(tag) ? Visibility.Visible : Visibility.Collapsed;
             combo.SelectedItem = selected;
         });
         combo.SelectionChanged += (_, _) =>
         {
             if (refreshing || combo.SelectedItem is not ComboBoxItem { Tag: TValue value }) return;
-            Change(settings => write(settings, value));
+            if (choose is not null) choose(value);
+            else Change(settings => write(settings, value));
         };
         return Ui.Row(Ui.Symbol(glyph), Ui.Title(label), detail, combo);
     }
@@ -492,87 +552,15 @@ internal sealed partial class SettingsForm
         }));
     }
 
-    private Grid CopiesFolder()
-    {
-        var entry = SettingsSchema.Find("export.folder")!;
-        var toggle = Ui.Switch(entry.Label!);
-        var detail = Ui.Detail("");
-        refreshers.Add(() =>
-        {
-            var folder = runtime.Settings.Export.Folder;
-            toggle.IsChecked = !string.IsNullOrWhiteSpace(folder);
-            detail.Text = string.IsNullOrWhiteSpace(folder) ? entry.Help! : folder;
-        });
-        void Choose()
-        {
-            if (PickFolder(entry.Label!, runtime.Settings.Export.Folder) is { } folder) Change(settings => settings.Export.Folder = folder);
-            else Refresh();
-        }
-        toggle.Click += (_, _) =>
-        {
-            if (toggle.IsChecked == true) Choose();
-            else Change(settings => settings.Export.Folder = null);
-        };
-        return Ui.Row(toggle, Ui.Title(entry.Label!), detail, Ui.Button(T("Choose…", "Auswählen…"), Choose));
-    }
-
     private string? PickFolder(string title, string? current)
     {
+        if (around.PickFolder is { } pick) return pick(title, current);
         var dialog = new Microsoft.Win32.OpenFolderDialog
         {
             Title = Ui.Caption(title),
             InitialDirectory = Directory.Exists(current) ? current : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         };
         return dialog.ShowDialog(Owner) == true ? dialog.FolderName : null;
-    }
-
-    /// <summary>Only on a computer that has the OneNote app.</summary>
-    private Grid OneNote()
-    {
-        var entry = SettingsSchema.Find("export.onenote")!;
-        var toggle = Ui.Switch(entry.Label!);
-        var sections = Combo(T("OneNote section", "OneNote-Abschnitt"));
-        var detail = Ui.Detail(entry.Help!);
-        var row = Ui.Row(toggle, Ui.Title(entry.Label!), detail, sections);
-        var asked = false;
-        refreshers.Add(() =>
-        {
-            var export = runtime.Settings.Export;
-            row.Visibility = OneNoteNotebook.Installed ? Visibility.Visible : Visibility.Collapsed;
-            toggle.IsChecked = export.OneNote;
-            sections.Visibility = export.OneNote ? Visibility.Visible : Visibility.Collapsed;
-            if (export.OneNoteSection is { } section)
-            {
-                if (!sections.Items.Contains(section)) sections.Items.Add(section);
-                sections.SelectedItem = section;
-            }
-            if (!export.OneNote || !OneNoteNotebook.Installed || asked) return;
-            asked = true;
-            _ = ListAsync();
-        });
-        toggle.Click += (_, _) => Change(settings => settings.Export.OneNote = toggle.IsChecked == true);
-        sections.SelectionChanged += (_, _) =>
-        {
-            if (sections.SelectedItem is string chosen) Change(settings => settings.Export.OneNoteSection = chosen);
-        };
-        // The sections OneNote has open, asked in the background: it may take a moment to start.
-        async Task ListAsync()
-        {
-            try
-            {
-                var found = await OneNoteNotebook.SectionsAsync();
-                await View.Dispatcher.InvokeAsync(() =>
-                {
-                    foreach (var path in found)
-                        if (!sections.Items.Contains(path)) sections.Items.Add(path);
-                });
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                await View.Dispatcher.InvokeAsync(() => detail.Text = T("No answer from OneNote: ", "Keine Antwort von OneNote: ") + exception.Message);
-            }
-        }
-        return row;
     }
 
     // MARK: summary
@@ -639,12 +627,10 @@ internal sealed partial class SettingsForm
         var words = Ui.Status();
         var install = new ContentControl { Margin = new Thickness(10, 0, 0, 0), Focusable = false };
         var signIn = Ui.Button(T("Sign in…", "Anmelden…"), () => { });
-        signIn.Margin = new Thickness(10, 0, 0, 0);
-        var line = new StackPanel { Orientation = Orientation.Horizontal };
-        line.Children.Add(words);
-        line.Children.Add(install);
-        line.Children.Add(signIn);
-        var row = Below(line);
+        var said = new StackPanel { Orientation = Orientation.Horizontal };
+        said.Children.Add(words);
+        said.Children.Add(install);
+        var row = Below(WithAction(said, signIn));
         string? shown = null;
 
         async Task ShowAsync(string service)
@@ -861,18 +847,19 @@ internal sealed partial class SettingsForm
         private string? slot;
         private bool replacing;
 
-        public StackPanel View { get; } = new() { Orientation = Orientation.Horizontal };
+        public FrameworkElement View { get; }
 
         public KeyField(SettingsForm form)
         {
             this.form = form;
             (field, box) = Ui.Secret(T("Paste API key", "API-Schlüssel einfügen"), 260);
             replace = Ui.Button(T("Replace…", "Ändern…"), () => { replacing = true; form.Refresh(); box.Focus(); });
-            foreach (var part in new FrameworkElement[] { status, replace, link }) part.Margin = new Thickness(10, 0, 0, 0);
-            View.Children.Add(field);
-            View.Children.Add(status);
-            View.Children.Add(replace);
-            View.Children.Add(link);
+            foreach (var part in new FrameworkElement[] { status, link }) part.Margin = new Thickness(10, 0, 0, 0);
+            var line = new StackPanel { Orientation = Orientation.Horizontal };
+            line.Children.Add(field);
+            line.Children.Add(status);
+            line.Children.Add(link);
+            View = WithAction(line, replace);
             box.KeyDown += (_, args) => { if (args.Key == Key.Enter) _ = SaveAsync(); };
             box.LostKeyboardFocus += (_, _) => _ = SaveAsync();
         }

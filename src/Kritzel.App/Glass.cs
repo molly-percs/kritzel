@@ -30,6 +30,8 @@ internal static class Glass
         window.SetResourceReference(Control.BackgroundProperty, Brand.WindowBackground);
         window.SetResourceReference(Control.ForegroundProperty, Brand.Text);
         WindowFrame.Apply(window);
+        // For Ui.Actions: the buttons of a window are measured together.
+        Grid.SetIsSharedSizeScope(window, true);
         window.SourceInitialized += (_, _) => Refresh(window);
         EventHandler changed = (_, _) => Refresh(window);
         BrandTheme.Changed += changed;
@@ -111,8 +113,18 @@ internal sealed class GlassCard : Border
         set => SetValue(ShadowBrushProperty, value);
     }
 
-    private const double Offset = 4;
-    private const double Blur = 30;
+    /// <summary>How far the shadow runs out beyond the card, on every side alike. Less where something ends close by.</summary>
+    public static readonly DependencyProperty ShadowReachProperty = DependencyProperty.Register(
+        nameof(ShadowReach), typeof(double), typeof(GlassCard), new FrameworkPropertyMetadata(20.0, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public double ShadowReach
+    {
+        get => (double)GetValue(ShadowReachProperty);
+        set => SetValue(ShadowReachProperty, value);
+    }
+
+    /// <summary>How much lower than the card the shadow lies.</summary>
+    public const double ShadowOffset = 4;
     private const int Rings = 12;
 
     protected override void OnRender(DrawingContext context)
@@ -127,13 +139,13 @@ internal sealed class GlassCard : Border
             // would only darken the glass.
             // At the card's edge all of them overlap to about 60 % of the shadow's
             // colour, where a Gaussian blur of that edge would be.
-            var step = Blur * 2 / 3 / Rings;
+            var step = ShadowReach / Rings;
             var ring = new SolidColorBrush(shadow.Color) { Opacity = 0.6 / Rings };
             ring.Freeze();
             for (var index = 1; index <= Rings; index++)
             {
                 var spread = index * step;
-                var area = new Rect(-spread, Offset - spread, RenderSize.Width + 2 * spread, RenderSize.Height + 2 * spread);
+                var area = new Rect(-spread, ShadowOffset - spread, RenderSize.Width + 2 * spread, RenderSize.Height + 2 * spread);
                 var outer = new RectangleGeometry(area, radius + spread, radius + spread);
                 context.DrawGeometry(ring, null, new CombinedGeometry(GeometryCombineMode.Exclude, outer, card));
             }

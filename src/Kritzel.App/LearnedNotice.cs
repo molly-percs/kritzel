@@ -42,7 +42,7 @@ internal sealed class LearnedNotice : Border
     }
 
     public void Learned(IReadOnlyList<WordChange> changes, Action undo) =>
-        Add(T("Learned: ", "Gelernt: ") + string.Join(", ", changes.Select(change => $"{change.Heard} → {change.Meant}")), T("Only here", "Nur diese Stelle"), undo);
+        Add(T("Learned: ", "Gelernt: ") + string.Join(", ", changes.Select(change => $"{change.Heard} = {change.Meant}")), T("Only here", "Nur diese Stelle"), undo);
 
     public void Ask(WordChange change, Action replace) =>
         Add(T($"Always replace “{change.Heard}” with “{change.Meant}”?", $"„{change.Heard}“ immer durch „{change.Meant}“ ersetzen?"), T("Replace", "Ersetzen"), replace);

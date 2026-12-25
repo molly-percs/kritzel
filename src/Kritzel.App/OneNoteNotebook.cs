@@ -29,6 +29,8 @@ internal static class OneNoteNotebook
 
     public static bool Installed => Type.GetTypeFromProgID("OneNote.Application") is not null;
 
+    public static string Missing => T("kritzel needs the OneNote app on this computer", "kritzel braucht die OneNote-App auf diesem Rechner");
+
     /// <summary>Every section in every open notebook, by its names, outside the recycle bins.</summary>
     public static async Task<IReadOnlyList<string>> SectionsAsync() =>
         Sections(await HierarchyAsync().ConfigureAwait(false)).Select(item => item.Path).ToArray();
@@ -112,7 +114,7 @@ internal static class OneNoteNotebook
     private static async Task<string> RunAsync(string script, Dictionary<string, string> values)
     {
         if (!Installed)
-            throw new InvalidOperationException(T("kritzel needs the OneNote app on this computer", "kritzel braucht die OneNote-App auf diesem Rechner"));
+            throw new InvalidOperationException(Missing);
         using var process = Process.Start(StartInfo(script, values)) ?? throw new InvalidOperationException("Windows PowerShell did not start.");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();

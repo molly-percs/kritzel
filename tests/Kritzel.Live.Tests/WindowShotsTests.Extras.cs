@@ -52,9 +52,24 @@ public sealed partial class WindowShotsTests
 
     private static string In(InterfaceLanguage language, bool dark) => $"{(language == InterfaceLanguage.German ? "de" : "en")}-{(dark ? "dark" : "light")}";
 
-    /// <summary>Everything a button or a tab says fits on it, and nothing runs out of the window.</summary>
+    /// <summary>The buttons at the end of rows, by the column they stand in.</summary>
+    private static ILookup<(DependencyObject Scope, string Column), Button> ButtonColumns(FrameworkElement root) =>
+        Visible<Button>(root).Where(button => button.Parent is Grid grid && grid.ColumnDefinitions.Count > Grid.GetColumn(button) && grid.ColumnDefinitions[Grid.GetColumn(button)].SharedSizeGroup is not null)
+            .ToLookup(button =>
+            {
+                DependencyObject scope = button;
+                while (!Grid.GetIsSharedSizeScope((UIElement)scope)) scope = VisualTreeHelper.GetParent(scope);
+                return (scope, ((Grid)button.Parent).ColumnDefinitions[Grid.GetColumn(button)].SharedSizeGroup);
+            });
+
+    /// <summary>Everything a button or a tab says fits on it, nothing runs out of the window, and buttons one under another are of one width.</summary>
     private static void Fits(List<string> failures, string name, FrameworkElement root)
     {
+        foreach (var column in ButtonColumns(root))
+        {
+            var places = column.Select(button => (Left: Math.Round(button.TranslatePoint(default, root).X, 1), Right: Math.Round(button.TranslatePoint(new Point(button.ActualWidth, 0), root).X, 1))).Distinct().ToArray();
+            if (places.Length > 1) failures.Add($"{name}: the buttons {string.Join(", ", column.Select(Words))} stand at {string.Join(", ", places)}.");
+        }
         foreach (var control in Visible<Control>(root).Where(control => control is Button or TabItem or ComboBox))
         {
             if (control is not ComboBox)
@@ -354,7 +369,7 @@ public sealed partial class WindowShotsTests
                         // No word at all: learned at once, for all of this call and none of the others.
                         Change("Krützel", "kritzel");
                         Until(window, () => notice.IsVisible);
-                        Assert.Contains(Visible<TextBlock>(notice), text => text.Text.Contains("Krützel → kritzel", StringComparison.Ordinal));
+                        Assert.Contains(Visible<TextBlock>(notice), text => text.Text.Contains("Krützel = kritzel", StringComparison.Ordinal));
                         Until(window, () => !Shown().Contains("Krützel", StringComparison.Ordinal));
                         Assert.Equal("kritzel", runtime.Settings.Transcription.Corrections["Krützel"]);
                         Assert.Contains("Krützel schreibt mit und Krützel", Stored(other));
@@ -492,7 +507,7 @@ public sealed partial class WindowShotsTests
                         foreach (var name in new[] { "Tarabela", "Voltaeris", "Lindqvist", "Siemens", "Kubernetes", "Offenburg", "Marburg" }) runtime.SetWord(null, new WordChange("", name));
                         var search = Field<TextBox>(list, "search");
                         Until(list, () => search.IsVisible);
-                        search.Text = "helab";
+                        search.Text = "tarab";
                         Until(list, () => Visible<Button>(list).Count(button => Words(button) is "Entfernen" or "Remove") == 1);
                         Picture(list, "correct-7-search");
                         list.Close();

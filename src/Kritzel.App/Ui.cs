@@ -161,12 +161,7 @@ internal static class Ui
         }
         if (trailing.Length > 0)
         {
-            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
-            foreach (var item in trailing)
-            {
-                if (item is FrameworkElement element && right.Children.Count > 0) element.Margin = new Thickness(8, 0, 0, 0);
-                right.Children.Add(item);
-            }
+            var right = Actions(trailing);
             Grid.SetColumn(right, 2);
             grid.Children.Add(right);
         }
@@ -174,6 +169,30 @@ internal static class Ui
     }
 
     /// <summary>A glyph from Segoe Fluent Icons, in the place a switch would take.</summary>
+    /// <summary>
+    /// What stands at the right end of a row. Buttons one under another are as wide as
+    /// the widest of them, in each place counted from the right, so the same action is
+    /// always found in the same spot. That holds within a window or, in the settings, a page:
+    /// whatever is the nearest Grid.IsSharedSizeScope.
+    /// </summary>
+    public static Grid Actions(params UIElement[] items)
+    {
+        var line = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+        for (var index = 0; index < items.Length; index++)
+        {
+            var fromRight = items.Length - 1 - index;
+            var column = new ColumnDefinition { Width = GridLength.Auto };
+            // Drop-downs and fields have a width of their own, which no button should take on.
+            if (items[index] is Button) column.SharedSizeGroup = $"Action{fromRight}";
+            line.ColumnDefinitions.Add(column);
+            // The gap is on the right, where it is the same for every button of a column.
+            if (items[index] is FrameworkElement element) element.Margin = new Thickness(0, 0, fromRight > 0 ? 8 : 0, 0);
+            Grid.SetColumn(items[index], index);
+            line.Children.Add(items[index]);
+        }
+        return line;
+    }
+
     public static TextBlock Symbol(string glyph) => new TextBlock
     {
         Text = glyph,

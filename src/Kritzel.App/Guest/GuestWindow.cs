@@ -155,9 +155,9 @@ internal sealed class GuestWindow : Window
             Copy(T("Copy name", "Name kopieren"), words.GuestName));
         var linkRow = new DockPanel { Margin = new Thickness(16, 12, 16, 12) };
         var open = Ui.Button(T("Open page", "Seite öffnen"), () => (GetWindow(linkRow) as GuestWindow)?.OpenLink());
-        open.Margin = new Thickness(8, 0, 0, 0);
-        DockPanel.SetDock(open, Dock.Right);
-        linkRow.Children.Add(open);
+        var opening = Ui.Actions(open);
+        DockPanel.SetDock(opening, Dock.Right);
+        linkRow.Children.Add(opening);
         linkRow.Children.Add(linkView);
         return Ui.Box(nameRow, linkRow);
     }
@@ -174,11 +174,10 @@ internal sealed class GuestWindow : Window
         words.Children.Add(state);
         words.Children.Add(detail);
         words.Children.Add(note);
-        answer.VerticalAlignment = VerticalAlignment.Center;
-        answer.Margin = new Thickness(16, 0, 0, 0);
-        DockPanel.SetDock(answer, Dock.Right);
+        var answering = Ui.Actions(answer);
+        DockPanel.SetDock(answering, Dock.Right);
         var row = new DockPanel { Margin = new Thickness(16, 12, 16, 12) };
-        row.Children.Add(answer);
+        row.Children.Add(answering);
         row.Children.Add(words);
         return Ui.Box(row);
     }

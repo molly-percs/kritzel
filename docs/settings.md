@@ -49,8 +49,8 @@ it changes, and says so in the settings window if a line has a mistake.
 | Key | Default | Meaning |
 |---|---|---|
 | `summary.effort` | `"medium"` | How hard Claude thinks: `low`, `medium`, `high`, `xhigh` or `max` |
-| `summary.template` | built in | Your own instructions for the summary, as text |
-| `summary.meeting_types` | `false` | A structure of its own for client meetings, interviews and weeklies |
+| `summary.template` | built in | Your own instructions for the summary, as text. In the settings window it is the *Standard template*, and among the meeting types the one called *Standard*. Without this line kritzel uses its own |
+| `summary.meeting_types` | `false` | A structure of its own for client meetings, interviews, weeklies and the types you add. See [Meeting types](#meeting-types) |
 | `summary.context_files` | none | Single files with background knowledge, besides the folder |
 | `summary.ollama_base_url` | `"http://127.0.0.1:11434"` | Where Ollama runs |
 | `speaker_names.enabled` | `true` | Put names in place of "them A" and "them B" |
@@ -77,5 +77,23 @@ it changes, and says so in the settings window if a line has a mistake.
 
 | Key | Default | Meaning |
 |---|---|---|
+| `keep_audio` | `false` | On, the sound stays as `audio.m4a` in the recording's folder until you delete it, however long that is. Off, it is deleted as soon as the transcript is ready. Without a transcript, for example after an error, it stays in both cases. Switching this off does not delete the sound of earlier recordings |
+| `export.folder` | none | The folder that gets copies of transcripts and summaries |
+| `export.to_folder` | `true` | Whether that folder is used. *Off* and *OneNote* in the settings window set this to `false` and keep the folder, so it is still there when you choose *Folder* again |
+| `export.onenote` | `false` | A page with the transcript in OneNote for every meeting |
+| `export.onenote_section` | none | The section for these pages |
 | `export.summary_folder` | the transcript folder | Another folder for the copies of summaries |
 | `on_stop` | none | A program to start when a meeting is finished: `{ "executable": "C:\\path\\tool.exe", "arguments": [] }`. `{session}` in an argument becomes the folder of the recording |
+
+## Meeting types
+
+You write the types in the settings window. Behind it, each type but *Standard* is a
+text file in `%LOCALAPPDATA%\kritzel-data\templates`, named after the type: `client.md`,
+`interview.md` and `weekly.md` for the built-in ones, and for example `Workshop.md` for
+one of yours. A built-in type has a file only if you changed it. *Reset* and *Save* in its
+window, or deleting the file, bring back the original.
+
+You can edit the files too. kritzel uses such a file exactly as it is. What you save in
+the window gets the title, the date and the general rules added if the text does not
+have them. If you rename a type, older meetings that used it count as *Standard* when
+their summary is written again.

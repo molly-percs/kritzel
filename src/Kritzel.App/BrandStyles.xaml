@@ -63,7 +63,7 @@
     <Setter Property="Control.Template">
       <Setter.Value>
         <ControlTemplate>
-          <Border CornerRadius="10" Margin="2" BorderThickness="2" SnapsToDevicePixels="True"
+          <Border CornerRadius="{x:Static local:Rounding.LineFocusCorner}" Margin="2" BorderThickness="2" SnapsToDevicePixels="True"
                   BorderBrush="{DynamicResource Brand.Focus}"/>
         </ControlTemplate>
       </Setter.Value>
@@ -209,13 +209,14 @@
     drawn by kritzel to its outer edge, shadow included; see WindowFrame.ApplyRound.
   -->
   <ControlTemplate x:Key="Brand.RoundWindow" TargetType="Window">
-    <local:GlassCard Margin="24,20,24,28" CornerRadius="22" Background="{TemplateBinding Background}" BorderThickness="1"
+    <local:GlassCard Margin="24,20,24,28" CornerRadius="{x:Static local:Rounding.SmallWindowCorner}" Background="{TemplateBinding Background}" BorderThickness="1"
                      BorderBrush="{DynamicResource Brand.Divider}" ShadowBrush="{DynamicResource Brand.WindowShadow}">
       <AdornerDecorator>
         <DockPanel>
-          <DockPanel x:Name="TitleBar" DockPanel.Dock="Top" Height="44" Background="Transparent">
+          <DockPanel x:Name="TitleBar" DockPanel.Dock="Top" Height="50" Background="Transparent">
+            <!-- As far in as the cards, and low enough to keep clear of the round corner. -->
             <Button x:Name="Close" DockPanel.Dock="Right" Style="{StaticResource Brand.CloseButton}" Content="&#xE8BB;"
-                    Width="32" Height="28" Margin="2,2,10,0" local:Rounding.Radius="10" Command="{x:Static SystemCommands.CloseWindowCommand}"/>
+                    Width="32" Height="28" Margin="2,2,13,0" local:Rounding.Radius="10" Command="{x:Static SystemCommands.CloseWindowCommand}"/>
             <Button x:Name="Minimize" DockPanel.Dock="Right" Style="{StaticResource Brand.CaptionButton}" Content="&#xE921;"
                     Width="32" Height="28" Margin="0,2,0,0" local:Rounding.Radius="10" Command="{x:Static SystemCommands.MinimizeWindowCommand}"/>
             <Image Source="{TemplateBinding Icon}" Width="16" Height="16" Margin="22,2,0,0" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -239,8 +240,7 @@
     <Setter Property="BorderBrush" Value="{DynamicResource Brand.SurfaceStroke}"/>
     <Setter Property="ShadowBrush" Value="{DynamicResource Brand.Shadow}"/>
     <Setter Property="BorderThickness" Value="1"/>
-    <!-- The controls' 10 plus the 12 they stand in from the card's edge. -->
-    <Setter Property="CornerRadius" Value="22"/>
+    <Setter Property="CornerRadius" Value="{x:Static local:Rounding.CardCorner}"/>
   </Style>
 
   <!--
@@ -388,8 +388,8 @@
     <Setter Property="Foreground" Value="{DynamicResource Brand.Text}"/>
     <Setter Property="Background" Value="Transparent"/>
     <Setter Property="FontSize" Value="14"/>
-    <Setter Property="Padding" Value="12,9,10,9"/>
-    <Setter Property="local:Rounding.Radius" Value="10"/>
+    <Setter Property="Padding" Value="9,9,7,9"/>
+    <Setter Property="local:Rounding.Radius" Value="{x:Static local:Rounding.LineCorner}"/>
     <Setter Property="HorizontalAlignment" Value="Stretch"/>
     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     <Setter Property="VerticalContentAlignment" Value="Center"/>

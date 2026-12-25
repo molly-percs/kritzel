@@ -178,11 +178,14 @@ internal sealed class DictionaryWindow : Window
         how.Children.Add(searchView);
 
         var add = Ui.Button(T("Add…", "Hinzufügen…"), () => Edit(null));
+        var import = Ui.Button(T("Import…", "Importieren…"), () => new WordImportDialog(this, runtime).ShowDialog());
+        import.Margin = new Thickness(8, 0, 0, 0);
         var close = Ui.Button(T("Close", "Schließen"), Close);
         close.IsCancel = true;
         close.Margin = new Thickness(8, 0, 0, 0);
         var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(Ui.Gutter, 12, Ui.Gutter, 14) };
         footer.Children.Add(add);
+        footer.Children.Add(import);
         footer.Children.Add(close);
 
         // Room above and below for the card's shadow, which the scrolling area would cut.
@@ -219,8 +222,8 @@ internal sealed class DictionaryWindow : Window
         var wanted = search.Text.Trim();
         var shown = entries.Where(entry => entry.Heard.Contains(wanted, StringComparison.CurrentCultureIgnoreCase) || entry.Meant.Contains(wanted, StringComparison.CurrentCultureIgnoreCase))
             .OrderBy(entry => entry.Meant, StringComparer.CurrentCultureIgnoreCase).ThenBy(entry => entry.Heard, StringComparer.CurrentCultureIgnoreCase).ToArray();
-        list.Content = shown.Length == 0 ? null : Ui.Box([.. shown.Select(entry => Ui.Row(null, Ui.Title(entry.Heard.Length == 0 ? entry.Meant : $"{entry.Heard} → {entry.Meant}"), null,
-            Ui.Button(T("Edit", "Bearbeiten"), () => Edit(entry), small: true),
-            Ui.Button(T("Remove", "Entfernen"), () => Ui.TryUpdate(this, () => runtime.RemoveWord(entry)), small: true)))]);
+        list.Content = shown.Length == 0 ? null : Ui.Box([.. shown.Select(entry => Ui.Row(null, Ui.Title(entry.Heard.Length == 0 ? entry.Meant : $"{entry.Heard} = {entry.Meant}"), null,
+            Ui.Button(T("Remove", "Entfernen"), () => Ui.TryUpdate(this, () => runtime.RemoveWord(entry)), small: true),
+            Ui.Button(T("Edit", "Bearbeiten"), () => Edit(entry), small: true)))]);
     }
 }

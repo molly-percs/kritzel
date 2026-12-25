@@ -161,11 +161,40 @@ public sealed class WindowFrameTests
             var window = new StatusWindow(runtime);
             Show(window);
             var cards = Descendants<GlassCard>(window).ToArray();
-            Assert.True(cards.Length > 2);
-            Assert.Single(cards.Select(card => card.CornerRadius).Distinct());
+            var (sheet, hero, last) = (cards[0], cards[1], cards[^1]);
+            Assert.Equal(4, cards.Length);
             // Nothing is cut at the edge, which has to hold the whole shadow.
-            Assert.True(cards[0].Margin.Left >= 24 && cards[0].Margin.Bottom >= 24);
-            Assert.NotNull(Part(window, "Close"));
+            Assert.True(sheet.Margin.Left >= 24 && sheet.Margin.Bottom >= 24);
+
+            // Corners run side by side: the outer radius is the inner one plus what lies between.
+            static double Radius(DependencyObject part) => part is GlassCard card ? card.CornerRadius.TopLeft : Rounding.GetRadius(part).TopLeft;
+            void Parallel(FrameworkElement outer, FrameworkElement inner, bool left = true, bool right = true, bool top = false, bool bottom = false)
+            {
+                var at = inner.TransformToAncestor(outer).TransformBounds(new Rect(inner.RenderSize));
+                var wanted = Radius(outer) - Radius(inner);
+                Assert.True(wanted > 0);
+                if (left) Assert.Equal(wanted, at.Left, 0.01);
+                if (right) Assert.Equal(wanted, outer.ActualWidth - at.Right, 0.01);
+                if (top) Assert.Equal(wanted, at.Top, 0.01);
+                if (bottom) Assert.Equal(wanted, outer.ActualHeight - at.Bottom, 0.01);
+            }
+            foreach (var card in cards[1..]) Parallel(sheet, card, bottom: card == last);
+            for (var index = 2; index < cards.Length; index++)
+                Assert.Equal(Radius(sheet) - Radius(last), cards[index].TranslatePoint(default, sheet).Y - cards[index - 1].TranslatePoint(new Point(0, cards[index - 1].ActualHeight), sheet).Y, 0.01);
+            Parallel(hero, Descendants<Button>(hero).Single(button => button.IsVisible), bottom: true);
+            var rows = Descendants<Button>(last).ToArray();
+            Assert.Equal(4, rows.Length);
+            foreach (var row in rows) Parallel(last, row, top: row == rows[0], bottom: row == rows[^1]);
+
+            // A card's shadow has faded out where the window ends.
+            foreach (var card in cards[1..]) Assert.True(card.ShadowReach + GlassCard.ShadowOffset < Radius(sheet) - Radius(card));
+
+            // The button in the corner keeps clear of the curve.
+            var close = Part(window, "Close");
+            var corner = close.TranslatePoint(new Point(close.ActualWidth, 0), sheet);
+            var (round, small) = (Radius(sheet), Radius(close));
+            var reach = (new Point(corner.X - small, corner.Y + small) - new Point(sheet.ActualWidth - round, round)).Length + small;
+            Assert.True(round - reach >= 7, $"{round - reach}");
             window.AllowClose();
             window.Close();
         }));

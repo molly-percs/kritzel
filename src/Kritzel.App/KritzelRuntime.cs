@@ -488,6 +488,21 @@ public sealed class KritzelRuntime : IAsyncDisposable
     /// <summary>The types a summary can be written after, read from the folder each time: somebody may be editing one just now.</summary>
     public IReadOnlyList<MeetingType> MeetingTypes() => Kritzel.Core.Processing.MeetingTypes.Load(TemplatesFolder, Settings.Summary.Template);
 
+    /// <summary>Keeps what somebody wrote for a type. The standard one is a setting, all the others are files.</summary>
+    /// <param name="earlier">The type it was, or null for a new one.</param>
+    internal void SaveMeetingType(string? earlier, string name, string text)
+    {
+        if (earlier != Kritzel.Core.Processing.MeetingTypes.Standard) MeetingTypeTexts.Save(TemplatesFolder, earlier, name, text);
+        else
+        {
+            var template = MeetingTypeTexts.Whole(text);
+            Update(settings => settings.Summary.Template = MeetingTypeTexts.Same(template, SummaryTemplate.Default) ? null : template);
+        }
+    }
+
+    /// <summary>Takes one of somebody's own types away.</summary>
+    internal void RemoveMeetingType(string id) => MeetingTypeTexts.Remove(TemplatesFolder, id);
+
     /// <summary>The type of a meeting that just ended, as far as its title tells.</summary>
     public MeetingType SuggestMeetingType(string directory, string title) =>
         Kritzel.Core.Processing.MeetingTypes.Suggest(title, MeetingTypes(), name => MeetingTypeHistory.Last(Settings.RecordingsDirectory, name, directory));
@@ -724,6 +739,15 @@ public sealed class KritzelRuntime : IAsyncDisposable
         settings.Transcription.Words.Remove(meant);
         if (heard.Length == 0 || heard == meant) settings.Transcription.Words.Add(meant);
         else settings.Transcription.Corrections[heard] = meant;
+    });
+
+    /// <summary>Puts many entries into the dictionary at once. What is there already stays as it is.</summary>
+    internal void AddWords(IEnumerable<WordChange> entries) => Update(settings =>
+    {
+        // Looked at again: the dictionary may have learned something since the list was read.
+        foreach (var entry in WordList.Plan(entries, settings.Transcription.Corrections, settings.Transcription.Words).New)
+            if (entry.Heard.Length == 0) settings.Transcription.Words.Add(entry.Meant);
+            else settings.Transcription.Corrections[entry.Heard] = entry.Meant;
     });
 
     internal void RemoveWord(WordChange entry) => Update(settings => Remove(settings.Transcription, entry));

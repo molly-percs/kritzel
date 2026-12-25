@@ -56,7 +56,8 @@ keeps the change to that place. If the wrong word is a real one, such as "Cloud"
 
 What it learned is in the dictionary, where you can add, change and remove words. A
 word alone, such as "Horváth", also takes the place of what sounds almost like it and
-is no word. The dictionary is on your computer and needs no AI account.
+is no word. A whole list goes in at once: paste it, or choose an Excel, CSV or text
+file. A misspelling and its word are written `Cloud Code = Claude Code`. The dictionary is on your computer and needs no AI account.
 
 If you have classic Outlook, kritzel names the recording after the appointment
 and knows who was invited. Who said what in a Teams call it learns from the
@@ -64,11 +65,13 @@ kritzel-Bot, if you bring it in.
 
 Summaries are off until you choose who writes them: Claude or ChatGPT with your
 subscription or an API key, your own OpenAI-compatible server, or Ollama on your
-computer. You can give kritzel a folder with background knowledge, and it will
+computer. What they are told to write is the *Standard template* in the settings, which
+you can change and reset. You can give kritzel a folder with background knowledge, and it will
 spell the names and terms in there correctly.
 
-Every meeting is a folder with Markdown files. kritzel can put copies into
-another folder or create a page in OneNote.
+Every meeting is a folder with Markdown files. With *Export* in the settings,
+kritzel puts copies into another folder, such as one in OneDrive or Obsidian, or
+creates a page in OneNote, or both.
 
 The interface is in English or German.
 
@@ -79,8 +82,8 @@ These are off until you want them:
 - **Remember button.** A star on the bar marks the moment you click it. The mark is
   in the transcript, and the summary covers it.
 - **Summary by type of meeting.** Client meetings, interviews and weeklies each get
-  a structure of their own. The templates are files, so you can change them or add
-  yours.
+  a structure of their own. You can change them in kritzel or add yours, in your own
+  words.
 - **Remove private talk.** A language model looks for small talk, private matters
   and gossip, and kritzel takes them out of the transcript, the summary and the kept
   sound. It misses some, so read a transcript before you pass it on. You can bring
