@@ -82,8 +82,8 @@ public sealed class LanguageModels(HttpClient httpClient, SecretStore secrets, F
     {
         var backends = For(purpose);
         var noModel = new ProcessingFailure(FailureKind.Environmental, T(
-            "No model is set up for this: install Claude Code or Codex, add an API key, or run Ollama.",
-            "Dafür ist kein Modell eingerichtet: Installiere Claude Code oder Codex, füge einen API-Schlüssel hinzu oder starte Ollama."));
+            "No language model configured: select a summary service in Settings.",
+            "Kein Sprachmodell eingerichtet: Dienst in den Einstellungen wählen."));
         if (backends.Count == 0) throw noModel;
         var errors = new List<string>();
         var transient = false;
@@ -310,8 +310,8 @@ public static class CommandLineTools
             // someone to sign in rather than spending attempts it cannot win.
             if (SaysSignedOut(detail))
                 throw new ProcessingFailure(FailureKind.Environmental, T(
-                    $"{Path.GetFileNameWithoutExtension(executable)} is not signed in: open Settings › Notes and press Sign in",
-                    $"{Path.GetFileNameWithoutExtension(executable)} ist nicht angemeldet: Öffne Einstellungen › Notizen und klicke auf Anmelden"));
+                    $"{Path.GetFileNameWithoutExtension(executable)} is not signed in: open Settings › Summary and click Sign in",
+                    $"{Path.GetFileNameWithoutExtension(executable)} ist nicht angemeldet: Einstellungen › Zusammenfassung öffnen und anmelden"));
             var lower = detail.ToLowerInvariant();
             var passes = new[] { "limit", "quota", "429", "timed out", "timeout", "network", "connect", "overloaded", "unavailable" }
                 .Any(lower.Contains);
@@ -433,7 +433,7 @@ public static class SpeakerFile
         if (!File.Exists(path)) return new(names, sources);
         try
         {
-            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false));
+            using var json = JsonDocument.Parse(await AtomicFiles.ReadTextAsync(path, cancellationToken).ConfigureAwait(false));
             var root = json.RootElement;
             var whole = root.TryGetProperty("source", out var source) ? source.GetString() : null;
             if (root.TryGetProperty("names", out var list))
@@ -509,7 +509,7 @@ public sealed class SummaryService(LanguageModels models, Func<AppSettings> sett
         IReadOnlyList<TranscriptSegment> segments = [];
         try
         {
-            var json = await File.ReadAllTextAsync(Path.Combine(sessionDirectory, "transcript.json"), cancellationToken).ConfigureAwait(false);
+            var json = await AtomicFiles.ReadTextAsync(Path.Combine(sessionDirectory, "transcript.json"), cancellationToken).ConfigureAwait(false);
             segments = JsonSerializer.Deserialize<TranscriptDocument>(json)?.Segments ?? [];
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)

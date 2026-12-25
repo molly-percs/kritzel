@@ -100,6 +100,7 @@ public sealed class PrivateTalkServiceTests : IDisposable
         Put(".speech.json", $"{{\"text\":\"{Sentinel}\"}}");
         Put(".voices.json", "{}");
         Put(CaptionLog.FileName, Captions());
+        SpeakingLog.Append(session, new SpeakingEntry(4000, 12_000, 201, null));
         Put("private.deferred", "waiting");
         Put("private.requested", "");
         // Another engine wrote other lines: one that is private, one that reaches into a passage, and work.
@@ -210,6 +211,8 @@ public sealed class PrivateTalkServiceTests : IDisposable
 
         // Captions of the work are still there for a new transcript.
         Assert.Equal(["3", "5"], CaptionLog.Read(session).Select(caption => caption.Line).Order());
+        // So is who spoke, but for the passages.
+        Assert.Equal((6000L, 12_000L), Assert.Single(SpeakingLog.Read(session).Select(turn => (turn.From, turn.To))));
         Assert.False(Has(".voices.json"));
     }
 
@@ -221,6 +224,7 @@ public sealed class PrivateTalkServiceTests : IDisposable
         await Service().CutAsync(Work(), Uncut, Passages, CancellationToken.None);
         AssertCut();
         Assert.False(Has(CaptionLog.FileName));
+        Assert.False(Has(SpeakingLog.FileName));
     }
 
     private sealed class Crash : Exception;
@@ -280,7 +284,7 @@ public sealed class PrivateTalkServiceTests : IDisposable
         soundTrouble = new IOException("audio.m4a is open");
         var failure = await Assert.ThrowsAsync<ProcessingFailure>(() => Service().CutAsync(Work(), Uncut, Passages, CancellationToken.None));
         Assert.Equal(FailureKind.Environmental, failure.Kind);
-        Assert.Contains("kept sound", failure.Message);
+        Assert.Contains("still present in audio", failure.Message);
         // All the rest is done all the same.
         Assert.Empty(Leaks());
         Assert.True(PrivateTalkFiles.Read(session)!.Pending!.OnlySound);

@@ -170,6 +170,8 @@ internal sealed class DockController : IDisposable
     private (string Title, string Message) notice = ("", "");
     private DockView shown = DockView.Hidden;
     private bool disposed;
+    /// <summary>The language of the words on the bar, to write them again when it changes.</summary>
+    private string spoken = Code;
     /// <summary>How far the session being worked on has come, read at every frame; null while nothing is being worked on.</summary>
     private ProcessingProgress? progress;
     private string? progressSession;
@@ -307,7 +309,10 @@ internal sealed class DockController : IDisposable
         Dock.Edge = DockGeometry.Parse(settings.Edge);
         Dock.Position = settings.VerticalPosition;
         model.AlwaysVisible = settings.AlwaysVisible;
-        Render(rebuild: (shown.Mode == DockMode.Recording && remembers != settings.RememberButton) || GuestButtonChanged);
+        var translated = spoken != Code;
+        spoken = Code;
+        if (translated) Dock.Say();
+        Render(rebuild: translated || (shown.Mode == DockMode.Recording && remembers != settings.RememberButton) || GuestButtonChanged);
     }
 
     // MARK: the visible guest
@@ -373,7 +378,7 @@ internal sealed class DockController : IDisposable
         try { await actions.AnswerAsk(record); }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            actions.Notify(T("Recording start failed", "Aufnahmestart fehlgeschlagen"), exception.Message, NotificationKind.Error);
+            actions.Notify(T("Start failed", "Start fehlgeschlagen"), exception.Message, NotificationKind.Error);
         }
     });
 
@@ -442,9 +447,9 @@ internal sealed class DockController : IDisposable
         });
     }
 
-    private void MarkLost() => actions.Notify(MarkNotSaved, T("The recording goes on", "Die Aufnahme läuft weiter"), NotificationKind.Warning);
+    private void MarkLost() => actions.Notify(MarkNotSaved, T("Recording continues", "Aufnahme läuft weiter"), NotificationKind.Warning);
 
-    private static string MarkNotSaved => T("Couldn’t save the mark", "Markierung konnte nicht gespeichert werden");
+    private static string MarkNotSaved => T("Bookmark not saved", "Markierung nicht gespeichert");
 
     /// <summary>Puts the panel away: with the keyword typed so far, or with the mark taken back.</summary>
     private void SettleMark(bool undo = false)
@@ -806,7 +811,7 @@ internal sealed class DockController : IDisposable
             case DockMode.CallQuestion when call is { } question:
                 sign = Dot(Brand.Accent, 6);
                 words = Panel(Dot(Brand.Accent, 8), "", null, true,
-                    Line(T("Start notes?", "Notizen starten?")),
+                    Line(T("Start recording?", "Aufnahme starten?")),
                     Buttons(Small(T("Yes", "Ja"), () => SettleCall(true), accent: true), Small(T("No", "Nein"), () => SettleCall(false))));
                 question.View = words;
                 DescribeCall(question, words);
@@ -816,9 +821,9 @@ internal sealed class DockController : IDisposable
                 SideDock.Detach(keep.Field);
                 UIElement[] below = keep.Type is { } line ? [line.Row] : [];
                 foreach (var row in below) SideDock.Detach((FrameworkElement)row);
-                words = Panel(Dot(Brand.Accent, 8), T("Keep this meeting?", "Meeting anlegen?"), Recorded(keep), true,
+                words = Panel(Dot(Brand.Accent, 8), T("Save meeting?", "Meeting speichern?"), Recorded(keep), true,
                     [keep.Field, .. below,
-                    Buttons(Small(T("Keep", "Anlegen"), () => Keep(keep), accent: true), Small(T("Discard", "Verwerfen"), () => Discard(keep)))]);
+                    Buttons(Small(T("Save", "Speichern"), () => Keep(keep), accent: true), Small(T("Discard", "Verwerfen"), () => Discard(keep)))]);
                 keep.View = words;
                 break;
             case DockMode.Recording or DockMode.Paused:
@@ -833,7 +838,7 @@ internal sealed class DockController : IDisposable
                 var pause = IconButton(paused ? "" : "", paused ? T("Resume", "Fortsetzen") : T("Pause", "Pause"), () => _ = Task.Run(actions.TogglePause));
                 var stop = IconButton("", T("Stop", "Stopp"), () => _ = Task.Run(actions.Stop), accent: true);
                 List<Button> round = [pause];
-                if (remembers) round.Add(IconButton("", T("Remember this", "Merken"), Remember));
+                if (remembers) round.Add(IconButton("", T("Bookmark moment", "Stelle merken"), Remember));
                 guestButton = GuestButton;
                 if (guestButton is not null) round.Add(IconButton(GuestGlyph, guestButton, () => guest!.BringIn()));
                 // Stop stays last, where people know it to be.
@@ -857,7 +862,7 @@ internal sealed class DockController : IDisposable
                 var at = MeetingMarks.Time(marked.AtMs);
                 words = marked.Failed
                     ? Panel(Glyph("", Brand.Paused, 13), MarkNotSaved, null, true)
-                    : Panel(Glyph("", Brand.Text, 13), T($"Marked at {at}", $"Gemerkt bei {at}"), null, true,
+                    : Panel(Glyph("", Brand.Text, 13), T($"Bookmarked ({at})", $"Gemerkt ({at})"), null, true,
                         marked.Field, Buttons(Small(T("Undo", "Rückgängig"), () => SettleMark(undo: true))));
                 break;
             case DockMode.Processing:
@@ -905,7 +910,7 @@ internal sealed class DockController : IDisposable
                 sign = Grip();
                 open = IdleRow(
                     IconButton("", T("Start recording", "Aufnahme starten"), actions.StartRecording, accent: true),
-                    IconButton("", T("Open kritzel", "kritzel öffnen"), actions.OpenMain));
+                    WithFeather(IconButton("", T("Open kritzel", "kritzel öffnen"), actions.OpenMain)));
                 break;
             case DockMode.Notice:
                 var error = model.NoticeKind == DockNoticeKind.Error;
@@ -921,8 +926,9 @@ internal sealed class DockController : IDisposable
             centred.VerticalAlignment = VerticalAlignment.Center;
         }
         // A question's close button is its Esc, and a notice's puts it away;
-        // the finished transcript has buttons of its own and none.
+        // the finished transcript gets a small protruding overlay close badge at top-left.
         Dock.Dismissable = shown.Mode is DockMode.CallQuestion or DockMode.KeepQuestion or DockMode.Notice or DockMode.Marked;
+        Dock.OverlayDismissable = shown.Mode == DockMode.Done;
         Dock.KeyboardOnClick = shown.Mode is DockMode.CallQuestion or DockMode.KeepQuestion or DockMode.Notice or DockMode.Marked;
         // The quiet strip's, the recording's and the progress pill's buttons end the
         // visit: the bar folds under the click and waits for the pointer to leave.
@@ -1030,8 +1036,8 @@ internal sealed class DockController : IDisposable
         if (doneSession is { } finished)
         {
             var discard = IconButton("", T("Discard", "Verwerfen"), () => DiscardFinished(finished));
-            discard.ToolTip = T("Moves the meeting with audio, transcript and summary to the Recycle Bin",
-                "Verschiebt das Meeting mit Ton, Transkript und Zusammenfassung in den Papierkorb");
+            discard.ToolTip = T("Moves this meeting to the Recycle Bin",
+                "Verschiebt das Meeting in den Papierkorb");
             row.Children.Add(discard);
         }
         for (var index = 1; index < row.Children.Count; index++) ((FrameworkElement)row.Children[index]).Margin = new Thickness(6, 0, 0, 0);
@@ -1051,7 +1057,7 @@ internal sealed class DockController : IDisposable
             try { actions.DeleteFinished(session); }
             catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException or OperationCanceledException)
             {
-                actions.Notify(T("Couldn’t discard the meeting", "Meeting konnte nicht verworfen werden"), exception.Message, NotificationKind.Warning);
+                actions.Notify(T("Discard failed", "Verwerfen fehlgeschlagen"), exception.Message, NotificationKind.Warning);
             }
         });
     }
@@ -1083,11 +1089,7 @@ internal sealed class DockController : IDisposable
         {
             Orientation = stacked ? Orientation.Vertical : Orientation.Horizontal,
             // The same 6 px on every side, so both buttons sit in the middle of the glass.
-            Margin = Dock.Edge switch
-            {
-                DockEdge.Bottom => new Thickness(6),
-                _ => new Thickness(6),
-            },
+            Margin = new Thickness(SideDock.QuietMargin),
         };
         foreach (var button in DockGeometry.InButtonOrder(Dock.Edge, record, home))
         {
@@ -1111,13 +1113,13 @@ internal sealed class DockController : IDisposable
         try { text = File.ReadAllText(TranscriptFile(session)); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            actions.Notify(T("Couldn’t copy the transcript", "Transkript konnte nicht kopiert werden"), exception.Message, NotificationKind.Warning);
+            actions.Notify(T("Copy failed", "Kopieren fehlgeschlagen"), exception.Message, NotificationKind.Warning);
             return;
         }
         if (!await actions.Copy(text))
         {
-            actions.Notify(T("Couldn’t copy the transcript", "Transkript konnte nicht kopiert werden"),
-                T("Another program is holding the clipboard", "Ein anderes Programm hält die Zwischenablage fest"), NotificationKind.Warning);
+            actions.Notify(T("Copy failed", "Kopieren fehlgeschlagen"),
+                T("Clipboard is busy", "Zwischenablage ist belegt"), NotificationKind.Warning);
             return;
         }
         // A moment's check where the copy symbol was: copied, nothing else to say.
@@ -1207,12 +1209,12 @@ internal sealed class DockController : IDisposable
         if (asked.Meeting is { } meeting)
         {
             view.Heading.Text = meeting.Subject.Trim();
-            view.Detail.Text = $"{Span(meeting)}, {app}";
+            view.Detail.Text = $"{Span(meeting)} · {app}";
             view.Detail.Visibility = Visibility.Visible;
         }
         else
         {
-            view.Heading.Text = T($"Call in {app}", $"Call in {app} erkannt");
+            view.Heading.Text = T($"Call in {app}", $"Call in {app}");
             view.Detail.Visibility = Visibility.Collapsed;
         }
     }
@@ -1220,8 +1222,8 @@ internal sealed class DockController : IDisposable
     private static string Recorded(KeepAsk keep)
     {
         var minutes = Math.Max(1, (int)Math.Round((keep.Finished.EndedAt - keep.Finished.StartedAt).TotalMinutes));
-        var recorded = T($"{minutes} min recorded", $"{minutes} Min. aufgenommen");
-        return keep.Meeting is { } meeting ? $"{recorded}, {T("appointment", "Termin")} {Span(meeting)}" : recorded;
+        var recorded = T($"{minutes} min", $"{minutes} Min.");
+        return keep.Meeting is { } meeting ? $"{recorded} · {Span(meeting)}" : recorded;
     }
 
     private static string Span(CalendarEvent meeting) =>
@@ -1295,7 +1297,7 @@ internal sealed class DockController : IDisposable
             shape.HorizontalAlignment = HorizontalAlignment.Center;
             shape.VerticalAlignment = VerticalAlignment.Center;
         }
-        var grid = new Grid { Margin = TowardTheEdge(new Thickness(12, 10, 10, 10)) };
+        var grid = new Grid { Margin = TowardTheEdge(new Thickness(12, SideDock.PanelMargin, SideDock.PanelMargin, SideDock.PanelMargin)) };
                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.Children.Add(mark);
@@ -1365,6 +1367,25 @@ internal sealed class DockController : IDisposable
         button.Padding = new Thickness(0);
         button.ToolTip = name;
         System.Windows.Automation.AutomationProperties.SetName(button, name);
+        return button;
+    }
+
+    /// <summary>
+    /// kritzel's own feather on the button that opens kritzel: a house could
+    /// lead anywhere. Lucide's drawing, the one the app's icon is made of.
+    /// </summary>
+    private static Button WithFeather(Button button)
+    {
+        var feather = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse("M12.67 19a2 2 0 0 0 1.416-.588l6.154-6.172a6 6 0 0 0-8.49-8.49L5.586 9.914A2 2 0 0 0 5 11.328V18a1 1 0 0 0 1 1z M16 8 2 22 M17.5 15H9"),
+            StrokeThickness = 2,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+        };
+        feather.SetResourceReference(Shape.StrokeProperty, Brand.Text);
+        button.Content = new Viewbox { Width = 14, Height = 14, Child = new Canvas { Width = 24, Height = 24, Children = { feather } } };
         return button;
     }
 

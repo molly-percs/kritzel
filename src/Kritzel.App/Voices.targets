@@ -7,7 +7,7 @@
     all the same, only without voices. Build-Release.ps1 insists on them.
   -->
   <PropertyGroup>
-    <VoicesSource>https://github.com/molly-percs/kritzel/releases/download/voice-model-1/</VoicesSource>
+    <VoicesSource>https://github.com/palatine-dev/kritzel/releases/download/voice-model-1/</VoicesSource>
     <VoicesTools>$(MSBuildThisFileDirectory)../../.tools/</VoicesTools>
   </PropertyGroup>
   <Target Name="AddVoices" BeforeTargets="AssignTargetPaths">

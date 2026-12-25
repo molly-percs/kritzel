@@ -1,8 +1,8 @@
 # Settings in config.json
 
 The settings window shows what most people want to change. Everything else is in
-`%LOCALAPPDATA%\kritzel-data\config.json`. The link at the bottom of the
-settings window opens that folder.
+`%LOCALAPPDATA%\kritzel-data\config.json`. *Expert options* in the About window
+opens that folder.
 
 The file holds only what differs from the defaults. kritzel reads it again when
 it changes, and says so in the settings window if a line has a mistake.
@@ -25,8 +25,8 @@ it changes, and says so in the settings window if a line has a mistake.
 | `auto_record.max_duration_minutes` | `300` | Longest recording |
 | `auto_record.apps` | common call apps and browsers | Programs whose microphone use counts as a call, such as `"Zoom.exe"` |
 | `system_audio` | `"app"` | `"app"` records the call app alone, `"all"` everything Windows plays |
-| `guest.enabled` | `false` | On trial: a guest named kritzel, which you let into the call yourself, shows the others that notes are being taken and needs over 1 GB of memory. Its button on the bar opens the meeting's page, and the recording waits until the guest is in |
-| `guest.name` | made from your name | Another name for that guest |
+| `guest.enabled` | `false` | On trial: the kritzel-Bot joins your open Teams call at a click, shows the others that notes are being taken and notes who is speaking. In Zoom and Meet its button opens the page and you join there. The recording waits until the bot is in |
+| `guest.name` | made from your name | Another name for the bot |
 
 ## Transcription
 
@@ -36,6 +36,11 @@ it changes, and says so in the settings window if a line has a mistake.
 | `transcription.cloud` | `"assemblyai"` | The cloud service `"engine": "auto"` uses, `"assemblyai"` or `"openai"` |
 | `transcription.assemblyai.speech_model` | empty | A model of AssemblyAI other than its default |
 | `transcription.openai.model` | `"gpt-4o-transcribe-diarize"` | The model of OpenAI |
+| `transcription.own_server.base_url` | empty | Address of your own transcription server, up to and with `/v1`. `https`, or `http` on this computer, for example through an SSH tunnel |
+| `transcription.own_server.model` | empty | Its model. Empty takes the first speech model the server lists |
+| `transcription.corrections` | none | The dictionary's misspellings with the right words, such as `{ "Cloud Code": "Claude Code" }`. Whole words only, in upper and lower case as written; terms of several words in any case. They count for new transcripts. Each transcript keeps the ones it used in its `transcript.json`, beside the words as recognised |
+| `transcription.words` | none | The dictionary's words without a misspelling, such as `["Horváth"]`. In a new transcript one of them takes the place of what sounds almost like it and is no word in the spelling dictionaries of Windows |
+| `transcription.learn_corrections` | `true` | Learns a name or term you change in a transcript, for that call and for new transcripts. Off: a change stays where you made it |
 | `live_transcription.enabled` | `true` | Transcribe while the call runs |
 | `transcription.tell_voices_apart` | `true` | Give everybody on the call their own label. For transcripts made on this computer, once the model for it is there |
 
@@ -51,7 +56,7 @@ it changes, and says so in the settings window if a line has a mistake.
 | `speaker_names.enabled` | `true` | Put names in place of "them A" and "them B" |
 | `speaker_names.backend` | `"summary"` | The service that finds them. `"summary"` is the one that writes the summary, `"none"` asks nobody |
 | `speaker_names.model` | empty | A model for this step alone |
-| `speaker_names.teams_captions` | `true` | Read who speaks from the live captions in Teams |
+| `speaker_names.live_captions` | `false` | Read who speaks from the live captions in Teams, for calls without the kritzel-Bot |
 | `meeting_prompts.outlook_attendees` | `true` | Read the invited people from Outlook |
 | `private_talk.enabled` | `false` | Take small talk, private matters and gossip out of the transcript, as far as the service finds them. It can miss some, so read the transcript before you pass it on |
 | `private_talk.backend` | `"summary"` | The service that looks for them and reads the whole transcript to do so. `"summary"` is the one that writes the summary, `"ollama"` keeps this step with Ollama, `"none"` asks nobody |
@@ -63,6 +68,8 @@ it changes, and says so in the settings window if a line has a mistake.
 | `dock.hide_from_screen_share` | `true` | Keep the bar out of shared screens and screenshots |
 | `dock.sound_start`, `dock.sound_stop`, `dock.sound_done` | `true` | Single sounds, while sounds are on |
 | `dock.remember_button` | `false` | A button on the bar that marks a moment while recording |
+| `interface_language` | `"en"` | `"en"` or `"de"`, as in the settings window, or `"auto"` for the language Windows is in |
+| `appearance` | `"system"` | `"light"`, `"dark"`, or `"system"` for the mode Windows is in |
 | `tray_icon` | `true` | Icon by the clock |
 | `taskbar_icon` | `true` | Icon in the taskbar |
 

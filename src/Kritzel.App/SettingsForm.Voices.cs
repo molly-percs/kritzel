@@ -37,7 +37,7 @@ internal sealed partial class SettingsForm
             symbol.Visibility = download.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
             var size = Ui.Megabytes(runtime.LocalModelSize(SpeechModels.Voices));
             detail.Text = ready ? entry.Help! : DownloadState(SpeechModels.Voices)
-                ?? T($"Needs one more model ({size})", $"Braucht ein weiteres Modell ({size})");
+                ?? T($"Requires an additional model ({size})", $"Benötigt ein zusätzliches Modell ({size})");
             download.IsEnabled = !runtime.IsLocalModelDownloading(SpeechModels.Voices);
         });
         return row;

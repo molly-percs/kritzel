@@ -18,7 +18,7 @@ public sealed class RecordingActionsTests
             Select(window, Item(root, false), null);
             Assert.False(Field<Button>(window, "retranscribe").IsEnabled);
             Assert.False(Field<Button>(window, "listen").IsEnabled);
-            Assert.Contains(Localized.T("This recording has no audio left", "Für diese Aufnahme gibt es keinen Ton mehr"),
+            Assert.Contains(Localized.T("No audio file kept", "Keine Audiodatei vorhanden"),
                 Field<TextBlock>(window, "processingStatus").Text);
         });
     });

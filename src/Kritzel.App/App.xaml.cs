@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Kritzel.App.Guest;
 using Kritzel.App.Speech;
+using Kritzel.Core.Localization;
 using Velopack;
 using static Kritzel.Core.Localization.Localized;
 
@@ -101,6 +102,16 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
         WindowIcon = LoadIcon();
         runtime = KritzelRuntime.Create();
+        BrandTheme.Choose(runtime.Settings.Appearance);
+        var spoken = Localized.Current;
+        runtime.SettingsChanged += (_, _) => Dispatcher.InvokeAsync(() =>
+        {
+            if (runtime is null) return;
+            BrandTheme.Choose(runtime.Settings.Appearance);
+            if (spoken == Localized.Current) return;
+            spoken = Localized.Current;
+            ReopenInNewLanguage();
+        });
         var background = e.Args.Contains("--background", StringComparer.OrdinalIgnoreCase);
 
         status = new StatusWindow(runtime);
@@ -115,19 +126,19 @@ public partial class App : System.Windows.Application
         if (!runtime.IsSetupComplete && !background) ShowSetup();
         else if (!background || !runtime.Settings.TrayIcon) status.Reveal();
         if (runtime.RecoveredSessionCount > 0)
-            runtime.Notify("kritzel", T($"{runtime.RecoveredSessionCount} interrupted recording(s) recovered and queued for transcription",
-                $"{runtime.RecoveredSessionCount} unterbrochene Aufnahme(n) gerettet und zur Transkription eingereiht"), NotificationKind.Information);
+            runtime.Notify("kritzel", T($"{runtime.RecoveredSessionCount} interrupted recording(s) recovered",
+                $"{runtime.RecoveredSessionCount} unterbrochene Aufnahme(n) wiederhergestellt"), NotificationKind.Information);
         _ = runtime.StartAsync();
         updates = new UpdateService(runtime);
         updates.Start();
     }
 
-    /// <summary>What brings the visible guest in, once somebody has switched it on and presses its button.</summary>
+    /// <summary>What brings the kritzel-Bot in, once somebody has switched it on and presses its button.</summary>
     private static GuestCoordinator GuestFor(KritzelRuntime runtime)
     {
-        var coordinator = new GuestCoordinator(runtime.RecordingForGuest(), () => runtime.Settings, runtime.DataDirectory, runtime.PlaceOfMeetingAsync);
+        var coordinator = new GuestCoordinator(runtime.RecordingForGuest(), () => runtime.Settings, runtime.DataDirectory, () => new OpenCallFinder().FindAsync);
         coordinator.Failed += (_, exception) => runtime.Notify(
-            T("The recording did not follow the guest", "Die Aufnahme ist dem Gast nicht gefolgt"), exception.Message, NotificationKind.Error);
+            T("Bot sync error", "Bot-Synchronisierung fehlgeschlagen"), exception.Message, NotificationKind.Error);
         // What a crash left of a guest's browser; there is nothing to do where no guest ever was.
         _ = Task.Run(() => GuestProfile.ClearLeftovers(runtime.DataDirectory));
         return coordinator;
@@ -191,6 +202,24 @@ public partial class App : System.Windows.Application
         Bring(recordings);
     }
 
+    /// <summary>
+    /// The windows that stay open read their words again themselves. The
+    /// recordings are opened anew where they were, behind the settings.
+    /// </summary>
+    private static void ReopenInNewLanguage()
+    {
+        foreach (var about in Current.Windows.OfType<AboutWindow>().ToArray()) about.Close();
+        if (recordings is not { } old) return;
+        var (area, state, shown) = (old.RestoreBounds, old.WindowState, old.IsVisible);
+        old.Close();
+        if (!shown || runtime is null) return;
+        recordings = new RecordingsWindow(runtime) { ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual };
+        recordings.Closed += (_, _) => recordings = null;
+        if (!area.IsEmpty) (recordings.Left, recordings.Top, recordings.Width, recordings.Height) = (area.Left, area.Top, area.Width, area.Height);
+        recordings.WindowState = state;
+        recordings.Show();
+    }
+
     /// <summary>The kritzel window, from the quiet strip at the screen edge.</summary>
     public static void ShowMain() => status?.Reveal();
 
@@ -233,7 +262,10 @@ public partial class App : System.Windows.Application
         Bring(setup);
     }
 
-    public static void ShowAbout() => Bring(new AboutWindow());
+    public static void ShowAbout()
+    {
+        if (runtime is not null) Bring(new AboutWindow(runtime));
+    }
 
     private static void Bring(Window window)
     {

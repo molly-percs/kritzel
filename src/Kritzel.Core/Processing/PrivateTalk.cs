@@ -150,6 +150,6 @@ public static class PrivateTalkFinder
     }
 
     private static ProcessingFailure Unusable() => new(FailureKind.Recording, T(
-        "The language model's answer about private talk could not be used",
-        "Die Antwort des Sprachmodells zu Privatem war nicht verwendbar"));
+        "Invalid language model response for private-talk filter",
+        "Ungültige Antwort des Sprachmodells beim Privatfilter"));
 }

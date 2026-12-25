@@ -16,6 +16,7 @@ namespace Kritzel.Live.Tests;
 internal sealed class FakeRecording : IGuestRecording
 {
     public bool IsRecording { get; set; } = true;
+    public GuestSession? Session { get; set; }
     public List<string> Asked { get; } = [];
     /// <summary>While set, a pause or a resume takes until this is done.</summary>
     public Task? Slow { get; set; }
@@ -177,16 +178,16 @@ public sealed class GuestCoordinatorTests
     }
 
     [Fact]
-    public void The_link_from_the_calendar_comes_later_and_never_over_the_persons_own()
+    public void The_link_of_the_open_call_comes_later_and_never_over_the_persons_own()
     {
         GuestStage.Run(stage =>
         {
-            var calendar = new TaskCompletionSource<string?>();
+            var search = new TaskCompletionSource<string?>();
             var (asked, changes) = (0, 0);
-            using var coordinator = new GuestCoordinator(stage.Recording, () => stage.Settings, stage.Data, () =>
+            using var coordinator = new GuestCoordinator(stage.Recording, () => stage.Settings, stage.Data, () => () =>
             {
                 asked++;
-                return calendar.Task;
+                return search.Task;
             });
             coordinator.Changed += (_, _) => changes++;
             GuestWindow? window = null;
@@ -195,21 +196,22 @@ public sealed class GuestCoordinatorTests
                 window = shown;
                 GuestStageSet.OutOfSight(shown);
             };
-            Assert.Equal("Bring in the guest", coordinator.ButtonText);
+            Assert.Equal("Add bot", coordinator.ButtonText);
             coordinator.BringIn();
-            // The recording does not wait for the calendar before it waits for the guest.
+            // The recording does not wait for the search before it waits for the guest.
             Assert.Equal(["pause"], stage.Recording.Asked);
-            Assert.Equal((1, true, "Show the guest"), (asked, coordinator.IsOpen, coordinator.ButtonText));
+            Assert.Equal((1, true, "Show bot"), (asked, coordinator.IsOpen, coordinator.ButtonText));
             Assert.True(changes > 0);
+            Assert.StartsWith("Searching for active call", window!.Said, StringComparison.Ordinal);
             var link = Find<System.Windows.Controls.TextBox>(window!).First();
             link.Text = "https://meet.google.com/";
-            calendar.SetResult("https://zoom.us/j/12345678901");
+            search.SetResult("https://zoom.us/j/12345678901");
             GuestStage.Wait(0.3);
             Assert.Equal("https://meet.google.com/", link.Text);
-            Assert.Contains("No meeting open yet", window!.Said, StringComparison.Ordinal);
+            Assert.Contains("No meeting open", window!.Said, StringComparison.Ordinal);
 
             window.Close();
-            Assert.Equal((false, "Bring in the guest"), (coordinator.IsOpen, coordinator.ButtonText));
+            Assert.Equal((false, "Add bot"), (coordinator.IsOpen, coordinator.ButtonText));
         });
     }
 

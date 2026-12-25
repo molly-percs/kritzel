@@ -63,26 +63,26 @@ public sealed class RecordingsSelectionTests
 
             grid.SelectedItem = rows[0];
             var single = Items(window.BuildContextMenu());
-            Assert.True(single["Titel bearbeiten…"]);
+            Assert.True(single["Umbenennen…"]);
             Assert.True(single["Transkript kopieren"]);
             Assert.False(single["Zusammenfassung kopieren"]); // There is none yet.
             Assert.True(single["Anhören"]);
-            Assert.True(single["Im Ordner anzeigen"]);
+            Assert.True(single["Ordner öffnen"]);
             Assert.True(single["Neues Transkript"]);
             Assert.True(single["Löschen"]);
 
             grid.SelectedItems.Add(rows[2]);
             var several = Items(window.BuildContextMenu());
-            Assert.False(several["Titel bearbeiten…"]);
+            Assert.False(several["Umbenennen…"]);
             Assert.False(several["Transkript kopieren"]);
             Assert.False(several["Anhören"]);
-            Assert.False(several["Im Ordner anzeigen"]);
+            Assert.False(several["Ordner öffnen"]);
             Assert.False(several["Neues Transkript"]);
             Assert.True(several["Löschen"]);
 
             grid.SelectedItem = rows[1];
             var working = Items(window.BuildContextMenu());
-            Assert.False(working["Titel bearbeiten…"]);
+            Assert.False(working["Umbenennen…"]);
             Assert.False(working["Löschen"]);
             Assert.False(working["Neues Transkript"]);
         });
@@ -166,7 +166,7 @@ public sealed class RecordingsSelectionTests
             window.DeleteSelected();
             Assert.Equal(2, questions.Count);
             Assert.Contains("3 Meetings in den Papierkorb verschieben?", questions[1]);
-            Assert.Contains("1 Meeting wird gerade aufgenommen oder verarbeitet und bleibt.", questions[1]);
+            Assert.Contains("1 aktives Meeting wird übersprungen.", questions[1]);
             Assert.Equal([Path.Combine(root, "a"), Path.Combine(root, "b"), Path.Combine(root, "c")], deleted);
         });
     });

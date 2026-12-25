@@ -57,7 +57,17 @@ internal static class BackgroundProcess
         try
         {
             process.PriorityClass = behind ? ProcessPriorityClass.Idle : ProcessPriorityClass.BelowNormal;
-            var state = new PowerThrottlingState { Version = 1, ControlMask = ExecutionSpeed, StateMask = behind ? ExecutionSpeed : 0 };
+            SavePower(process, behind);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+    }
+
+    /// <summary>Windows' efficiency mode alone, for a process that may be slow but must keep its turn, as one in a call has to.</summary>
+    public static void SavePower(Process process, bool save)
+    {
+        try
+        {
+            var state = new PowerThrottlingState { Version = 1, ControlMask = ExecutionSpeed, StateMask = save ? ExecutionSpeed : 0 };
             SetProcessInformation(process.Handle, PowerThrottling, ref state, (uint)Marshal.SizeOf<PowerThrottlingState>());
         }
         catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { }

@@ -79,7 +79,7 @@ public sealed class ModelManagerTests
         Assert.Equal([SpeechModels.Parakeet, SpeechModels.ParakeetHexagon, SpeechModels.ParakeetNpu, SpeechModels.Voices], SpeechModels.All.Keys.Order());
         foreach (var file in SpeechModels.All.Values.SelectMany(model => model.Files))
         {
-            Assert.Matches("^https://(huggingface\\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}|github\\.com/molly-percs/kritzel/releases/download/(speech|voice)-model-[0-9]+)/", file.Url);
+            Assert.Matches("^https://(huggingface\\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}|github\\.com/palatine-dev/kritzel/releases/download/(speech|voice)-model-[0-9]+)/", file.Url);
             Assert.Matches("^[0-9a-f]{64}$", file.Sha256);
             Assert.True(file.Size > 0);
         }

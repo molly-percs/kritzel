@@ -53,7 +53,7 @@ public sealed partial class SideDockTests
             controller.Finished(JustEnded());
             Pump(controller.Dock);
             Assert.DoesNotContain(Visible<TextBlock>(controller.Dock.Surface), text => text.Text == "Type");
-            Click(Labelled(controller.Dock, "Keep"));
+            Click(Labelled(controller.Dock, "Save"));
         }
     });
 
@@ -66,7 +66,7 @@ public sealed partial class SideDockTests
         Visible<TextBox>(controller.Dock.Surface).Single().Text = "Interview with a candidate";
         Until(() => Name(TypeButton(controller)) == "Type: Interview", controller.Dock);
         // Nobody chose it, so it is not written down as chosen; the rules speak again before the summary.
-        Click(Labelled(controller.Dock, "Keep"));
+        Click(Labelled(controller.Dock, "Save"));
         Until(() => order.Count == 1);
         Assert.Equal(["keep Interview with a candidate"], order);
     }, (world, actions) =>
@@ -92,7 +92,7 @@ public sealed partial class SideDockTests
         Visible<TextBox>(controller.Dock.Surface).Single().Text = "Team weekly";
         Pump(controller.Dock, TimeSpan.FromMilliseconds(500));
         Assert.Equal("Type: Client", Name(TypeButton(controller)));
-        Click(Labelled(controller.Dock, "Keep"));
+        Click(Labelled(controller.Dock, "Save"));
         Until(() => order.Count == 2);
         Assert.Equal(["type client", "keep Team weekly"], order);
     });
@@ -147,7 +147,7 @@ public sealed partial class SideDockTests
                     if (!string.IsNullOrWhiteSpace(shots))
                         foreach (var dark in new[] { false, true })
                             SaveOn(controller.Dock, Path.Combine(shots, $"dock-{name}-{edge.ToString().ToLowerInvariant()}-{(language == InterfaceLanguage.German ? "de" : "en")}-{(dark ? "dark" : "light")}.png"), edge, dark);
-                    Click(Labelled(controller.Dock, Localized.T("Keep", "Anlegen")));
+                    Click(Labelled(controller.Dock, Localized.T("Save", "Speichern")));
                     Pump(controller.Dock);
                 }
             }, (_, actions) => actions with { SuggestType = (_, title) => title == "Beirat" ? actions.Types()[^1] : actions.Types()[1] });

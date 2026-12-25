@@ -49,7 +49,7 @@ internal sealed class LocalTranscriptionEngine(ISpeechService speech, IVoiceServ
             }
             catch (Exception exception) when (exception is IOException or InvalidDataException or FormatException or System.Runtime.InteropServices.COMException)
             {
-                throw new ProcessingFailure(FailureKind.Recording, T("The sound can’t be read: ", "Der Ton ist nicht lesbar: ") + exception.Message, exception);
+                throw new ProcessingFailure(FailureKind.Recording, T("Audio unreadable: ", "Audiodatei nicht lesbar: ") + exception.Message, exception);
             }
             SpeechOutcome outcome;
             var planned = false;

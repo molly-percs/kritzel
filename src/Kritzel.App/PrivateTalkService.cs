@@ -212,8 +212,8 @@ public sealed class PrivateTalkService
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 failure = new ProcessingFailure(FailureKind.Environmental, T(
-                    $"Private passages were cut from the transcript, but are still in the kept sound: {exception.Message}",
-                    $"Private Stellen sind aus dem Transkript entfernt, im behaltenen Ton aber noch zu hören: {exception.Message}"), exception);
+                    $"Filtered in transcript but still present in audio: {exception.Message}",
+                    $"Im Transkript entfernt jedoch noch im Audio enthalten: {exception.Message}"), exception);
             }
             if (failure is null) Done?.Invoke(PrivateTalkStep.Sound);
             if (!pending.OnlySound)
@@ -285,6 +285,8 @@ public sealed class PrivateTalkService
         ProviderCache.Clear(directory);
         File.Delete(Path.Combine(directory, CallTranscriber.NotesFile));
         File.Delete(Path.Combine(directory, CallVoices.NotesFile));
+        if (!settings().KeepAudio) File.Delete(Path.Combine(directory, SpeakingLog.FileName));
+        else SpeakingLog.Remove(directory, [.. times.Select(cut => (cut.StartMs, cut.EndMs))]);
         var captions = Path.Combine(directory, CaptionLog.FileName);
         if (!File.Exists(captions)) return;
         // They only give names to a new transcript, and without sound there will be none.
@@ -389,7 +391,7 @@ public sealed class PrivateTalkService
     {
         var path = Path.Combine(directory, "transcript.json");
         if (!File.Exists(path)) return null;
-        try { return JsonSerializer.Deserialize<TranscriptDocument>(await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)); }
+        try { return JsonSerializer.Deserialize<TranscriptDocument>(await AtomicFiles.ReadTextAsync(path, cancellationToken).ConfigureAwait(false)); }
         catch (JsonException) { return null; }
     }
 }

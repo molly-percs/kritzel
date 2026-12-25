@@ -46,7 +46,7 @@ public sealed partial class SideDockTests
     public void The_remember_button_stands_between_pause_and_stop_and_only_with_the_switch_on() => WithRecording((world, controller, session) =>
     {
         string[] Names() => Buttons(controller.Dock.Surface).Select(Name).ToArray();
-        Assert.Equal(["Pause", "Remember this", "Stop"], Names());
+        Assert.Equal(["Pause", "Bookmark moment", "Stop"], Names());
 
         // Flipped during a call, the switch takes effect at once.
         world.Settings.Dock.RememberButton = false;
@@ -56,7 +56,7 @@ public sealed partial class SideDockTests
         world.Settings.Dock.RememberButton = true;
         controller.SettingsChanged();
         Pump(controller.Dock);
-        Assert.Equal(["Pause", "Remember this", "Stop"], Names());
+        Assert.Equal(["Pause", "Bookmark moment", "Stop"], Names());
 
         // While paused there is nothing to mark.
         controller.StateChanged(RecordingIn(session, paused: true));
@@ -71,12 +71,12 @@ public sealed partial class SideDockTests
     [Fact]
     public void One_click_marks_the_moment_and_whoever_ignores_the_panel_has_still_set_it() => WithRecording((_, controller, session) =>
     {
-        Click(Named(controller.Dock.Surface, "Remember this"));
+        Click(Named(controller.Dock.Surface, "Bookmark moment"));
         Assert.Equal(DockMode.Marked, controller.Shown.Mode);
         Until(() => MeetingMarks.Read(session).Count == 1, controller.Dock);
         Assert.InRange(MeetingMarks.Read(session)[0].AtMs, 754_000, 760_000);
         Pump(controller.Dock, TimeSpan.FromMilliseconds(100));
-        Assert.Contains(Visible<TextBlock>(controller.Dock.Surface), text => text.Text.StartsWith("Marked at 12:3"));
+        Assert.Contains(Visible<TextBlock>(controller.Dock.Surface), text => text.Text.StartsWith("Bookmarked (12:3"));
         // The call keeps the keyboard until somebody clicks into the field.
         Assert.False(controller.Dock.IsActive);
         Assert.True(controller.Dock.KeyboardOnClick);
@@ -92,8 +92,8 @@ public sealed partial class SideDockTests
         void Mark(string word)
         {
             // The pill is back once the panel's contents have gone.
-            Until(() => Buttons(controller.Dock.Surface).Any(button => Name(button) == "Remember this"), controller.Dock);
-            Click(Named(controller.Dock.Surface, "Remember this"));
+            Until(() => Buttons(controller.Dock.Surface).Any(button => Name(button) == "Bookmark moment"), controller.Dock);
+            Click(Named(controller.Dock.Surface, "Bookmark moment"));
             Pump(controller.Dock, TimeSpan.FromMilliseconds(100));
             Visible<TextBox>(controller.Dock.Surface).Single().Text = word;
         }
@@ -133,7 +133,7 @@ public sealed partial class SideDockTests
     [Fact]
     public void Undo_takes_the_mark_back_and_a_second_click_sets_a_second_one() => WithRecording((_, controller, session) =>
     {
-        Click(Named(controller.Dock.Surface, "Remember this"));
+        Click(Named(controller.Dock.Surface, "Bookmark moment"));
         Pump(controller.Dock);
         Click(Labelled(controller.Dock, "Undo"));
         Assert.Equal(DockMode.Recording, controller.Shown.Mode);
@@ -150,8 +150,8 @@ public sealed partial class SideDockTests
     public void A_mark_that_cannot_be_saved_is_said_and_the_recording_goes_on() => WithRecording((_, controller, session) =>
     {
         Directory.Delete(session);
-        Click(Named(controller.Dock.Surface, "Remember this"));
-        Until(() => Visible<TextBlock>(controller.Dock.Surface).Any(text => text.Text == "Couldn’t save the mark"), controller.Dock);
+        Click(Named(controller.Dock.Surface, "Bookmark moment"));
+        Until(() => Visible<TextBlock>(controller.Dock.Surface).Any(text => text.Text == "Bookmark not saved"), controller.Dock);
         Assert.Empty(Visible<TextBox>(controller.Dock.Surface));
         Assert.DoesNotContain(Buttons(controller.Dock.Surface), button => button.Content as string == "Undo");
         Click(Close(controller.Dock));

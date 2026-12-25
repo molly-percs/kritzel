@@ -51,6 +51,9 @@ internal static class Brand
 
     // Surfaces, from the back forwards.
     public const string WindowBackground = "Brand.WindowBackground";
+    /// <summary>The same without glass, for the window that draws its own edge and so has no blurred desktop behind it.</summary>
+    public const string WindowSolid = "Brand.WindowSolid";
+    public const string WindowShadow = "Brand.WindowShadow";
     public const string Surface = "Brand.Surface";
     public const string SurfaceHover = "Brand.SurfaceHover";
     public const string SurfaceStroke = "Brand.SurfaceStroke";
@@ -64,6 +67,8 @@ internal static class Brand
     public const string ControlStroke = "Brand.ControlStroke";
     public const string Selection = "Brand.Selection";
     public const string ToggleOff = "Brand.ToggleOff";
+    /// <summary>A switch that is off: a quiet filled track, as an outline beside the filled magenta one looked heavier than "on".</summary>
+    public const string ToggleTrack = "Brand.ToggleTrack";
     public const string Focus = "Brand.Focus";
     public const string DisabledFill = "Brand.DisabledFill";
     public const string DisabledText = "Brand.DisabledText";
@@ -116,10 +121,11 @@ internal static class Brand
             ControlFill: Argb(0x17, White),
             ControlFillHover: Argb(0x1F, White),
             ControlFillPressed: Argb(0x0F, White),
-            ControlStroke: Argb(0x33, White),
+            ControlStroke: Argb(0x24, White),
             Selection: Argb(0x47, Lavender),
             ToggleOff: Rgb(0xC1C8E0),
-            Focus: White,
+            // Seen only by who works with the keyboard: clear of its surroundings, and no black frame.
+            Focus: Rgb(0xA3AFDD),
             DisabledFill: Argb(0x29, White),
             DisabledText: Argb(0x8C, White))
         : new Palette(
@@ -146,10 +152,10 @@ internal static class Brand
             ControlFill: Argb(0xD9, White),
             ControlFillHover: White,
             ControlFillPressed: Argb(0xB3, White),
-            ControlStroke: Argb(0x33, Navy),
+            ControlStroke: Argb(0x1F, Navy),
             Selection: Argb(0x38, Lavender),
             ToggleOff: Rgb(0x555F8C),
-            Focus: Navy,
+            Focus: Rgb(0x7F8BC0),
             DisabledFill: Argb(0x1F, Navy),
             DisabledText: Argb(0x8C, Navy));
 
@@ -229,7 +235,7 @@ internal static class Brand
 
 /// <summary>
 /// Puts the brand into a resource dictionary — the application's, or a single
-/// window's — and keeps it in step with Windows' light or dark mode.
+/// window's — light or dark as chosen in the settings, or as Windows is.
 /// </summary>
 /// <remarks>
 /// The controls WPF draws itself (text fields, lists, menus, the tab strip) are
@@ -244,6 +250,7 @@ internal static class Brand
 internal static class BrandTheme
 {
     private static Application? application;
+    private static string appearance = "system";
 
     /// <summary>Raised after the application's brand has been re-applied, on its thread.</summary>
     public static event EventHandler? Changed;
@@ -264,10 +271,47 @@ internal static class BrandTheme
         };
     }
 
+    /// <summary>Light, dark, or whatever Windows shows apps in: the setting <c>appearance</c>.</summary>
+    public static void Choose(string chosen)
+    {
+        if (application is null || chosen == appearance) return;
+        appearance = chosen;
+        KeepPlaces(application.Windows.OfType<Window>(), () =>
+        {
+#pragma warning disable WPF0001 // See App.OnStartup.
+            application.ThemeMode = chosen switch { "light" => ThemeMode.Light, "dark" => ThemeMode.Dark, _ => ThemeMode.System };
+#pragma warning restore WPF0001
+            Refresh();
+        });
+    }
+
+    /// <summary>
+    /// Leaves every page scrolled to where it is. Another theme gives the
+    /// scrolling areas new templates, and with them they begin at the top.
+    /// </summary>
+    internal static void KeepPlaces(IEnumerable<Window> windows, Action change)
+    {
+        var open = windows.ToArray();
+        var places = open.SelectMany(Areas).Where(area => area.VerticalOffset > 0).Select(area => (Area: area, Place: area.VerticalOffset)).ToArray();
+        change();
+        foreach (var window in open) window.UpdateLayout();
+        foreach (var (area, place) in places) area.ScrollToVerticalOffset(place);
+
+        static IEnumerable<System.Windows.Controls.ScrollViewer> Areas(DependencyObject root)
+        {
+            for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+            {
+                var child = VisualTreeHelper.GetChild(root, index);
+                if (child is System.Windows.Controls.ScrollViewer area) yield return area;
+                foreach (var nested in Areas(child)) yield return nested;
+            }
+        }
+    }
+
     private static void Refresh()
     {
         if (application is null) return;
-        Apply(application.Resources, SystemUsesDarkMode(), GlassAvailable(), SystemParameters.HighContrast);
+        Apply(application.Resources, appearance == "system" ? SystemUsesDarkMode() : appearance == "dark", GlassAvailable(), SystemParameters.HighContrast);
         Changed?.Invoke(null, EventArgs.Empty);
     }
 
@@ -292,6 +336,10 @@ internal static class BrandTheme
         if (!resources.Contains(typeof(ClickCheckBox)) && resources[typeof(System.Windows.Controls.CheckBox)] is Style fluentCheckBox)
             resources[typeof(ClickCheckBox)] = new Style(typeof(ClickCheckBox), fluentCheckBox);
 
+        // The Fluent theme's own fields and lists had 4-pixel corners beside our
+        // rounder buttons.
+        resources["ControlCornerRadius"] = new CornerRadius(Rounding.Control);
+        resources["OverlayCornerRadius"] = new CornerRadius(Rounding.Popup);
         resources[Brand.IsDark] = dark;
         resources[Brand.IsGlass] = glass;
         foreach (var (name, color) in new (string, Color)[]
@@ -317,6 +365,8 @@ internal static class BrandTheme
         Put(resources, highContrast ? SystemColors.WindowTextColor : Brand.Orange, Brand.Paused);
         Put(resources, highContrast ? SystemColors.WindowTextColor : Brand.Green, Brand.Done);
         Put(resources, palette.WindowBackground, Brand.WindowBackground);
+        Put(resources, highContrast ? palette.WindowBackground : Brand.For(dark, glass: false).WindowBackground, Brand.WindowSolid);
+        Put(resources, highContrast ? Colors.Transparent : Color.FromArgb((byte)(dark ? 0x99 : 0x59), 0, 0, 0), Brand.WindowShadow);
         Put(resources, palette.Surface, Brand.Surface);
         Put(resources, palette.SurfaceHover, Brand.SurfaceHover);
         Put(resources, palette.SurfaceStroke, Brand.SurfaceStroke);
@@ -330,6 +380,7 @@ internal static class BrandTheme
         Put(resources, palette.ControlStroke, Brand.ControlStroke);
         Put(resources, palette.Selection, Brand.Selection);
         Put(resources, palette.ToggleOff, Brand.ToggleOff);
+        Put(resources, highContrast ? palette.ToggleOff : dark ? Color.FromRgb(0x6F, 0x79, 0xA3) : Color.FromRgb(0x8D, 0x95, 0xB5), Brand.ToggleTrack);
         Put(resources, palette.Focus, Brand.Focus);
         Put(resources, palette.DisabledFill, Brand.DisabledFill);
         Put(resources, palette.DisabledText, Brand.DisabledText);
@@ -355,6 +406,10 @@ internal static class BrandTheme
         Put(resources, palette.Divider, DividerKeys);
         Put(resources, palette.ControlStroke, ControlStrokeKeys);
         Put(resources, palette.ToggleOff, ToggleOffKeys);
+        Put(resources, palette.Focus, FocusRing);
+        // The line under the field being typed in, which the theme draws in the Windows accent colour.
+        resources[FocusedFieldBorder] = FocusedField(palette.ControlStroke, palette.Accent);
+        Put(resources, palette.ControlFill, FocusedFieldFill);
         Put(resources, palette.Good, "SystemFillColorSuccessBrush");
         Put(resources, palette.Caution, "SystemFillColorCautionBrush");
         Put(resources, palette.Critical, "SystemFillColorCriticalBrush");
@@ -386,6 +441,25 @@ internal static class BrandTheme
         return brush;
     }
 
+    private const string FocusedFieldBorder = "TextControlBorderBrushFocused";
+    private const string FocusRing = "FocusStrokeColorOuterBrush";
+    private const string FocusedFieldFill = "TextControlBackgroundFocused";
+
+    /// <summary>The theme's own shape for it: a hairline all around that is the accent in its lowest two pixels.</summary>
+    private static LinearGradientBrush FocusedField(Color stroke, Color accent)
+    {
+        var brush = new LinearGradientBrush
+        {
+            MappingMode = BrushMappingMode.Absolute,
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(0, 2),
+            RelativeTransform = new ScaleTransform { ScaleY = -1, CenterY = 0.5 },
+            GradientStops = { new GradientStop(accent, 1), new GradientStop(stroke, 1) },
+        };
+        brush.Freeze();
+        return brush;
+    }
+
     // The Fluent theme's own keys, by the role they play. The lists come from
     // the theme dictionary itself, grouped by the colour each key carries.
     private static readonly string[] PrimaryText =
@@ -399,7 +473,7 @@ internal static class BrandTheme
         "ListBoxItemForeground", "ListViewItemForeground", "TreeViewItemForeground", "ContextMenuForeground", "MenuBarForeground",
         "ToolTipForeground", "ToolTipForegroundBrush", "DataGridColumnHeaderForeground", "GridViewColumnHeaderForeground",
         "TabViewForeground", "TabViewItemForegroundSelected", "ExpanderHeaderForeground", "GroupBoxHeaderForeground",
-        "CardForeground", "CardForegroundPointerOver", "MessageBoxForeground", "ContentDialogForeground", "FocusStrokeColorOuterBrush",
+        "CardForeground", "CardForegroundPointerOver", "MessageBoxForeground", "ContentDialogForeground",
     ];
     private static readonly string[] SecondaryText =
     [
@@ -476,7 +550,7 @@ internal static class BrandTheme
         PrimaryText.Concat(SecondaryText).Concat(TertiaryText).Concat(AccentTextKeys).Concat(AccentFill).Concat(AccentFillHover)
             .Concat(AccentFillPressed).Concat(OnAccentKeys).Concat(SelectionKeys).Concat(SelectedText).Concat(SurfaceKeys)
             .Concat(SurfaceStrokeKeys).Concat(DividerKeys).Concat(ControlStrokeKeys).Concat(ToggleOffKeys)
-            .Concat(["SystemFillColorSuccessBrush", "SystemFillColorCautionBrush", "SystemFillColorCriticalBrush"]);
+            .Concat([FocusedFieldBorder, FocusedFieldFill, FocusRing, "SystemFillColorSuccessBrush", "SystemFillColorCautionBrush", "SystemFillColorCriticalBrush"]);
 }
 
 /// <summary>
@@ -528,16 +602,37 @@ internal static class Press
 
 /// <summary>
 /// How round a button's corners are. The brand's button templates read it, so
-/// one template serves the ordinary 8-pixel button and the bar's round-ended
+/// one template serves the ordinary 10-pixel button and the bar's round-ended
 /// small one alike. The templates read it by TemplateBinding: a Binding path to
 /// it found nothing at run time and drew square corners without a word.
 /// </summary>
 public static class Rounding
 {
+    /// <summary>Buttons, fields, lists and drop-downs in the windows: one radius for whatever stands on a card.</summary>
+    public const double Control = 10;
+    /// <summary>Menus and drop-down lists: their lines' radius plus the 4 px around them.</summary>
+    public const double Popup = Control + 4;
+
     public static readonly DependencyProperty RadiusProperty = DependencyProperty.RegisterAttached(
-        "Radius", typeof(CornerRadius), typeof(Rounding), new FrameworkPropertyMetadata(new CornerRadius(8)));
+        "Radius", typeof(CornerRadius), typeof(Rounding), new FrameworkPropertyMetadata(new CornerRadius(Control)));
 
     public static CornerRadius GetRadius(DependencyObject element) => (CornerRadius)element.GetValue(RadiusProperty);
 
     public static void SetRadius(DependencyObject element, CornerRadius value) => element.SetValue(RadiusProperty, value);
+
+    /// <summary>
+    /// Rounds what a control draws inside itself: a table's header and rows, or
+    /// a tab's page, run square into corners their own border cannot cut.
+    /// </summary>
+    /// <param name="bottomOnly">Leaves the top corners square, where the page hangs from its tabs.</param>
+    public static void Clip(FrameworkElement element, bool bottomOnly = false)
+    {
+        element.SizeChanged += (_, args) =>
+        {
+            var above = bottomOnly ? Control : 0;
+            var shape = new RectangleGeometry(new Rect(0, -above, args.NewSize.Width, args.NewSize.Height + above), Control, Control);
+            shape.Freeze();
+            element.Clip = shape;
+        };
+    }
 }

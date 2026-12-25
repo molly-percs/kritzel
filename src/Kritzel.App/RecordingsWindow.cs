@@ -37,7 +37,10 @@ internal sealed partial class RecordingsWindow : Window
     private readonly TextBlock title = Ui.Title("");
     private readonly TextBlock problem = Ui.Status("", Ui.Caution);
     private readonly MarkdownPreview summary = new();
-    private readonly MarkdownPreview transcript = new();
+    private readonly TranscriptView transcript = new();
+    private readonly LearnedNotice notice = new();
+    /// <summary>One edit is written after the other, as they were made.</summary>
+    private readonly SemaphoreSlim editing = new(1, 1);
     private readonly TabControl engineTabs = new() { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
     private readonly TextBlock processingStatus = Ui.Status("");
     private readonly StackPanel speakers = new() { Margin = new Thickness(12) };
@@ -59,6 +62,9 @@ internal sealed partial class RecordingsWindow : Window
     // while a pane shows a placeholder, which is nothing worth copying.
     private string? transcriptMarkdown;
     private string? summaryMarkdown;
+    /// <summary>The folder whose transcript is on show, so that one which is only read again stays where it is.</summary>
+    private string? shownTranscript;
+    private readonly System.Windows.Controls.Button correct;
     private readonly System.Windows.Controls.Button copyTranscript;
     private readonly System.Windows.Controls.Button copySummary;
     private readonly Grid transcriptPanel = new();
@@ -94,17 +100,19 @@ internal sealed partial class RecordingsWindow : Window
         Icon = App.WindowIcon;
         Glass.Apply(this);
 
-        grid.Columns.Add(Column(T("When", "Wann"), nameof(Row.When), 140));
+        grid.Columns.Add(Column(T("Date", "Datum"), nameof(Row.When), 140));
         grid.Columns.Add(Column(T("Meeting", "Meeting"), nameof(Row.Meeting), 0));
-        var transcriptColumn = Column(T("Transcripts", "Transkripte"), nameof(Row.TranscriptText), 260);
+        var transcriptColumn = Column(T("Transcript", "Transkript"), nameof(Row.TranscriptText), 260);
         transcriptColumn.ElementStyle = new Style(typeof(TextBlock));
         transcriptColumn.ElementStyle.Setters.Add(new Setter(TextBlock.TextWrappingProperty, TextWrapping.Wrap));
         grid.Columns.Add(transcriptColumn);
-        grid.Columns.Add(Column(T("Names", "Namen"), nameof(Row.NamesText), 90));
+        grid.Columns.Add(Column(T("Speakers", "Sprecher"), nameof(Row.NamesText), 90));
         grid.Columns.Add(Column(T("Summary", "Zusammenfassung"), nameof(Row.SummaryText), 130));
         // By the pixel, so the list glides with the wheel like every other page,
         // and still builds only the rows in view.
         VirtualizingPanel.SetScrollUnit(grid, ScrollUnit.Pixel);
+        Rounding.Clip(grid);
+        Rounding.Clip(tabs, bottomOnly: true);
         grid.SelectionChanged += async (_, _) => { if (!restoringSelection) await ShowSelectedAsync(); };
         grid.MouseDoubleClick += (_, _) => { if (Selected is { } row) OpenFolder(row); };
         Confirm = (message, caption) => System.Windows.MessageBox.Show(this, message, Ui.Caption(caption),
@@ -140,16 +148,19 @@ internal sealed partial class RecordingsWindow : Window
         delete = Ui.Button(T("Delete", "Löschen"), DeleteSelected);
 
         var toolbar = new DockPanel { Margin = new Thickness(16, 12, 16, 8) };
-        var import = Ui.Button(T("Import audio file…", "Audiodatei importieren…"), () => _ = App.ImportAsync(this));
-        import.ToolTip = T("A recording or video from elsewhere is transcribed like a meeting",
-            "Eine Aufnahme oder ein Video von woanders wird wie ein Meeting transkribiert");
+        var import = Ui.Button(T("Import audio…", "Audio importieren…"), () => _ = App.ImportAsync(this));
+        import.ToolTip = T("Transcribes an existing audio or video file",
+            "Transkribiert eine vorhandene Audio- oder Videodatei");
         var openRoot = Ui.Button(T("Recordings folder", "Aufnahmeordner"), () =>
         {
             KritzelRuntime.Open(runtime.Settings.RecordingsDirectory);
         });
         openRoot.Margin = new Thickness(8, 0, 0, 0);
+        var dictionary = Ui.Button(DictionaryWindow.Label, () => DictionaryWindow.Open(runtime, this));
+        dictionary.Margin = new Thickness(8, 0, 0, 0);
         toolbar.Children.Add(import);
         toolbar.Children.Add(openRoot);
+        toolbar.Children.Add(dictionary);
         var rootPath = Ui.Status(runtime.Settings.RecordingsDirectory);
         rootPath.HorizontalAlignment = HorizontalAlignment.Right;
         rootPath.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -157,7 +168,18 @@ internal sealed partial class RecordingsWindow : Window
 
         copyTranscript = CopyButton(() => transcriptMarkdown);
         copySummary = CopyButton(() => summaryMarkdown);
-        tabs.Items.Add(new TabItem { Header = T("Transcript", "Transkript"), Content = WithCopy(transcript, copyTranscript) });
+        correct = Ui.Button(T("Correct…", "Korrigieren…"), CorrectSelection);
+        correct.IsEnabled = false;
+        correct.ToolTip = T("Select a word in the transcript first", "Zuerst ein Wort im Transkript markieren");
+        ToolTipService.SetShowOnDisabled(correct, true);
+        transcript.SelectionChanged += (_, _) =>
+        {
+            correct.IsEnabled = SelectedWord.Length > 0;
+            correct.ToolTip = correct.IsEnabled ? null : T("Select a word in the transcript first", "Zuerst ein Wort im Transkript markieren");
+        };
+        transcript.Edited += (line, words) => { if (shownTranscript is { } directory) _ = SaveEditAsync(directory, line, words); };
+        Closing += (_, _) => transcript.Commit();
+        tabs.Items.Add(new TabItem { Header = T("Transcript", "Transkript"), Content = WithNotice(WithCopy(transcript, copyTranscript, correct)) });
         tabs.Items.Add(new TabItem { Header = T("Speakers", "Sprecher"), Content = Ui.Scroll(speakers) });
         tabs.Items.Add(new TabItem { Header = T("Summary", "Zusammenfassung"), Content = WithType(WithCopy(summary, copySummary)) });
         types.SelectionChanged += (_, _) => ChooseType();
@@ -191,7 +213,7 @@ internal sealed partial class RecordingsWindow : Window
         Grid.SetRow(problem, 1);
         problem.Margin = new Thickness(0, 4, 0, 0);
         var statusPanel = new StackPanel();
-        statusPanel.Children.Add(processingStatus);
+        statusPanel.Children.Add(Ui.GoneWhenEmpty(processingStatus));
         statusPanel.Children.Add(privateLine);
         statusPanel.Children.Add(problem);
         Grid.SetRow(statusPanel, 1);
@@ -302,8 +324,8 @@ internal sealed partial class RecordingsWindow : Window
             tabs.SelectedIndex = selectedTab;
             await ShowSelectedAsync();
             empty.Text = rows.Count == 0
-                ? T("Your meetings appear here as soon as kritzel records them or you import a file",
-                    "Hier erscheinen deine Meetings, sobald kritzel sie aufnimmt oder du eine Datei importierst")
+                ? T("Recorded and imported meetings appear here",
+                    "Aufgenommene und importierte Meetings erscheinen hier")
                 : "";
             empty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             detail.Visibility = rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -354,18 +376,17 @@ internal sealed partial class RecordingsWindow : Window
         delete.IsEnabled = !recording && !busy;
         folder.ToolTip = null;
         delete.ToolTip = null;
-        var noAudio = T("This recording has no audio left", "Für diese Aufnahme gibt es keinen Ton mehr");
+        var noAudio = T("No audio file kept", "Keine Audiodatei vorhanden");
         retranscribe.ToolTip = !item.HasAudio ? noAudio : busy ? row.Status!.Message : null;
         listen.ToolTip = !item.HasAudio ? noAudio : null;
         finish.ToolTip = busy ? row.Status!.Message : !canFinish
-            ? T("Everything for this recording is done", "Diese Aufnahme ist fertig verarbeitet")
+            ? T("Processing complete", "Verarbeitung abgeschlossen")
             : FinishHelp;
         title.Text = item.Title;
         problem.Text = item.Problem ?? "";
         problem.Visibility = item.Problem is null ? Visibility.Collapsed : Visibility.Visible;
         ShowPrivateTalk(row);
-        processingStatus.Text = row.DetailText;
-        if (!item.HasAudio && !recording) processingStatus.Text += "\n" + noAudio;
+        processingStatus.Text = string.Join("\n", new[] { row.DetailText, !item.HasAudio && !recording ? noAudio : "" }.Where(line => line.Length > 0));
         if (selectedTranscriptSession != item.Directory)
         {
             selectedTranscriptSession = item.Directory;
@@ -376,7 +397,7 @@ internal sealed partial class RecordingsWindow : Window
         var entries = item.Transcripts ?? [];
         var choices = entries.Select((entry, index) => new TranscriptChoice(entry,
             entry.EngineName + (entries.Count(other => other.Engine == entry.Engine) > 1 ? $" ({index + 1})" : "")
-            + ", " + Row.Step(row.StateFor(entry)))).ToList();
+            + " · " + Row.Step(row.StateFor(entry)))).ToList();
         updatingChoices = true;
         engineTabs.ItemsSource = choices.Select(choice => new TabItem { Header = choice.Label, Tag = choice }).ToList();
         engineTabs.SelectedItem = engineTabs.Items.Cast<TabItem>().FirstOrDefault(tab => ((TranscriptChoice)tab.Tag).Key == selectedTranscriptKey)
@@ -404,18 +425,18 @@ internal sealed partial class RecordingsWindow : Window
         var lines = rows.Take(named).Select(row => $"{row.When}  {row.Item.Title}").ToList();
         if (rows.Count > named) lines.Add(T($"and {rows.Count - named} more", $"und {rows.Count - named} weitere"));
         var minutes = (int)Math.Round(rows.Sum(row => row.Item.DurationSeconds) / 60.0);
-        if (minutes > 0) lines.Add(T($"{minutes} min in all", $"{minutes} Min. insgesamt"));
+        if (minutes > 0) lines.Add(T($"{minutes} min total", $"{minutes} Min. gesamt"));
         processingStatus.Text = string.Join("\n", lines);
-        var oneOnly = T("For one meeting at a time", "Für ein einzelnes Meeting");
+        var oneOnly = T("Available for a single meeting only", "Nur für ein einzelnes Meeting verfügbar");
         foreach (var button in new[] { retranscribe, listen, folder })
         {
             button.IsEnabled = false;
             button.ToolTip = oneOnly;
         }
         finish.IsEnabled = rows.Any(CanFinish);
-        finish.ToolTip = finish.IsEnabled ? FinishHelp : T("Nothing left to finish for these meetings", "Für diese Meetings ist nichts mehr fertigzustellen");
+        finish.ToolTip = finish.IsEnabled ? FinishHelp : T("All selected meetings are complete", "Alle gewählten Meetings sind fertig");
         delete.IsEnabled = rows.Any(row => !IsBusy(row));
-        delete.ToolTip = delete.IsEnabled ? null : T("These meetings are recording or in processing", "Diese Meetings werden gerade aufgenommen oder verarbeitet");
+        delete.ToolTip = delete.IsEnabled ? null : T("Active recordings or processing meetings are locked", "Laufende Aufnahmen oder Verarbeitungen sind gesperrt");
     }
 
     /// <summary>
@@ -434,7 +455,7 @@ internal sealed partial class RecordingsWindow : Window
             menu.Items.Add(item);
             return item;
         }
-        Add(T("Edit title…", "Titel bearbeiten…"), single is not null && !IsBusy(single), RenameSelected, "F2");
+        Add(T("Rename…", "Umbenennen…"), single is not null && !IsBusy(single), RenameSelected, "F2");
         menu.Items.Add(new Separator());
         Add(T("Copy transcript", "Transkript kopieren"), single is not null && File.Exists(Path.Combine(single.Item.Directory, "transcript.md")),
             () => _ = CopyFileAsync(single!, "transcript.md", transcriptMarkdown));
@@ -442,7 +463,7 @@ internal sealed partial class RecordingsWindow : Window
             () => _ = CopyFileAsync(single!, "summary.md", summaryMarkdown));
         menu.Items.Add(new Separator());
         Add(T("Listen", "Anhören"), single is { Item: { HasAudio: true, Transcript: not ProcessingStep.Recording } }, () => Listen(single!));
-        Add(T("Show in folder", "Im Ordner anzeigen"), single is not null, () => OpenFolder(single!));
+        Add(T("Open folder", "Ordner öffnen"), single is not null, () => OpenFolder(single!));
         menu.Items.Add(new Separator());
         Add(T("Finish", "Fertigstellen"), rows.Any(CanFinish), FinishSelected);
         var again = new MenuItem
@@ -501,7 +522,7 @@ internal sealed partial class RecordingsWindow : Window
         catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException
                                               or JsonException or ArgumentException)
         {
-            Ui.ShowError(this, T("Couldn’t rename the meeting", "Meeting konnte nicht umbenannt werden"), exception.Message);
+            Ui.ShowError(this, T("Rename failed", "Umbenennen fehlgeschlagen"), exception.Message);
         }
     }
 
@@ -517,15 +538,15 @@ internal sealed partial class RecordingsWindow : Window
         if (idle.Count == 0) return;
         var skipped = rows.Count - idle.Count;
         var message = idle.Count == 1
-            ? T($"Moves “{idle[0].Item.Title}” with audio, transcript and summary to the Recycle Bin",
-                $"Verschiebt „{idle[0].Item.Title}“ mit Ton, Transkript und Zusammenfassung in den Papierkorb")
-            : T($"Move {idle.Count} meetings to the Recycle Bin? With audio, transcript and summary.",
-                $"{idle.Count} Meetings in den Papierkorb verschieben? Mit Ton, Transkript und Zusammenfassung.");
+            ? T($"Move “{idle[0].Item.Title}” to the Recycle Bin?",
+                $"„{idle[0].Item.Title}“ in den Papierkorb verschieben?")
+            : T($"Move {idle.Count} meetings to the Recycle Bin?",
+                $"{idle.Count} Meetings in den Papierkorb verschieben?");
         if (skipped > 0)
             message += "\n\n" + (skipped == 1
-                ? T("1 meeting is recording or in processing and stays.", "1 Meeting wird gerade aufgenommen oder verarbeitet und bleibt.")
-                : T($"{skipped} meetings are recording or in processing and stay.", $"{skipped} Meetings werden gerade aufgenommen oder verarbeitet und bleiben."));
-        var caption = idle.Count == 1 ? T("Delete recording?", "Aufnahme löschen?") : T("Delete recordings?", "Aufnahmen löschen?");
+                ? T("1 active meeting will be skipped.", "1 aktives Meeting wird übersprungen.")
+                : T($"{skipped} active meetings will be skipped.", $"{skipped} aktive Meetings werden übersprungen."));
+        var caption = idle.Count == 1 ? T("Delete meeting", "Meeting löschen") : T("Delete meetings", "Meetings löschen");
         if (!Confirm(message, caption)) return;
         var failures = new List<string>();
         foreach (var row in idle)
@@ -537,8 +558,8 @@ internal sealed partial class RecordingsWindow : Window
             }
         }
         if (failures.Count > 0)
-            Ui.ShowError(this, failures.Count == 1 ? T("Couldn’t delete the recording", "Aufnahme konnte nicht gelöscht werden")
-                : T("Couldn’t delete some recordings", "Einige Aufnahmen konnten nicht gelöscht werden"), string.Join("\n", failures));
+            Ui.ShowError(this, failures.Count == 1 ? T("Delete failed", "Löschen fehlgeschlagen")
+                : T("Could not delete all meetings", "Nicht alle Meetings konnten gelöscht werden"), string.Join("\n", failures));
     }
 
     /// <summary>A small window that asks for the new title, with the old one chosen to type over.</summary>
@@ -548,7 +569,7 @@ internal sealed partial class RecordingsWindow : Window
         box.Text = current;
         var dialog = new Window
         {
-            Title = Ui.Caption(T("Edit title", "Titel bearbeiten")),
+            Title = Ui.Caption(T("Rename meeting", "Meeting umbenennen")),
             Owner = this,
             Icon = Icon,
             SizeToContent = SizeToContent.WidthAndHeight,
@@ -565,8 +586,8 @@ internal sealed partial class RecordingsWindow : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
         buttons.Children.Add(save);
         buttons.Children.Add(cancel);
-        var hint = Ui.Status(T("The folder, the transcript and the summary take the new name",
-            "Ordner, Transkript und Zusammenfassung übernehmen den neuen Namen"));
+        var hint = Ui.Status(T("Updates folder name and document headings",
+            "Aktualisiert Ordnername und Dokumenttitel"));
         hint.Margin = new Thickness(0, 6, 0, 0);
         var content = new StackPanel { Margin = new Thickness(20) };
         content.Children.Add(field);
@@ -615,8 +636,9 @@ internal sealed partial class RecordingsWindow : Window
         if (version != transcriptShown) return;
         await ShowTypeAsync(directory, version);
         if (version != transcriptShown) return;
-        transcript.ShowMarkdown(text);
-        summary.ShowMarkdown(summaryText);
+        transcript.ShowMarkdown(text, again: shownTranscript == directory);
+        summary.ShowMarkdown(summaryText, again: shownTranscript == directory);
+        shownTranscript = directory;
         SetCopySources(storedTranscript, storedSummaryText);
         await ShowSpeakersAsync(directory, item?.Title ?? "", version);
     }
@@ -680,15 +702,74 @@ internal sealed partial class RecordingsWindow : Window
     /// A text pane with its copy button over the top right corner, clear of the
     /// scroll bar, so the whole text is one click away without selecting it.
     /// </summary>
-    private static Grid WithCopy(MarkdownPreview preview, System.Windows.Controls.Button copy)
+    private static Grid WithCopy(MarkdownPreview preview, System.Windows.Controls.Button copy, System.Windows.Controls.Button? beside = null)
     {
         var pane = new Grid();
         pane.Children.Add(preview);
-        copy.HorizontalAlignment = HorizontalAlignment.Right;
-        copy.VerticalAlignment = VerticalAlignment.Top;
-        copy.Margin = new Thickness(0, 8, 22, 0);
-        pane.Children.Add(copy);
+        var corner = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 8, 22, 0),
+        };
+        if (beside is not null)
+        {
+            beside.Margin = new Thickness(0, 0, 8, 0);
+            corner.Children.Add(beside);
+        }
+        corner.Children.Add(copy);
+        pane.Children.Add(corner);
         return pane;
+    }
+
+    private Grid WithNotice(Grid pane)
+    {
+        var rows = new Grid();
+        rows.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        rows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rows.Children.Add(pane);
+        Grid.SetRow(notice, 1);
+        rows.Children.Add(notice);
+        return rows;
+    }
+
+    /// <summary>Saves what somebody wrote in the transcript, and says what kritzel learned from it.</summary>
+    private async Task SaveEditAsync(string directory, SpokenLine line, string words)
+    {
+        await editing.WaitAsync();
+        try
+        {
+            if (await runtime.EditTranscriptAsync(directory, line, words, Spelling.IsWord) is not { } edit)
+            {
+                // The file says something else by now, which is what to show.
+                shownTranscript = null;
+                await ShowTranscriptAsync();
+                return;
+            }
+            if (edit.Learned.Count > 0) notice.Learned(edit.Learned, () => _ = Safely(() => runtime.UnlearnAsync(edit)));
+            foreach (var change in edit.Offered)
+                notice.Ask(change, () => _ = Safely(() => runtime.CorrectAsync(directory, change.Heard, change.Meant)));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { Failed(exception); }
+        finally { editing.Release(); }
+    }
+
+    private async Task Safely(Func<Task> act)
+    {
+        try { await act(); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { Failed(exception); }
+    }
+
+    private void Failed(Exception exception) => Ui.ShowError(this, T("Change not saved", "Änderung nicht gespeichert"), exception.Message);
+
+    private string SelectedWord => Corrections.Chosen(transcript.Selection.Text);
+
+    /// <summary>Asks what was meant by the word selected in the transcript; it is then right in this meeting and in all to come.</summary>
+    private void CorrectSelection()
+    {
+        if (SelectedWord is not { Length: > 0 } word || shownTranscript is not { } directory) return;
+        new WordDialog(this, new WordChange(word, word), entry => _ = Safely(() => runtime.CorrectAsync(directory, entry.Heard, entry.Meant)), fromTranscript: true).ShowDialog();
     }
 
     /// <summary>
@@ -750,11 +831,12 @@ internal sealed partial class RecordingsWindow : Window
             return;
         }
         TranscriptDocument? document;
-        try { document = JsonSerializer.Deserialize<TranscriptDocument>(await File.ReadAllTextAsync(transcriptPath)); }
+        try { document = JsonSerializer.Deserialize<TranscriptDocument>(await Core.AtomicFiles.ReadTextAsync(transcriptPath)); }
         catch (JsonException) { return; }
         if (document is null) return;
         var file = await SpeakerFile.ReadAsync(directory, CancellationToken.None);
         if (version != transcriptShown) return;
+        var learned = document.Corrections();
         if (AboutVoices(document) is { } about)
         {
             var line = Ui.Detail(about);
@@ -780,16 +862,16 @@ internal sealed partial class RecordingsWindow : Window
             row.Children.Add(view);
             var source = file.Sources.GetValueOrDefault(label) switch
             {
-                "manual" => T("by hand, ", "von Hand, "),
-                "model" => T("model, ", "Modell, "),
-                "account" => T("your account, ", "dein Konto, "),
+                "manual" => T("Manual · ", "Manuell · "),
+                "model" => T("AI · ", "KI · "),
+                "account" => T("Account · ", "Konto · "),
                 _ => "",
             };
-            var count = Ui.Status(source + T($"lines: {group.Count()}", $"Beiträge: {group.Count()}"));
+            var count = Ui.Status(source + T($"Lines: {group.Count()}", $"Beiträge: {group.Count()}"));
             count.Margin = new Thickness(12, 0, 0, 0);
             Grid.SetColumn(count, 2);
             row.Children.Add(count);
-            var first = Ui.Detail(T("first: ", "erster: ") + group.First().Text.Trim());
+            var first = Ui.Detail(T("First line: ", "Erster Beitrag: ") + group.First().Words(learned));
             first.TextTrimming = TextTrimming.CharacterEllipsis;
             first.TextWrapping = TextWrapping.NoWrap;
             Grid.SetRow(first, 1);
@@ -817,12 +899,12 @@ internal sealed partial class RecordingsWindow : Window
     internal static string? AboutVoices(TranscriptDocument document)
     {
         if (document.VoicesTold == false)
-            return T("The voices could not be told apart this time", "Die Stimmen ließen sich diesmal nicht unterscheiden");
+            return T("Speaker separation unavailable for this recording", "Stimmunterscheidung für diese Aufnahme nicht möglich");
         const int most = Speech.VoiceFrames.Voices;
         var labels = document.Segments.Select(segment => segment.Speaker).OfType<string>().Distinct().ToArray();
         return document.VoicesTold == true && (labels.Count(SpeakerLabels.IsThem) >= most || labels.Count(label => !SpeakerLabels.IsThem(label)) >= most)
-            ? T($"{most} voices found, the most kritzel can tell apart. Further people may share a label",
-                $"{most} Stimmen gefunden, mehr kann kritzel nicht unterscheiden. Weitere Personen teilen sich eventuell eine Bezeichnung")
+            ? T($"Speaker limit reached ({most}): additional voices may share a label",
+                $"Stimmenlimit erreicht ({most}): weitere Personen teilen sich ggf. eine Bezeichnung")
             : null;
     }
 
@@ -858,27 +940,29 @@ internal sealed partial class RecordingsWindow : Window
             };
             items.Add(item);
         }
-        Add(T("Engine from Settings", "Engine aus den Einstellungen"), null, true);
+        Add(T("Default from Settings", "Standard aus Einstellungen"), null, true);
         // The engines on this computer come before the ones that upload the audio,
         // as everywhere kritzel lists engines, so the private choice is seen first.
         items.Add(new Separator());
         foreach (var engine in TranscriptionSettings.LocalEngines)
         {
             var ready = runtime.IsLocalModelReady(engine);
-            Add(EngineResolver.DisplayName(engine) + T(" (on this computer)", " (auf diesem Rechner)"), engine, ready,
-                ready ? null : T("Works once the model is downloaded in Settings", "Funktioniert mit dem Modell aus den Einstellungen"));
+            Add(EngineResolver.DisplayName(engine) + T(" (Local)", " (Lokal)"), engine, ready,
+                ready ? null : T("Download speech model in Settings first", "Sprachmodell zuerst in den Einstellungen laden"));
         }
         items.Add(new Separator());
         foreach (var engine in TranscriptionSettings.CloudEngines)
         {
-            var hasKey = !string.IsNullOrWhiteSpace(runtime.GetSecret(engine));
-            Add(EngineResolver.DisplayName(engine) + T(" (uploads the audio)", " (lädt den Ton hoch)"), engine, hasKey,
-                hasKey ? null : T("Works once its key is entered in Settings", "Funktioniert mit einem Schlüssel aus den Einstellungen"));
+            var ready = EngineResolver.ServiceReady(engine, runtime.Settings.Transcription, runtime.GetSecret);
+            var own = engine == TranscriptionSettings.OwnServer;
+            Add(EngineResolver.DisplayName(engine) + (own ? "" : T(" (Cloud)", " (Cloud)")), engine, ready,
+                ready ? null : own ? T("Add server URL in Settings first", "Server-Adresse zuerst in den Einstellungen hinterlegen")
+                : T("Add API key in Settings first", "API-Schlüssel zuerst in den Einstellungen hinterlegen"));
         }
     }
 
-    private static string FinishHelp => T("Retries whatever failed or waits and keeps the transcript and the names you typed",
-        "Versucht alles Fehlgeschlagene oder Wartende erneut und behält Transkript und eingetragene Namen");
+    private static string FinishHelp => T("Retries pending or failed steps without losing existing data",
+        "Wiederholt offene oder fehlgeschlagene Schritte ohne Datenverlust");
 
     private void Listen(Row row)
     {
@@ -897,7 +981,7 @@ internal sealed partial class RecordingsWindow : Window
     {
         try
         {
-            return await File.ReadAllTextAsync(path);
+            return await Core.AtomicFiles.ReadTextAsync(path);
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
         {
@@ -949,10 +1033,10 @@ internal sealed partial class RecordingsWindow : Window
             ? versions.Any(version => version.State != ProcessingStep.Done)
             : Item.Transcript is ProcessingStep.Pending or ProcessingStep.Transcribing;
 
-        /// <summary>The line over the meeting's transcript: what is being done with the percentage, or its place in the queue.</summary>
+        /// <summary>The line over the meeting's transcript: what is being done with the percentage, or its place in the queue. A finished one is said in the table already.</summary>
         public string DetailText => Status is { IsBusy: true } busy
             ? Waiting is { } place ? T($"Queued ({place})", $"In Warteschlange ({place})") : busy.Message + Percent
-            : TranscriptText;
+            : "";
 
         public string When => Item.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", Culture);
 

@@ -135,7 +135,7 @@ public sealed partial class ProcessingCoordinator
         IReadOnlyDictionary<string, string> names, CancellationToken cancellationToken)
     {
         currentProgress?.Begin(ProgressStep.PrivateTalk);
-        Publish(directory, "private", T("Looking for private talk…", "Suche nach Privatem…"), true);
+        Publish(directory, "private", T("Filtering private content…", "Private Inhalte werden gefiltert…"), true);
         var summary = settings().Summary;
         MeetingType? type = null;
         if (summary.MeetingTypes)
@@ -199,6 +199,7 @@ public sealed partial class ProcessingCoordinator
     {
         using var _ = await WritingAsync(cancellationToken).ConfigureAwait(false);
         var names = (await SpeakerFile.ReadAsync(directory, cancellationToken).ConfigureAwait(false)).Names;
+        document = TranscriptEdits.Keep(document, await ReadTranscriptAsync(directory, cancellationToken).ConfigureAwait(false));
         await TranscriptWriter.WriteAsync(directory, await ReadTitleAsync(directory, cancellationToken).ConfigureAwait(false), document, names, cancellationToken,
             AttendeeFile.ReadIfEnabled(directory, settings())).ConfigureAwait(false);
         SessionsChanged?.Invoke(this, EventArgs.Empty);
@@ -410,8 +411,8 @@ public sealed partial class ProcessingCoordinator
     }
 
     private static InvalidOperationException Busy() => new(T(
-        "This recording is being processed right now, try again when it is done",
-        "Diese Aufnahme wird gerade verarbeitet, versuch es noch einmal, wenn sie fertig ist"));
+        "Recording is currently processing",
+        "Aufnahme wird gerade verarbeitet"));
 
     /// <summary>"Finish" on a meeting whose check waits or gave up. A cut of which only the sound is missing goes on by itself.</summary>
     private static void LookForPrivateTalkAgain(string directory)

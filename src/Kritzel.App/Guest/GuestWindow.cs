@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Kritzel.Core.Captions;
 using Kritzel.Core.Recording;
 using static Kritzel.Core.Localization.Localized;
 using Button = System.Windows.Controls.Button;
@@ -21,20 +22,32 @@ internal sealed record GuestWords(string GuestName, string OwnName, string ChatS
 /// <summary>
 /// A small window with the meeting's page, where a person lets the guest in: a
 /// participant whose name tells the others that notes are being taken. It
-/// neither listens nor records.
+/// records nothing. In Teams it notes who is speaking and when, and no word of
+/// what is said.
 /// </summary>
 /// <remarks>
-/// The person takes every step on the page. kritzel offers the name for copying,
-/// looks whether the guest is in the call where it knows how, and asks where it
-/// does not. The two texts at the bottom do the same job without a guest and are
+/// In Teams the guest joins by itself, and the window steps aside once it is in.
+/// In Zoom and Meet the person takes every step on the page: kritzel offers the
+/// name for copying, looks whether the guest is in the call where it knows how,
+/// and asks where it does not. The two texts at the bottom do the same job without a guest and are
 /// always there, because a company may turn guests away.
 /// </remarks>
 internal sealed class GuestWindow : Window
 {
     private static readonly TimeSpan LookEvery = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan StepEvery = TimeSpan.FromSeconds(1);
+    /// <summary>Often enough to tell where one speaker ends and the next begins.</summary>
+    private static readonly TimeSpan ListenEvery = TimeSpan.FromMilliseconds(250);
+    /// <summary>One look in so many reads the lit frames too, if they are wanted.</summary>
+    private const int FramesEvery = 4;
+    /// <summary>After this long without getting anywhere the person is asked to look at the page.</summary>
+    private static readonly TimeSpan StepsTake = TimeSpan.FromSeconds(45);
 
     private readonly Func<string> newProfile;
+    private readonly string guestName;
     private readonly DispatcherTimer looks = new() { Interval = LookEvery };
+    private readonly DispatcherTimer listens = new() { Interval = ListenEvery };
+    private int listened;
     private readonly TextBox link;
     private readonly Border stage = new() { ClipToBounds = true };
     private readonly TextBlock stageText = Ui.Status();
@@ -45,19 +58,24 @@ internal sealed class GuestWindow : Window
     private GuestBrowser? browser;
     private GuestPresence? presence;
     private MeetingPlatform platform;
+    private GuestProgress progress;
+    private DateTimeOffset opened;
+    private bool stuck;
+    private bool searching;
 
     public GuestWindow(GuestWords words, string? invitation, Func<string> newProfile)
     {
         this.newProfile = newProfile;
-        Title = Ui.Caption(T("Guest", "Gast"));
+        guestName = GuestNotice.ForTeams(words.GuestName);
+        Title = Ui.Caption("Bot");
         MinWidth = 720;
         MinHeight = 620;
         Ui.FitToWorkArea(this, 1100, 980);
         Icon = App.WindowIcon;
         Glass.Apply(this);
 
-        (var linkView, link) = Ui.Field(T("Paste the meeting link", "Link zum Meeting einfügen"));
-        System.Windows.Automation.AutomationProperties.SetName(link, T("Meeting link", "Link zum Meeting"));
+        (var linkView, link) = Ui.Field(T("Paste meeting link", "Meeting-Link einfügen"));
+        System.Windows.Automation.AutomationProperties.SetName(link, T("Meeting link", "Meeting-Link"));
         link.KeyDown += (_, args) => { if (args.Key == Key.Enter) OpenLink(); };
         answer = Ui.Button("", Answer);
 
@@ -70,32 +88,55 @@ internal sealed class GuestWindow : Window
         stageText.HorizontalAlignment = HorizontalAlignment.Center;
         stageText.TextAlignment = TextAlignment.Center;
         stageText.MaxWidth = 460;
-        ShowText(T("The meeting’s page opens here", "Hier öffnet sich die Seite des Meetings"));
+        ShowText(T("Meeting page loads here", "Meeting-Seite erscheint hier"));
         Place(root, stage, 1);
         Place(root, Below(), 2);
         Place(root, WithoutGuest(words), 3);
         Content = root;
 
         looks.Tick += (_, _) => _ = LookAsync();
+        listens.Tick += (_, _) => _ = ListenAsync();
+        StateChanged += (_, _) => Settle();
         Loaded += (_, _) => Invite(invitation);
         ShowState();
     }
 
     /// <summary>
-    /// Opens the meeting whose link is in the text, if there is one. The calendar
+    /// Opens the meeting whose link is in the text, if there is one. The search
     /// answers a while after the window is there, so whoever has put in a link
     /// or opened a page by then is left alone.
     /// </summary>
-    public void Invite(string? invitation)
+    /// <returns>Whether the page opens.</returns>
+    public bool Invite(string? invitation)
     {
-        if (browser is not null || link.Text.Length > 0 || GuestLink.Find(invitation) is not { } found) return;
+        if (!WantsInvitation || GuestLink.Find(invitation) is not { } found) return false;
         link.Text = found.Address.AbsoluteUri;
         _ = OpenAsync(found);
+        return true;
+    }
+
+    /// <summary>Whether a link from elsewhere is still of use.</summary>
+    public bool WantsInvitation => browser is null && link.Text.Length == 0;
+
+    /// <summary>Whether kritzel is looking for the open call, for the window to say.</summary>
+    public bool IsSearching
+    {
+        get => searching;
+        set
+        {
+            searching = value;
+            if (browser is null) ShowState();
+        }
     }
 
     /// <summary>Whether the guest is in the call. Before a page is open it is outside.</summary>
     public GuestState State { get; private set; } = GuestState.Outside;
     public event EventHandler? GuestStateChanged;
+
+    /// <summary>Who is speaking in the call, several times a second while the guest is in it.</summary>
+    public event Action<SpeakingLook>? Heard;
+    /// <summary>Asks whoever listens whether the frames on the page are needed too.</summary>
+    public Func<bool>? WantsFrames { get; set; }
 
     internal GuestPresence? Presence => presence;
     internal string Said => $"{state.Text} | {detail.Text}";
@@ -110,7 +151,7 @@ internal sealed class GuestWindow : Window
         var name = Ui.Title(words.GuestName);
         name.FontWeight = FontWeights.SemiBold;
         var nameRow = Ui.Row(null, name,
-            Ui.Detail(T("Enter this name and join. Microphone and camera stay off", "Trag diesen Namen ein und tritt bei. Mikrofon und Kamera bleiben aus")),
+            Ui.Detail(T("Joins Teams automatically (manual in Zoom and Meet)", "Tritt Teams automatisch bei (Zoom und Meet manuell)")),
             Copy(T("Copy name", "Name kopieren"), words.GuestName));
         var linkRow = new DockPanel { Margin = new Thickness(16, 12, 16, 12) };
         var open = Ui.Button(T("Open page", "Seite öffnen"), () => (GetWindow(linkRow) as GuestWindow)?.OpenLink());
@@ -144,11 +185,11 @@ internal sealed class GuestWindow : Window
 
     private static StackPanel WithoutGuest(GuestWords words)
     {
-        var heading = Ui.Heading(T("Or tell them yourself", "Oder sag es selbst"));
+        var heading = Ui.Heading(T("Manual alternatives", "Manuelle Alternativen"));
         heading.Margin = new Thickness(0, 14, 0, Ui.HeaderGap);
         var box = Ui.Box(
-            Ui.Row(null, Ui.Title(words.OwnName), Ui.Detail(T("As your own name in the call", "Als dein eigener Name im Call")), Copy(T("Copy", "Kopieren"), words.OwnName)),
-            Ui.Row(null, Ui.Title(words.ChatSentence), Ui.Detail(T("For the chat", "Für den Chat")), Copy(T("Copy", "Kopieren"), words.ChatSentence)));
+            Ui.Row(null, Ui.Title(words.OwnName), Ui.Detail(T("Display name in the call", "Anzeigename im Call")), Copy(T("Copy", "Kopieren"), words.OwnName)),
+            Ui.Row(null, Ui.Title(words.ChatSentence), Ui.Detail(T("Message for the meeting chat", "Nachricht für den Chat")), Copy(T("Copy", "Kopieren"), words.ChatSentence)));
         return new StackPanel { Children = { heading, box } };
     }
 
@@ -180,15 +221,18 @@ internal sealed class GuestWindow : Window
     private void OpenLink()
     {
         if (GuestLink.Find(link.Text) is { } found) _ = OpenAsync(found);
-        else Note(T("That is no link to a Teams, Zoom or Meet meeting", "Das ist kein Link zu einem Meeting in Teams, Zoom oder Meet"));
+        else Note(T("Supported links: Teams / Zoom / Google Meet", "Unterstützte Links: Teams / Zoom / Google Meet"));
     }
 
     internal async Task OpenAsync(GuestLink meeting)
     {
         LeavePage();
         platform = meeting.Platform;
+        progress = GuestProgress.Underway;
+        this.opened = DateTimeOffset.UtcNow;
+        stuck = false;
         var page = GuestPages.For(platform);
-        var opened = new GuestBrowser(page, newProfile());
+        var opened = new GuestBrowser(page, newProfile(), guestName);
         var guest = new GuestPresence(page.CanTell);
         browser = opened;
         presence = guest;
@@ -201,28 +245,29 @@ internal sealed class GuestWindow : Window
         opened.Died += () =>
         {
             guest.PageDied();
-            ShowText(T("The page stopped working. Open the link again to bring the guest back", "Die Seite ist abgestürzt. Öffne den Link noch mal, um den Gast zurückzuholen"));
+            ShowText(T("Page crashed: reopen link to reconnect", "Seite abgestürzt: Link erneut öffnen"));
             answer.IsEnabled = false;
         };
-        opened.LoadFailed += () => Note(T("The page did not load", "Die Seite wurde nicht geladen"));
-        opened.AppLinkStopped += () => Note(T("The page wanted to start the desktop app. Go on in the browser there", "Die Seite wollte die Desktop-App starten. Mach dort im Browser weiter"));
-        opened.Refused += host => Note(T($"This window stays with the meeting and did not open {host}", $"Dieses Fenster bleibt beim Meeting und hat {host} nicht geöffnet"));
+        opened.LoadFailed += () => Note(T("Page failed to load", "Seite konnte nicht geladen werden"));
+        opened.AppLinkStopped += () => { if (!page.JoinsItself) Note(T("Desktop app blocked: continue in browser", "Desktop-App blockiert: im Browser fortfahren")); };
+        opened.Refused += host => Note(T($"External link blocked: {host}", $"Externer Link blockiert: {host}"));
         Note(null);
         stage.Child = opened.View;
         ShowState();
         try
         {
             await opened.OpenAsync(meeting.Address);
+            looks.Interval = page.JoinsItself ? StepEvery : LookEvery;
             if (browser == opened) looks.Start();
         }
         catch (GuestBrowserMissingException)
         {
-            if (browser == opened) GiveUp(T("The guest needs Microsoft Edge WebView2", "Der Gast braucht Microsoft Edge WebView2"));
+            if (browser == opened) GiveUp(T("Requires Microsoft Edge WebView2", "Benötigt Microsoft Edge WebView2"));
         }
         catch (Exception exception) when (exception is COMException or InvalidOperationException or ArgumentException or System.IO.IOException or UnauthorizedAccessException)
         {
             // Closing the window while the browser starts ends here as well, and then nobody is left to tell.
-            if (browser == opened) GiveUp(T($"The page could not be opened: {exception.Message}", $"Die Seite konnte nicht geöffnet werden: {exception.Message}"));
+            if (browser == opened) GiveUp(T($"Page could not be opened: {exception.Message}", $"Seite konnte nicht geöffnet werden: {exception.Message}"));
         }
     }
 
@@ -236,6 +281,7 @@ internal sealed class GuestWindow : Window
     private void LeavePage()
     {
         looks.Stop();
+        listens.Stop();
         stage.Child = null;
         browser?.Dispose();
         browser = null;
@@ -251,9 +297,40 @@ internal sealed class GuestWindow : Window
     private async Task LookAsync()
     {
         if (browser is not { } page || presence is not { } guest) return;
-        var seen = await page.SeesSignAsync();
-        if (presence == guest) guest.Look(seen, DateTimeOffset.UtcNow);
+        if (!GuestPages.For(platform).JoinsItself)
+        {
+            var seen = await page.SeesSignAsync();
+            if (presence == guest) guest.Look(seen, DateTimeOffset.UtcNow);
+            return;
+        }
+        var now = await page.StepAsync(act: guest.State == GuestState.Outside);
+        if (presence != guest) return;
+        var wasOutside = guest.State == GuestState.Outside;
+        guest.Look(now == GuestProgress.Joined, DateTimeOffset.UtcNow);
+        if (now == GuestProgress.Over) guest.PageLeft();
+        var stopped = now == GuestProgress.Underway && guest.State == GuestState.Outside && DateTimeOffset.UtcNow - opened >= StepsTake;
+        if (now != progress || stopped != stuck)
+        {
+            (progress, stuck) = (now, stopped);
+            ShowState();
+        }
+        // It has done its work; the button on the bar brings the window back.
+        if (wasOutside && now == GuestProgress.Joined) WindowState = WindowState.Minimized;
+        // Inside there is nothing left to do for it but to stay, which is asked half as often.
+        looks.Interval = guest.State == GuestState.Joined ? LookEvery : StepEvery;
+        listens.IsEnabled = guest.State == GuestState.Joined;
+        Settle();
     }
+
+    private async Task ListenAsync()
+    {
+        if (browser is not { } page) return;
+        var frames = listened++ % FramesEvery == 0 && WantsFrames?.Invoke() != false;
+        if (await page.ListenAsync(frames) is { } look && browser == page) Heard?.Invoke(look);
+    }
+
+    /// <summary>In the call and out of sight the page may be as small as it can be.</summary>
+    private void Settle() => browser?.BeQuiet(WindowState == WindowState.Minimized && State == GuestState.Joined && GuestPages.For(platform).JoinsItself);
 
     // MARK: in the call or not
 
@@ -267,8 +344,10 @@ internal sealed class GuestWindow : Window
 
     private void ShowState()
     {
-        (state.Text, detail.Text) = Describe(presence, platform);
-        answer.Content = presence?.IsJoined == true ? T("The guest is gone", "Der Gast ist weg") : T("The guest is in the call", "Der Gast ist im Call");
+        (state.Text, detail.Text) = presence is null && searching
+            ? (T("Searching for active call", "Suche nach aktivem Call"), T("Keep browser call tab visible or paste link above", "Browser-Tab sichtbar halten oder Link oben einfügen"))
+            : Describe(presence, platform, progress, stuck);
+        answer.Content = presence?.IsJoined == true ? T("Confirm bot left", "Nicht im Call") : T("Confirm bot joined", "Beitritt bestätigen");
         answer.IsEnabled = browser is not null;
         var now = presence?.State ?? GuestState.Outside;
         if (now == State) return;
@@ -277,28 +356,32 @@ internal sealed class GuestWindow : Window
     }
 
     /// <summary>The state in words, which claim no more than is known on this platform.</summary>
-    internal static (string State, string Detail) Describe(GuestPresence? guest, MeetingPlatform platform)
+    internal static (string State, string Detail) Describe(GuestPresence? guest, MeetingPlatform platform, GuestProgress progress = GuestProgress.Underway, bool stuck = false)
     {
         if (guest is null)
-            return (T("No meeting open yet", "Noch kein Meeting geöffnet"), T("Paste its link above and open the page", "Füg oben den Link ein und öffne die Seite"));
-        var askAgain = T("Open the link again to bring the guest back", "Öffne den Link noch mal, um den Gast zurückzuholen");
+            return (T("No meeting open", "Kein Meeting geöffnet"), T("Paste link above and open page", "Link oben einfügen und Seite öffnen"));
+        var askAgain = T("Reopen link to add bot again", "Link zum erneuten Beitritt öffnen");
         return guest.State switch
         {
             GuestState.Joined when guest.OnPersonsWord =>
-                (T("In the call, confirmed by you", "Im Call, von dir bestätigt"),
-                 T("kritzel does not notice when the guest is removed here. Press the button once it is gone", "Wird der Gast entfernt, merkt kritzel das hier nicht. Drück den Knopf, sobald er weg ist")),
+                (T("In call (confirmed manually)", "Im Call (manuell bestätigt)"),
+                 T("Removal is not detected automatically on this platform", "Entfernung wird auf dieser Plattform nicht automatisch erkannt")),
             GuestState.Joined =>
-                (T("In the call", "Im Call"), T("kritzel pauses once the page no longer shows the call", "Zeigt die Seite den Call nicht mehr, pausiert kritzel")),
+                (T("In call", "Im Call"), T("Recording pauses automatically if the bot leaves", "Ohne Bot pausiert die Aufnahme automatisch")),
             GuestState.Unknown =>
-                (T("State unclear", "Zustand unklar"), T("Look at the page. If the guest is still in the call, press the button", "Schau auf die Seite. Ist der Gast noch im Call, drück den Knopf")),
-            GuestState.Gone => (T("No longer in the call", "Nicht mehr im Call"), askAgain),
+                (T("Status unclear", "Status unklar"), T("Check page and confirm status with the button", "Seite prüfen und Status per Button bestätigen")),
+            GuestState.Gone => (T("No longer in call", "Nicht mehr im Call"), askAgain),
+            _ when platform == MeetingPlatform.Teams && progress == GuestProgress.Lobby =>
+                (T("Waiting in lobby", "Im Wartebereich"), T("Admit bot in Teams", "Bot in Teams zulassen")),
+            _ when platform == MeetingPlatform.Teams && stuck =>
+                (T("Join blocked", "Beitritt blockiert"), T("Check page or guest access for this meeting", "Seite oder Gastzugang im Meeting prüfen")),
+            _ when platform == MeetingPlatform.Teams =>
+                (T("Joining call", "Beitritt läuft"), T("Takes a few seconds", "Dauert wenige Sekunden")),
             _ when guest.PageCanTell =>
-                (T("Not in the call yet", "Noch nicht im Call"), T("kritzel notices when the guest is in. If it does not, press the button", "kritzel merkt, wenn der Gast drin ist. Falls nicht, drück den Knopf")),
+                (T("Not in call yet", "Noch nicht im Call"), T("Auto-detection active or confirm manually", "Automatische Erkennung aktiv oder manuell bestätigen")),
             _ =>
-                (T("Is the guest in the call?", "Ist der Gast im Call?"),
-                 platform == MeetingPlatform.Teams
-                    ? T("In Teams kritzel cannot tell by itself. Press the button once the guest is in. A removal is not noticed either", "In Teams erkennt kritzel das nicht selbst. Drück den Knopf, sobald der Gast drin ist. Auch ein Entfernen fällt nicht auf")
-                    : T("In Google Meet kritzel cannot tell by itself. Press the button once the guest is in. A removal is not noticed either", "In Google Meet erkennt kritzel das nicht selbst. Drück den Knopf, sobald der Gast drin ist. Auch ein Entfernen fällt nicht auf")),
+                (T("Confirm join", "Beitritt bestätigen"),
+                 T("Manual confirmation required for Google Meet", "In Google Meet ist eine manuelle Bestätigung erforderlich")),
         };
     }
 

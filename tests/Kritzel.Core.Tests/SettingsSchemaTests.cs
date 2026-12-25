@@ -88,7 +88,7 @@ public sealed class SettingsSchemaTests
     {
         using var german = Localized.Use(InterfaceLanguage.German);
         var (items, selected) = SettingsSchema.Menu(SettingsSchema.Find("summary.language")!, JsonValue.Create("Italian"), "C:\\Docs");
-        Assert.Equal("Eigener Wert: Italian", items[selected].Label);
+        Assert.Equal("Benutzerdefiniert: Italian", items[selected].Label);
         Assert.Equal("Italian", items[selected].Store!.GetValue<string>());
         // The default is written as nothing, so a better default later still arrives.
         Assert.Equal("Wie im Meeting (Standard)", items[0].Label);
@@ -106,12 +106,12 @@ public sealed class SettingsSchemaTests
         var german = Words(InterfaceLanguage.German);
         Assert.Equal(english.Keys, german.Keys);
         // The settings window is for people, not for every key in the file.
-        Assert.InRange(german.Count, 10, 27);
+        Assert.InRange(german.Count, 10, 30);
         foreach (var (path, (label, help)) in english.Concat(german))
         {
             Assert.False(string.IsNullOrWhiteSpace(label), path);
             if (help is null) continue;
-            foreach (var separator in new[] { ".", "·", ";", "—" })
+            foreach (var separator in new[] { ".", "·", ";", "—", "," })
                 Assert.False(help.Contains(separator, StringComparison.Ordinal), $"{path}: '{help}' contains '{separator}'");
         }
         foreach (var (path, (_, help)) in german)
@@ -126,18 +126,17 @@ public sealed class SettingsSchemaTests
     }
 
     [Theory]
-    [InlineData(null, "de-DE", InterfaceLanguage.German)]
-    [InlineData(null, "de-AT", InterfaceLanguage.German)]
+    [InlineData(null, "de-DE", InterfaceLanguage.English)]
     [InlineData("auto", "pl-PL", InterfaceLanguage.English)]
     [InlineData("auto", "de-CH", InterfaceLanguage.German)]
     [InlineData("en", "de-DE", InterfaceLanguage.English)]
     [InlineData("de", "en-US", InterfaceLanguage.German)]
     [InlineData("DE", "fr-FR", InterfaceLanguage.German)]
-    // An old config's Russian, or anything else not spoken, is no choice: Windows decides.
+    // An old config's Russian, or anything else not spoken, is English.
     [InlineData("ru", "en-US", InterfaceLanguage.English)]
-    [InlineData("ru", "de-DE", InterfaceLanguage.German)]
+    [InlineData("ru", "de-DE", InterfaceLanguage.English)]
     [InlineData("fr", "ru-RU", InterfaceLanguage.English)]
-    public void Interface_language_follows_the_config_then_windows(string? configured, string system, InterfaceLanguage expected)
+    public void The_interface_is_English_unless_the_config_says_otherwise(string? configured, string system, InterfaceLanguage expected)
     {
         Assert.Equal(expected, Localized.Choose(configured, system));
     }

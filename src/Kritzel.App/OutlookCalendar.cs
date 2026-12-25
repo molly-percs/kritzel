@@ -43,12 +43,8 @@ internal static class OutlookCalendar
     /// there, has no profile, or does not answer in time. Never throws: a
     /// recording is kept and named by its timestamp whatever the calendar does.
     /// </summary>
-    /// <param name="withLocation">
-    /// Reads the places too. Only the visible guest needs them, for the meeting's
-    /// link, so without the guest kritzel does not look at them.
-    /// </param>
-    public static Task<IReadOnlyList<CalendarEvent>> ReadAsync(DateTimeOffset from, DateTimeOffset to, bool withLocation = false) =>
-        RunAsync<IReadOnlyList<CalendarEvent>>(mapi => Appointments((object)mapi, from.LocalDateTime, to.LocalDateTime, withLocation).Select(pair => pair.Event).ToArray(), []);
+    public static Task<IReadOnlyList<CalendarEvent>> ReadAsync(DateTimeOffset from, DateTimeOffset to) =>
+        RunAsync<IReadOnlyList<CalendarEvent>>(mapi => Appointments((object)mapi, from.LocalDateTime, to.LocalDateTime).Select(pair => pair.Event).ToArray(), []);
 
     /// <summary>
     /// The recipients of the appointment a recording over this span belongs to,
@@ -129,7 +125,7 @@ internal static class OutlookCalendar
         }
     }
 
-    private static List<(CalendarEvent Event, object Item)> Appointments(object session, DateTime from, DateTime to, bool withLocation = false)
+    private static List<(CalendarEvent Event, object Item)> Appointments(object session, DateTime from, DateTime to)
     {
         dynamic mapi = session;
         dynamic items = mapi.GetDefaultFolder(CalendarFolder).Items;
@@ -146,7 +142,7 @@ internal static class OutlookCalendar
             if (events.Count >= MostAppointments) break;
             try
             {
-                events.Add((Event((object)item, withLocation), item));
+                events.Add((Event((object)item), item));
             }
             catch (Exception exception) when (Ignorable(exception))
             {
@@ -157,7 +153,7 @@ internal static class OutlookCalendar
     }
 
     /// <summary>One appointment as kritzel keeps it. Any object with an appointment's properties will do.</summary>
-    internal static CalendarEvent Event(object appointment, bool withLocation)
+    internal static CalendarEvent Event(object appointment)
     {
         dynamic item = appointment;
         DateTime start = item.Start;
@@ -166,16 +162,7 @@ internal static class OutlookCalendar
             (string?)item.Subject ?? "",
             new DateTimeOffset(DateTime.SpecifyKind(start, DateTimeKind.Local)),
             new DateTimeOffset(DateTime.SpecifyKind(end, DateTimeKind.Local)),
-            (bool)item.AllDayEvent,
-            withLocation ? Location(appointment) : null);
-    }
-
-    /// <summary>The place, or null when there is none or Outlook does not say; the appointment is still one without it.</summary>
-    private static string? Location(object appointment)
-    {
-        dynamic item = appointment;
-        try { return (string?)item.Location is { Length: > 0 } place ? place : null; }
-        catch (Exception exception) when (Ignorable(exception)) { return null; }
+            (bool)item.AllDayEvent);
     }
 
     /// <summary>

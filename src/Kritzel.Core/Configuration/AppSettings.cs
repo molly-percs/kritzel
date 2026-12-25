@@ -25,7 +25,11 @@ public sealed class AppSettings
     public bool KeepAudio { get; set; }
 
     [JsonPropertyName("interface_language")]
-    public string InterfaceLanguage { get; set; } = "auto";
+    public string InterfaceLanguage { get; set; } = "en";
+
+    /// <summary><c>system</c>, <c>light</c> or <c>dark</c>.</summary>
+    [JsonPropertyName("appearance")]
+    public string Appearance { get; set; } = "system";
 
     [JsonPropertyName("user_name")]
     public string? UserName { get; set; }
@@ -210,7 +214,9 @@ public sealed class MeetingPromptSettings
 
 public sealed class TranscriptionSettings
 {
-    public static readonly IReadOnlyList<string> CloudEngines = ["assemblyai", "openai", "elevenlabs"];
+    public static readonly IReadOnlyList<string> CloudEngines = ["assemblyai", "openai", "elevenlabs", OwnServer];
+    /// <summary>A server of the user's own that speaks OpenAI's transcription interface, as the usual Whisper servers do.</summary>
+    public const string OwnServer = "own-server";
     /// <summary>The engine that keeps every recording on this computer.</summary>
     public const string OnThisComputer = "parakeet";
     public static readonly IReadOnlyList<string> LocalEngines = [OnThisComputer];
@@ -243,11 +249,37 @@ public sealed class TranscriptionSettings
     [JsonPropertyName("tell_voices_apart")]
     public bool TellVoicesApart { get; set; } = true;
 
+    /// <summary>The dictionary's misspellings with the words that take their place in new transcripts; see <see cref="Processing.WordBook"/>.</summary>
+    [JsonPropertyName("corrections")]
+    public Dictionary<string, string> Corrections { get; set => field = value ?? []; } = [];
+
+    /// <summary>The dictionary's words without a misspelling: what sounds like one of them and is no word becomes it.</summary>
+    [JsonPropertyName("words")]
+    public List<string> Words { get; set => field = value ?? []; } = [];
+
+    /// <summary>Learns misheard names and terms from what somebody changes in a transcript; see <see cref="Processing.TranscriptEdits"/>.</summary>
+    [JsonPropertyName("learn_corrections")]
+    public bool LearnCorrections { get; set; } = true;
+
     [JsonPropertyName("openai")]
     public OpenAiTranscriptionSettings OpenAi { get; set; } = new();
 
     [JsonPropertyName("assemblyai")]
     public AssemblyAiTranscriptionSettings AssemblyAi { get; set; } = new();
+
+    [JsonPropertyName("own_server")]
+    public OwnServerTranscriptionSettings Server { get; set; } = new();
+}
+
+public sealed class OwnServerTranscriptionSettings
+{
+    /// <summary>Up to and with <c>/v1</c>; https, or http on this computer, which a tunnel to the server ends on.</summary>
+    [JsonPropertyName("base_url")]
+    public string BaseUrl { get; set; } = "";
+
+    /// <summary>Empty: the first speech model the server lists.</summary>
+    [JsonPropertyName("model")]
+    public string Model { get; set; } = "";
 }
 
 public sealed class OpenAiTranscriptionSettings
@@ -403,9 +435,11 @@ public sealed class SpeakerNameSettings
     /// <summary>
     /// Reads Teams live captions during a Teams recording for who spoke when.
     /// The captions stay on this computer and only decide names, never text.
+    /// Off since 1.4, where the kritzel-Bot hears who speaks. The key was
+    /// "teams_captions" and on before, so a stored "true" was nobody's choice.
     /// </summary>
-    [JsonPropertyName("teams_captions")]
-    public bool TeamsCaptions { get; set; } = true;
+    [JsonPropertyName("live_captions")]
+    public bool TeamsCaptions { get; set; }
 }
 
 /// <summary>
@@ -430,7 +464,7 @@ public sealed class PrivateTalkSettings
     public string Backend { get; set; } = "summary";
 }
 
-/// <summary>A visible guest in the call, whose name tells the others that notes are being taken.</summary>
+/// <summary>The kritzel-Bot: a visible guest in the call, whose name tells the others that notes are being taken.</summary>
 public sealed class GuestSettings
 {
     [JsonPropertyName("enabled")]

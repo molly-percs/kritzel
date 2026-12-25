@@ -153,10 +153,10 @@ public sealed partial class SideDockTests
             Assert.Equal(DockMode.Done, controller.Shown.Mode);
             Assert.True(controller.Shown.Expanded);
             Assert.True(dock.Bar.Width > SideDock.CollapsedWidth + 40, $"The open check is {dock.Bar.Width:0} wide.");
-            // No close button, which read as either "close" or "throw away": a
-            // button that says it throws the meeting away instead.
-            Assert.Equal(["Copy transcript", "Open recordings", "Discard"], Buttons(dock.Surface).Select(Name).ToArray());
+            // Finished transcript offers its action buttons plus a small protruding top-left overlay close badge.
+            Assert.Equal(["Copy transcript", "Open recordings", "Discard", "Close"], Buttons(dock.Surface).Select(Name).ToArray());
             Assert.False(dock.Dismissable);
+            Assert.True(dock.OverlayDismissable);
             Assert.False(dock.IsActive);
 
             // Pointed at, it outlasts its time; let go, it goes.
@@ -165,6 +165,17 @@ public sealed partial class SideDockTests
             Assert.Equal(DockMode.Done, controller.Shown.Mode);
             dock.HeldOverride = false;
             Until(() => controller.Shown.Mode == DockMode.Hidden, dock);
+
+            // Clicking the top-left overlay close badge dismisses the popup immediately without deleting the meeting.
+            controller.Processing(new ProcessingStatus(@"C:\meetings\e", "complete", "Fertig: e", false));
+            controller.Notified("kritzel", "Fertig: e", NotificationKind.Information);
+            Pump(dock);
+            Assert.Equal(DockMode.Done, controller.Shown.Mode);
+            Assert.True(dock.OverlayCloseRect.Left < dock.Bar.Left && dock.OverlayCloseRect.Top < dock.Bar.Top);
+            dock.OverlayCloseButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Pump(dock);
+            Assert.Equal(DockView.Hidden, controller.Shown);
+            Assert.Empty(world.Deleted);
 
             // Discarded, the meeting goes to the Recycle Bin and the check with it.
             controller.Processing(new ProcessingStatus(@"C:\meetings\d", "complete", "Fertig: d", false));
@@ -246,7 +257,7 @@ public sealed partial class SideDockTests
             Pump(controller.Dock);
             var field = Visible<TextBox>(controller.Dock.Surface).Single();
             Assert.Equal("Team- und Projekt-Wochenplanung", field.Text);
-            Labelled(controller.Dock, "Keep").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Labelled(controller.Dock, "Save").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Until(() => !world.Kept.IsEmpty);
             Assert.Equal(("C:\\meetings\\named", "Team- und Projekt-Wochenplanung"), Assert.Single(world.Kept));
 
@@ -254,7 +265,7 @@ public sealed partial class SideDockTests
             Pump(controller.Dock);
             field = Visible<TextBox>(controller.Dock.Surface).Single();
             field.Text = "Mein eigener Name";
-            Labelled(controller.Dock, "Keep").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Labelled(controller.Dock, "Save").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Until(() => world.Kept.Count == 2);
             Assert.Equal("Mein eigener Name", world.Kept.Last().Title);
 
@@ -825,7 +836,7 @@ public sealed partial class SideDockTests
     /// that edge, every corner of it rounded: one radius serves all four, and
     /// it is the panel's, or as round as a strip thinner than twice that is thin.
     /// </summary>
-    private static void AssertFloats(SideDock dock, DockEdge edge, string what)
+    private static void AssertFloats(SideDock dock, DockEdge edge, string what, double roundest = DockSurface.Radius)
     {
         switch (edge)
         {
@@ -836,7 +847,7 @@ public sealed partial class SideDockTests
         var off = OffEdge(dock, edge);
         Assert.True(Math.Abs(off - DockGeometry.Gap) < 0.5, $"The {what} stands {off:0.0} off its edge, not {DockGeometry.Gap}.");
         var thinner = Math.Min(dock.Bar.Width, dock.Bar.Height);
-        Assert.True(dock.CornerRadius >= Math.Min(DockSurface.Radius, thinner / 2) - 0.01, $"The corners of the {what} are rounded by only {dock.CornerRadius:0.0}.");
+        Assert.True(dock.CornerRadius >= Math.Min(roundest, thinner / 2) - 0.01, $"The corners of the {what} are rounded by only {dock.CornerRadius:0.0}.");
     }
 
     [Fact]
@@ -1055,7 +1066,7 @@ public sealed partial class SideDockTests
                     Assert.Equal(first.Left, second.Left, 1);
                 }
                 // Opened inward: still the gap off its own edge, grown the other way.
-                AssertFloats(dock, edge, $"open quiet strip on the {edge} edge");
+                AssertFloats(dock, edge, $"open quiet strip on the {edge} edge", SideDock.QuietOpenRadius);
                 Assert.True((DockGeometry.IsHorizontal(edge) ? dock.Bar.Height : dock.Bar.Width) > 20);
                 Assert.True(OffScreen.Contains(Screen(dock)), $"The open strip {Screen(dock)} runs off the area on the {edge} edge.");
                 controller.Dispose();
@@ -2118,16 +2129,23 @@ public sealed partial class SideDockTests
                     _ => Math.Abs(dock.Placement.Right - OffScreen.Right) < 0.5,
                 };
                 if (!flush) failures.Add($"{label}: the window is not flush with the screen edge.");
-                // The folded quiet strip is only softly rounded on purpose.
-                if (dock.CornerRadius < Math.Min(name == "idle" ? 3 : DockSurface.Radius, Math.Min(bar.Width, bar.Height) / 2) - 0.01)
+                // Every folded and open state is cleanly rounded, with the quiet strip as a full capsule.
+                var roundest = name.StartsWith("idle") ? SideDock.QuietOpenRadius : DockSurface.Radius;
+                if (dock.CornerRadius < Math.Min(roundest, Math.Min(bar.Width, bar.Height) / 2) - 0.01)
                     failures.Add($"{label}: the corners are rounded by only {dock.CornerRadius:0.0}.");
                 if (Math.Abs(root.ActualWidth - SideDock.Room.Width) > 0.5 || root.ActualHeight < bar.Height - 0.5)
                     failures.Add($"{label}: the window is {root.ActualWidth:0}x{root.ActualHeight:0} around a bar of {bar.Width:0}x{bar.Height:0}.");
                 if (!OffScreen.Contains(Screen(dock))) failures.Add($"{label}: the glass {Screen(dock)} runs off the work area.");
                 var inner = new Rect(bar.Left + 2, bar.Top + 2, bar.Width - 4, bar.Height - 4);
+                var bounds = new Rect(0, 0, root.ActualWidth, root.ActualHeight);
                 foreach (var element in Visible<FrameworkElement>(root).Where(element => element is Button or TextBlock { Text.Length: > 0 }))
                 {
                     var box = element.TransformToVisual(root).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+                    if (IsOverlayClose(element, dock))
+                    {
+                        if (!bounds.Contains(box)) failures.Add($"{label}: overlay close {box} runs outside window {bounds}.");
+                        continue;
+                    }
                     if (!inner.Contains(box)) failures.Add($"{label}: {Words(element as Control ?? new Control())} {element.GetType().Name} {box} is outside the glass {inner}.");
                 }
                 // The folded meter keeps clear of both long sides of the strip on every edge.
@@ -2193,6 +2211,7 @@ public sealed partial class SideDockTests
             DockEdge.Bottom => new Rect(glass.Left, glass.Top, glass.Width, root.ActualHeight - glass.Top),
             _ => new Rect(glass.Left, glass.Top, root.ActualWidth - glass.Left, glass.Height),
         };
+        if (dock.OverlayDismissable) withGap.Union(dock.OverlayCloseRect);
         var bar = Rect.Intersect(withGap, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
         var cut = new Int32Rect((int)Math.Round(bar.Left * scale), (int)Math.Round(bar.Top * scale), (int)Math.Round(bar.Width * scale), (int)Math.Round(bar.Height * scale));
         return (new CroppedBitmap(whole, cut), bar.Size);
@@ -2275,6 +2294,58 @@ public sealed partial class SideDockTests
         }
         Assert.InRange(DockSurface.GlassOpacity, 0.65, 0.75);
         Assert.Equal(1, SideDock.TextShadow.ShadowDepth);
+    }
+
+    /// <summary>
+    /// Frame by frame at 60 Hz, there and back: no button of the quiet strip is
+    /// ever cut by the glass while it can be seen. Folding, the glass ran over
+    /// buttons that were still half there and sliced them off, which looked
+    /// like a glitch. With KRITZEL_SHOTS the frames are written as a film strip.
+    /// </summary>
+    [Fact]
+    public void The_quiet_strips_glass_never_cuts_a_button_that_can_still_be_seen()
+    {
+        var shots = Environment.GetEnvironmentVariable("KRITZEL_SHOTS");
+        WindowThread.Run(() =>
+        {
+            var failures = new List<string>();
+            foreach (var edge in DockGeometry.Edges)
+            {
+                var (_, controller, dock) = Docked(edge, quiet: true);
+                foreach (var open in new[] { true, false })
+                {
+                    var film = new List<BitmapSource>();
+                    dock.Expand(open);
+                    for (var frame = 0; frame < 24; frame++)
+                    {
+                        dock.Advance(1 / 60.0);
+                        if (dock.Words.Opacity > 0.02)
+                            foreach (var button in Buttons(dock.Words))
+                            {
+                                var box = button.TransformToVisual(dock.Surface).TransformBounds(new Rect(0, 0, button.ActualWidth, button.ActualHeight));
+                                var glass = dock.Bar;
+                                glass.Inflate(0.1, 0.1);
+                                if (!glass.Contains(box)) failures.Add($"{edge} {(open ? "opening" : "folding")} frame {frame}: '{Name(button)}' {box} is cut by the glass {dock.Bar} at {dock.Words.Opacity:P0}.");
+                            }
+                        if (string.IsNullOrWhiteSpace(shots)) continue;
+                        var picture = new RenderTargetBitmap((int)Math.Ceiling(dock.Surface.ActualWidth * 2), (int)Math.Ceiling(dock.Surface.ActualHeight * 2), 192, 192, PixelFormats.Pbgra32);
+                        picture.Render(dock.Surface);
+                        film.Add(picture);
+                    }
+                    if (film.Count == 0) continue;
+                    Directory.CreateDirectory(Path.Combine(shots!, "film"));
+                    for (var frame = 0; frame < film.Count; frame++)
+                    {
+                        var encoder = new PngBitmapEncoder();
+                        encoder.Frames.Add(BitmapFrame.Create(film[frame]));
+                        using var file = File.Create(Path.Combine(shots!, "film", $"{edge}-{(open ? "open" : "fold")}-{frame:00}.png"));
+                        encoder.Save(file);
+                    }
+                }
+                controller.Dispose();
+            }
+            Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+        });
     }
 
     /// <summary>
@@ -2610,25 +2681,43 @@ public sealed partial class SideDockTests
             if (Math.Abs(bar.Width - DockGeometry.StripThickness) > 0.5) failures.Add($"{name}: the open pill is {bar.Width:0} wide, not the strip's {DockGeometry.StripThickness:0}.");
             if (bar.Height <= SideDock.CollapsedHeight - 0.5) failures.Add($"{name}: the open pill is only {bar.Height:0} tall.");
         }
+        var bounds = new Rect(0, 0, root.ActualWidth, root.ActualHeight);
         foreach (var control in Visible<Control>(root).Where(control => control is Button or TextBox))
         {
             control.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             var wanted = control.DesiredSize.Width - control.Margin.Left - control.Margin.Right;
             if (control is Button && control.ActualWidth < wanted - 0.5) failures.Add($"{name}: '{Words(control)}' is clipped ({control.ActualWidth:0} < {wanted:0}).");
+            if (ReferenceEquals(control, dock.OverlayCloseButton))
+            {
+                if (Rounding.GetRadius(control) != new CornerRadius(SideDock.OverlayCloseSize / 2))
+                    failures.Add($"{name}: overlay close has corners of {Rounding.GetRadius(control)}.");
+                var box = control.TransformToVisual(root).TransformBounds(new Rect(0, 0, control.ActualWidth, control.ActualHeight));
+                if (!bounds.Contains(box)) failures.Add($"{name}: overlay close {box} runs outside window {bounds}.");
+                continue;
+            }
             // Moderately rounded, neither pill-ended nor square; on the pill as round as its ends.
-            var corners = new CornerRadius(pill ? SideDock.PillButton / 2 : SideDock.DockButtonRadius);
+            var cornerClose = control is Button closing && Name(closing) is ("Close" or "Schließen");
+            var corners = new CornerRadius(cornerClose ? SideDock.CloseSize / 2 : pill ? SideDock.PillButton / 2 : SideDock.DockButtonRadius);
             if (control is Button && Rounding.GetRadius(control) != corners)
                 failures.Add($"{name}: '{Words(control)}' has corners of {Rounding.GetRadius(control)}.");
             Inside(failures, name, Words(control), control, root, bar, pill);
         }
         foreach (var text in Visible<TextBlock>(root).Where(text => text.Text.Length > 0))
         {
+            if (IsOverlayClose(text, dock)) continue;
             Inside(failures, name, text.Text, text, root, bar, pill);
             // A heading or line cut off in the middle of its last visible line has been clipped, not trimmed.
             text.Measure(new Size(text.ActualWidth, double.PositiveInfinity));
             if (text.TextTrimming == TextTrimming.None && text.DesiredSize.Height - text.Margin.Top - text.Margin.Bottom > text.ActualHeight + 0.5)
                 failures.Add($"{name}: '{text.Text}' is cut off.");
         }
+    }
+
+    private static bool IsOverlayClose(DependencyObject element, SideDock dock)
+    {
+        for (var current = element; current is not null; current = VisualTreeHelper.GetParent(current))
+            if (ReferenceEquals(current, dock.OverlayCloseButton)) return true;
+        return false;
     }
 
     /// <param name="pill">Whether the glass is the pill, whose round buttons fill it to within three pixels.</param>

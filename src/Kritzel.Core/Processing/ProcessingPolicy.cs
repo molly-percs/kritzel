@@ -36,10 +36,16 @@ public static class EngineResolver
         var local = localReady(TranscriptionSettings.OnThisComputer) ? TranscriptionSettings.OnThisComputer : null;
         return cloud is null && local is null
             ? new(null, null, Localization.Localized.T(
-                "Settings needs a speech model or a cloud key",
-                "In den Einstellungen fehlt noch das Sprachmodell oder ein Cloud-Schlüssel"))
+                "Missing speech model or cloud API key in Settings",
+                "Sprachmodell oder Cloud-Schlüssel fehlt in den Einstellungen"))
             : new(cloud, local, null);
     }
+
+    /// <summary>Whether a service can be asked: with its key, or for an own server with its address, as many of those take no key.</summary>
+    public static bool ServiceReady(string engine, TranscriptionSettings settings, Func<string, string?> secret) =>
+        engine == TranscriptionSettings.OwnServer
+            ? KeyRouting.AcceptableServer(settings.Server.BaseUrl)
+            : !string.IsNullOrWhiteSpace(secret(engine));
 
     public static string DisplayName(string engine) => engine switch
     {
@@ -47,16 +53,19 @@ public static class EngineResolver
         "openai" => "OpenAI",
         "elevenlabs" => "ElevenLabs",
         "parakeet" => "Parakeet v3",
+        TranscriptionSettings.OwnServer => Localization.Localized.T("Own server", "Eigener Server"),
         _ => engine,
     };
 
-    private static string MissingKey(string engine) => Localization.Localized.T(
-        $"{DisplayName(engine)} needs a key from Settings",
-        $"{DisplayName(engine)} braucht einen Schlüssel aus den Einstellungen");
+    private static string MissingKey(string engine) => engine == TranscriptionSettings.OwnServer ? Localization.Localized.T(
+        "Server URL missing in Settings",
+        "Server-Adresse fehlt in den Einstellungen") : Localization.Localized.T(
+        $"{DisplayName(engine)} API key missing in Settings",
+        $"API-Schlüssel für {DisplayName(engine)} fehlt in den Einstellungen");
 
     private static string MissingModel => Localization.Localized.T(
-        "The speech model still has to be downloaded in Settings",
-        "Das Sprachmodell muss noch in den Einstellungen geladen werden");
+        "Speech model must be downloaded in Settings",
+        "Sprachmodell muss in den Einstellungen geladen werden");
 }
 
 public static class SpeakerNameValidator

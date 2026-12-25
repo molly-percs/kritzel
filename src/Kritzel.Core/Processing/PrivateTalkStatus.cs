@@ -47,18 +47,18 @@ public sealed record PrivateTalkStatus(PrivateTalkState State, int Count = 0, st
 
     public string Text => State switch
     {
-        PrivateTalkState.Removed when OldSummary => Cut + ". " + T("The summary is older and may still contain them", "Die Zusammenfassung ist älter und kann sie noch enthalten") + ". " + Hint,
+        PrivateTalkState.Removed when OldSummary => Cut + ". " + T("Summary is outdated", "Zusammenfassung ist veraltet") + ". " + Hint,
         PrivateTalkState.Removed when Filed => Cut + ". " + FiledText + ". " + Hint,
         PrivateTalkState.Removed => Cut + ". " + Hint,
-        PrivateTalkState.Nothing => T("Checked for private talk, nothing removed", "Auf Privates geprüft, nichts entfernt") + ". " + Hint,
-        PrivateTalkState.BroughtBack when Filed => T("Private talk brought back", "Privates zurückgeholt") + ". " + FiledText,
-        PrivateTalkState.BroughtBack => T("Private talk brought back", "Privates zurückgeholt"),
-        PrivateTalkState.Unfinished => T("Removing private talk is not finished yet", "Das Entfernen von Privatem ist noch nicht abgeschlossen"),
-        PrivateTalkState.SoundLeft => Reason ?? T("The private parts are still in the kept sound", "Im behaltenen Ton ist Privates noch zu hören"),
-        PrivateTalkState.Asked when Share is { } share => T($"{Percent(share)} % of this meeting looks private", $"{Percent(share)} % dieses Meetings wirken privat"),
-        PrivateTalkState.Asked => T("Much of this meeting looks private", "Vieles in diesem Meeting wirkt privat"),
-        PrivateTalkState.NoService => T("Private talk was not removed, no language model is chosen", "Privates wurde nicht entfernt, es ist kein Sprachmodell ausgewählt"),
-        _ => T($"Private talk is still in this transcript: {Reason ?? "not checked yet"}", $"Privates steht noch in diesem Transkript: {Reason ?? "noch nicht geprüft"}"),
+        PrivateTalkState.Nothing => T("Checked: no private talk removed", "Geprüft: nichts entfernt") + ". " + Hint,
+        PrivateTalkState.BroughtBack when Filed => T("Private talk restored", "Private Stellen wiederhergestellt") + ". " + FiledText,
+        PrivateTalkState.BroughtBack => T("Private talk restored", "Private Stellen wiederhergestellt"),
+        PrivateTalkState.Unfinished => T("Private-talk filtering incomplete", "Filterung privater Inhalte unvollständig"),
+        PrivateTalkState.SoundLeft => Reason ?? T("Private passages remain in the audio file", "Private Stellen sind noch in der Audiodatei enthalten"),
+        PrivateTalkState.Asked when Share is { } share => T($"{Percent(share)} % of this meeting appears private", $"{Percent(share)} % dieses Meetings wirken privat"),
+        PrivateTalkState.Asked => T("Large parts of this meeting appear private", "Große Teile dieses Meetings wirken privat"),
+        PrivateTalkState.NoService => T("Not filtered: no language model configured", "Nicht gefiltert: kein Sprachmodell eingerichtet"),
+        _ => T($"Not filtered yet: {Reason ?? "pending"}", $"Noch nicht gefiltert: {Reason ?? "ausstehend"}"),
     };
 
     private string Cut => Count == 1 ? T("1 private passage removed", "1 private Stelle entfernt") : T($"{Count} private passages removed", $"{Count} private Stellen entfernt");
@@ -67,9 +67,9 @@ public sealed record PrivateTalkStatus(PrivateTalkState State, int Count = 0, st
     /// A model does not find everything, and asking it twice hardly helps. Nobody
     /// may take a count of what was removed for a promise that nothing is left.
     /// </summary>
-    private static string Hint => T("Private talk can be missed, read the transcript before passing it on", "Privates kann übersehen werden, vor dem Weitergeben durchlesen");
+    private static string Hint => T("Review transcript before sharing", "Transkript vor dem Teilen prüfen");
 
-    private static string FiledText => T("Copies already filed stay as they are", "Bereits abgelegte Kopien bleiben unverändert");
+    private static string FiledText => T("Existing exports stay unchanged", "Bestehende Exporte bleiben unverändert");
 
     private static int Percent(double share) => (int)Math.Round(share * 100);
 

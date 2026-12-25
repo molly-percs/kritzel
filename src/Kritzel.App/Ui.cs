@@ -108,6 +108,23 @@ internal static class Ui
         return box;
     }
 
+    /// <summary>A line that takes no room while it has nothing to say.</summary>
+    public static TextBlock GoneWhenEmpty(TextBlock line)
+    {
+        var empty = new Trigger { Property = TextBlock.TextProperty, Value = "" };
+        empty.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Collapsed));
+        line.Style = new Style(typeof(TextBlock)) { Triggers = { empty } };
+        return line;
+    }
+
+    private sealed class BesideDetail : System.Windows.Data.IValueConverter
+    {
+        public object Convert(object value, Type type, object parameter, System.Globalization.CultureInfo culture) =>
+            value is "" ? VerticalAlignment.Center : VerticalAlignment.Top;
+
+        public object ConvertBack(object value, Type type, object parameter, System.Globalization.CultureInfo culture) => throw new NotSupportedException();
+    }
+
     /// <summary>
     /// A row: a switch or symbol on the left, the words in the middle, anything
     /// on the right. The label toggles its switch, as a switch's label should.
@@ -121,12 +138,14 @@ internal static class Ui
         if (leading is FrameworkElement lead)
         {
             lead.Margin = new Thickness(0, 1, 16, 0);
-            lead.VerticalAlignment = detail is null ? VerticalAlignment.Center : VerticalAlignment.Top;
+            // Beside the title when there is a line under it, in the middle when there is none.
+            if (detail is null) lead.VerticalAlignment = VerticalAlignment.Center;
+            else lead.SetBinding(FrameworkElement.VerticalAlignmentProperty, new System.Windows.Data.Binding(nameof(TextBlock.Text)) { Source = detail, Converter = new BesideDetail() });
             grid.Children.Add(lead);
         }
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(title);
-        if (detail is not null) words.Children.Add(detail);
+        if (detail is not null) words.Children.Add(GoneWhenEmpty(detail));
         Grid.SetColumn(words, 1);
         grid.Children.Add(words);
         if (leading is CheckBox toggle)
@@ -192,6 +211,82 @@ internal static class Ui
         });
         button.Click += (_, _) => onClick();
         return button;
+    }
+
+    /// <summary>A few short choices side by side, all in view: for two or three words, where a dropdown would hide them.</summary>
+    /// <returns>The control, and what marks the choice in force without counting as one.</returns>
+    public static (Border View, Action<string> Show) Segments(string accessibleName, IReadOnlyList<(string Value, string Name)> choices, Action<string> choose)
+    {
+        var line = new StackPanel { Orientation = Orientation.Horizontal };
+        var pill = new Pill();
+        foreach (var (value, name) in choices)
+        {
+            var segment = new System.Windows.Controls.RadioButton { Content = name, Tag = value };
+            segment.SetResourceReference(FrameworkElement.StyleProperty, "Brand.Segment");
+            System.Windows.Automation.AutomationProperties.SetName(segment, $"{accessibleName}: {name}");
+            // On its way at once; what is chosen may take the windows a moment.
+            segment.Click += (_, _) => { pill.MoveTo(segment); choose(value); };
+            line.Children.Add(segment);
+        }
+        // Another font or language makes the words another length: there without sliding.
+        line.SizeChanged += (_, _) => { if (line.Children.OfType<System.Windows.Controls.RadioButton>().FirstOrDefault(segment => segment.IsChecked == true) is { } chosen) pill.MoveTo(chosen, slide: false); };
+        var layers = new Grid();
+        layers.Children.Add(pill);
+        layers.Children.Add(line);
+        var view = new Border { Child = layers, Padding = new Thickness(2), CornerRadius = new CornerRadius(9), VerticalAlignment = VerticalAlignment.Center }
+            .Brush(Border.BackgroundProperty, Brand.InsetHover);
+        return (view, chosen =>
+        {
+            foreach (var segment in line.Children.OfType<System.Windows.Controls.RadioButton>())
+            {
+                segment.IsChecked = segment.Tag as string == chosen;
+                if (segment.IsChecked == true) pill.MoveTo(segment);
+            }
+        });
+    }
+
+    /// <summary>What marks the chosen one of a few words: a light pill with a breath of shadow and no frame, which slides from one to the next.</summary>
+    private sealed class Pill : Border
+    {
+        private static readonly System.Windows.Media.Animation.KeySpline Ease = new(0.23, 1, 0.32, 1);
+        private readonly TranslateTransform shift = new();
+        private double at = double.NaN;
+
+        public Pill()
+        {
+            CornerRadius = new CornerRadius(7);
+            HorizontalAlignment = HorizontalAlignment.Left;
+            Width = 0;
+            RenderTransform = shift;
+            this.Brush(BackgroundProperty, Brand.ControlFillHover);
+            // High contrast has no shades to tell the chosen one by.
+            if (SystemParameters.HighContrast) { BorderThickness = new Thickness(1); this.Brush(BorderBrushProperty, Brand.Text); }
+            else Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Direction = 270, Opacity = 0.16 };
+        }
+
+        public void MoveTo(FrameworkElement target, bool slide = true)
+        {
+            if (target.ActualWidth <= 0 || VisualTreeHelper.GetParent(target) is not UIElement line) return;
+            var (x, width) = (target.TranslatePoint(default, line).X, target.ActualWidth);
+            if (x == at && slide) return;
+            slide &= !double.IsNaN(at) && SystemParameters.ClientAreaAnimation;
+            at = x;
+            Go(shift, TranslateTransform.XProperty, x);
+            Go(this, WidthProperty, width);
+
+            void Go(System.Windows.Media.Animation.IAnimatable what, DependencyProperty property, double to)
+            {
+                if (!slide)
+                {
+                    what.BeginAnimation(property, null);
+                    ((DependencyObject)what).SetValue(property, to);
+                    return;
+                }
+                var motion = new System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(220) };
+                motion.KeyFrames.Add(new System.Windows.Media.Animation.SplineDoubleKeyFrame(to, System.Windows.Media.Animation.KeyTime.FromPercent(1), Ease));
+                what.BeginAnimation(property, motion);
+            }
+        }
     }
 
     /// <summary>A text field with the grey words it shows while empty — the default, said as what happens.</summary>
@@ -331,7 +426,7 @@ internal static class Ui
         }
         catch (Exception exception) when (exception is InvalidOperationException or System.IO.IOException or UnauthorizedAccessException)
         {
-            ShowError(owner, Core.Localization.Localized.T("The setting wasn’t saved", "Die Einstellung wurde nicht gespeichert"), exception.Message);
+            ShowError(owner, Core.Localization.Localized.T("Save failed", "Speichern fehlgeschlagen"), exception.Message);
             return false;
         }
     }

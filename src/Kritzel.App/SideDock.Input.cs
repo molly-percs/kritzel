@@ -188,10 +188,14 @@ internal sealed partial class SideDock
     {
         if (!IsVisible || lastBar.Width <= 0 || lastBar.Height <= 0) return false;
         var bar = floating ? lastBar : WithGap(lastBar);
+        var hasOverlay = overlayDismissable && overlayClose.IsHitTestVisible;
+        var overlay = OverlayCloseRect;
         if (PointerOverride is { } pointer)
         {
+            var point = pointer();
             var glass = new Rect(placement.Left + bar.Left, placement.Top + bar.Top, bar.Width, bar.Height);
-            return glass.Contains(pointer());
+            if (glass.Contains(point)) return true;
+            return hasOverlay && new Rect(placement.Left + overlay.Left, placement.Top + overlay.Top, overlay.Width, overlay.Height).Contains(point);
         }
         var handle = new WindowInteropHelper(this).Handle;
         if (handle == 0 || !DockNative.GetCursorPos(out var cursor) || !DockNative.GetWindowRect(handle, out var frame)) return false;
@@ -199,11 +203,15 @@ internal sealed partial class SideDock
         // inside it is scaled from WPF's to them. Nothing reaches past the
         // window, whose screen-edge side is the screen's edge.
         var dpi = VisualTreeHelper.GetDpi(this);
-        var left = Math.Max(frame.Left, Math.Floor(frame.Left + bar.Left * dpi.DpiScaleX));
-        var top = Math.Max(frame.Top, Math.Floor(frame.Top + bar.Top * dpi.DpiScaleY));
-        var right = Math.Min(frame.Right, Math.Ceiling(frame.Left + bar.Right * dpi.DpiScaleX));
-        var bottom = Math.Min(frame.Bottom, Math.Ceiling(frame.Top + bar.Bottom * dpi.DpiScaleY));
-        return cursor.X >= left && cursor.X < right && cursor.Y >= top && cursor.Y < bottom;
+        bool Inside(Rect rect)
+        {
+            var left = Math.Max(frame.Left, Math.Floor(frame.Left + rect.Left * dpi.DpiScaleX));
+            var top = Math.Max(frame.Top, Math.Floor(frame.Top + rect.Top * dpi.DpiScaleY));
+            var right = Math.Min(frame.Right, Math.Ceiling(frame.Left + rect.Right * dpi.DpiScaleX));
+            var bottom = Math.Min(frame.Bottom, Math.Ceiling(frame.Top + rect.Bottom * dpi.DpiScaleY));
+            return cursor.X >= left && cursor.X < right && cursor.Y >= top && cursor.Y < bottom;
+        }
+        return Inside(bar) || (hasOverlay && Inside(overlay));
     }
 
     /// <summary>The glass and the gap beside it, out to the window's screen-edge side, at the glass's own place along the edge.</summary>

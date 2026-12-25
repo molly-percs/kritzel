@@ -1,8 +1,7 @@
 namespace Kritzel.Core.Calendar;
 
 /// <summary>One appointment, as much of it as naming a recording needs.</summary>
-/// <param name="Location">The appointment's place, where the link to an online meeting often is. Null unless it was asked for.</param>
-public sealed record CalendarEvent(string Subject, DateTimeOffset Start, DateTimeOffset End, bool AllDay = false, string? Location = null);
+public sealed record CalendarEvent(string Subject, DateTimeOffset Start, DateTimeOffset End, bool AllDay = false);
 
 /// <summary>
 /// Works out which appointment a recording belongs to. The calendar is only

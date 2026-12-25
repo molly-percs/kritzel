@@ -67,7 +67,7 @@ public static class SessionInventory
         var transcriptPath = Path.Combine(directory, "transcript.json");
         if (File.Exists(transcriptPath))
         {
-            using var transcript = JsonDocument.Parse(await File.ReadAllTextAsync(transcriptPath, cancellationToken).ConfigureAwait(false));
+            using var transcript = JsonDocument.Parse(await AtomicFiles.ReadTextAsync(transcriptPath, cancellationToken).ConfigureAwait(false));
             engine = ReadString(transcript.RootElement, "engine");
             if (transcript.RootElement.TryGetProperty("segments", out var segments) && segments.ValueKind == JsonValueKind.Array)
                 foreach (var segment in segments.EnumerateArray())
@@ -132,7 +132,7 @@ public static class SessionInventory
         if (!File.Exists(path)) return [];
         try
         {
-            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false));
+            using var json = JsonDocument.Parse(await AtomicFiles.ReadTextAsync(path, cancellationToken).ConfigureAwait(false));
             return json.RootElement.TryGetProperty("names", out var names) && names.ValueKind == JsonValueKind.Object
                 ? names.EnumerateObject().Where(pair => pair.Value.ValueKind == JsonValueKind.String && pair.Value.GetString()!.Length > 0)
                     .Select(pair => pair.Name).ToHashSet(StringComparer.Ordinal)

@@ -64,8 +64,8 @@ internal sealed class UpdateService : IDisposable
             ready = info.TargetFullRelease;
             var version = info.TargetFullRelease.Version;
             runtime.Notify("kritzel",
-                T($"Version {version} is ready and installs the next time kritzel ends",
-                  $"Version {version} ist bereit und wird beim nächsten Beenden von kritzel installiert"),
+                T($"Version {version} ready (installs on exit)",
+                  $"Version {version} bereit (Installation beim Beenden)"),
                 NotificationKind.Information);
         }
         catch (OperationCanceledException) { }

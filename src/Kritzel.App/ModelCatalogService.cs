@@ -114,9 +114,9 @@ public sealed class ModelCatalogService(HttpClient http, SecretStore secrets, st
             "claude-cli" => new ModelList(
             [
                 .. claude,
-                new CatalogModel("sonnet", T("Sonnet, the newest one", "Sonnet, das neueste")),
-                new CatalogModel("opus", T("Opus, the newest one", "Opus, das neueste")),
-                new CatalogModel("haiku", T("Haiku, the newest one", "Haiku, das neueste")),
+                new CatalogModel("sonnet", T("Claude Sonnet (Latest)", "Claude Sonnet (Aktuell)")),
+                new CatalogModel("opus", T("Claude Opus (Latest)", "Claude Opus (Aktuell)")),
+                new CatalogModel("haiku", T("Claude Haiku (Latest)", "Claude Haiku (Aktuell)")),
             ], ModelListSource.CommandLine),
             "anthropic-api" => new ModelList(claude, ModelListSource.BuiltIn),
             "ollama" => new ModelList([new CatalogModel(new SummarySettings().OllamaModel, new SummarySettings().OllamaModel)], ModelListSource.BuiltIn),

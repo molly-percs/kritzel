@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Kritzel.Core;
+using Kritzel.Core.Configuration;
 using Kritzel.Core.Processing;
 using static Kritzel.Core.Localization.Localized;
 
@@ -33,7 +34,7 @@ public sealed record SessionAudio(
         Single is not null ? (Single, "", 0)
         : Microphone is not null ? (Microphone, SpeakerLabels.Me, MicrophoneOffsetMs)
         : System is not null ? (System, SpeakerLabels.Them, SystemOffsetMs)
-        : throw new ProcessingFailure(FailureKind.Recording, T("This recording lacks its audio", "Dieser Aufnahme fehlt der Ton"));
+        : throw new ProcessingFailure(FailureKind.Recording, T("No audio file found", "Keine Audiodatei vorhanden"));
 }
 
 public interface ITranscriptionEngine
@@ -424,6 +425,141 @@ public sealed class OpenAiTranscriptionEngine(
 
     private static double ReadDouble(JsonElement item, string name) =>
         item.TryGetProperty(name, out var value) && value.TryGetDouble(out var result) ? result : 0;
+}
+
+/// <summary>
+/// A server of the user's own behind OpenAI's transcription interface, as
+/// Speaches, LocalAI and vLLM offer it. Each track goes on its own, so the track
+/// says the side; voices are told apart only where the server names them.
+/// </summary>
+public sealed class OwnServerTranscriptionEngine(
+    HttpClient httpClient,
+    string baseUrl,
+    string? key,
+    string model,
+    string? languagePin,
+    bool cache = true) : ITranscriptionEngine
+{
+    private readonly string root = baseUrl.Trim().TrimEnd('/');
+
+    private static string Service => EngineResolver.DisplayName(TranscriptionSettings.OwnServer);
+
+    public string Name => TranscriptionSettings.OwnServer;
+
+    public async Task<TranscriptDocument> TranscribeAsync(SessionAudio audio, CancellationToken cancellationToken)
+    {
+        if (!KeyRouting.AcceptableServer(root))
+            throw new ProcessingFailure(FailureKind.Environmental, T("Server URL missing in Settings", "Server-Adresse fehlt in den Einstellungen"));
+        var chosen = model.Length > 0 ? model : await FirstModelAsync(cancellationToken).ConfigureAwait(false);
+        var temp = Path.Combine(Path.GetTempPath(), "kritzel", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            var tracks = audio.BothSides
+                ? new[] { (audio.Microphone!, SpeakerLabels.Me, audio.MicrophoneOffsetMs), (audio.System!, SpeakerLabels.Them, audio.SystemOffsetMs) }
+                : [audio.Only];
+            var all = new List<TranscriptSegment>();
+            for (var track = 0; track < tracks.Length; track++)
+            {
+                var (path, side, offset) = tracks[track];
+                var mono = Path.Combine(temp, $"{track}.wav");
+                AudioPreprocessor.ConvertToMono16k(path, mono);
+                var parts = AudioPreprocessor.SplitWav(mono, Path.Combine(temp, $"parts-{track}"));
+                for (var index = 0; index < parts.Count; index++)
+                {
+                    var part = parts[index];
+                    var cachePath = cache
+                        ? ProviderCache.PathFor(audio.Directory, Name, root, chosen, languagePin ?? "detect", side, $"{index}/{parts.Count}",
+                            new FileInfo(part.Path).Length.ToString())
+                        : null;
+                    string json;
+                    if (cachePath is not null && File.Exists(cachePath)) json = await File.ReadAllTextAsync(cachePath, cancellationToken).ConfigureAwait(false);
+                    else
+                    {
+                        json = await SendAsync(part.Path, chosen, cancellationToken).ConfigureAwait(false);
+                        if (cachePath is not null) await AtomicFiles.WriteTextAsync(cachePath, json, cancellationToken).ConfigureAwait(false);
+                    }
+                    var length = AudioPreprocessor.DurationSeconds(part.Path);
+                    all.AddRange(Parse(json, length).Select(said => new TranscriptSegment(
+                        (long)((said.Start + part.OffsetSeconds) * 1000) + offset, (long)((said.End + part.OffsetSeconds) * 1000) + offset,
+                        // Voices are named per request, so the first voice of one piece is not that of the next.
+                        said.Text, SpeakerLabels.Raw(side, said.Voice.Length > 0 ? $"{index}:{said.Voice}" : ""))));
+                }
+            }
+            return new TranscriptDocument(Name, chosen, DateTimeOffset.UtcNow, SpeakerLabels.Assign(all.OrderBy(segment => segment.StartMs).ToArray()));
+        }
+        finally
+        {
+            Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    private HttpRequestMessage Request(HttpMethod method, string path)
+    {
+        var request = new HttpRequestMessage(method, root + path);
+        if (!string.IsNullOrWhiteSpace(key)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        return request;
+    }
+
+    /// <summary>The server's first model with a speech model's name, its first otherwise; the interface's usual name where it lists none.</summary>
+    private async Task<string> FirstModelAsync(CancellationToken cancellationToken)
+    {
+        const string usual = "whisper-1";
+        try
+        {
+            using var response = await Http.SendAsync(httpClient, () => Request(HttpMethod.Get, "/models"), Service, cancellationToken).ConfigureAwait(false);
+            var listed = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken).ConfigureAwait(false);
+            var names = listed.GetProperty("data").EnumerateArray().Select(entry => entry.GetProperty("id").GetString()).OfType<string>().ToArray();
+            return names.FirstOrDefault(name => new[] { "whisper", "parakeet", "canary", "voxtral", "transcri" }.Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase)))
+                ?? names.FirstOrDefault() ?? usual;
+        }
+        catch (ProcessingFailure failure) when (failure.Kind == FailureKind.Recording) { return usual; }
+        catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException) { return usual; }
+    }
+
+    private async Task<string> SendAsync(string path, string chosen, CancellationToken cancellationToken)
+    {
+        using var response = await Http.SendAsync(httpClient, () =>
+        {
+            var request = Request(HttpMethod.Post, "/audio/transcriptions");
+            var content = new MultipartFormDataContent
+            {
+                { new StringContent(chosen), "model" },
+                { new StringContent("verbose_json"), "response_format" },
+            };
+            if (languagePin is not null) content.Add(new StringContent(languagePin), "language");
+            var file = new StreamContent(File.OpenRead(path));
+            file.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
+            content.Add(file, "file", "audio.wav");
+            request.Content = content;
+            return request;
+        }, Service, cancellationToken).ConfigureAwait(false);
+        return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The segments, or the whole text over the whole piece from a server that sends no times.</summary>
+    private static IReadOnlyList<(double Start, double End, string Text, string Voice)> Parse(string json, double seconds)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var answer = document.RootElement;
+            if (answer.TryGetProperty("segments", out var segments) && segments.ValueKind == JsonValueKind.Array && segments.GetArrayLength() > 0)
+                return segments.EnumerateArray().Select(item => (Number(item, "start"), Number(item, "end"), Words(item, "text"), Words(item, "speaker")))
+                    .Where(said => said.Item3.Length > 0).ToArray();
+            return Words(answer, "text") is { Length: > 0 } text ? [(0, seconds, text, "")] : [];
+        }
+        catch (JsonException exception)
+        {
+            throw new ProcessingFailure(FailureKind.Environmental, T("Server sent no transcript", "Server lieferte kein Transkript"), exception);
+        }
+    }
+
+    private static string Words(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()!.Trim() : "";
+
+    private static double Number(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : 0;
 }
 
 /// <summary>ElevenLabs Scribe, each track on its own: the track says the side, diarization the voice.</summary>

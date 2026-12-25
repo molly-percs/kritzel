@@ -171,7 +171,7 @@ public sealed partial class WindowShotsTests
                     {
                         ("gallery", Gallery(), null),
                         ("status", new StatusWindow(runtime), null),
-                        ("about", new AboutWindow(), null),
+                        ("about", new AboutWindow(runtime), null),
                         ("recordings", new RecordingsWindow(runtime), null),
                         ("setup", new SetupWindow(runtime), null),
                     };
@@ -199,10 +199,10 @@ public sealed partial class WindowShotsTests
                         // button that says what it imports and why.
                         if (window is StatusWindow && Visible<TextBlock>(root).Any(text => text.Text.Contains("import", StringComparison.OrdinalIgnoreCase)))
                             failures.Add($"{name} {theme}: the start page still offers an import.");
-                        if (window is RecordingsWindow && !Visible<Button>(root).Any(button => Words(button) == "Audiodatei importieren…" && button.ToolTip is string { Length: > 0 }))
-                            failures.Add($"{name} {theme}: no 'Audiodatei importieren…' button with a tooltip.");
+                        if (window is RecordingsWindow && !Visible<Button>(root).Any(button => Words(button) == "Audio importieren…" && button.ToolTip is string { Length: > 0 }))
+                            failures.Add($"{name} {theme}: no 'Audio importieren…' button with a tooltip.");
                         if (!string.IsNullOrWhiteSpace(shots)) Save(root, Path.Combine(shots, $"{name}-{theme}.png"), Brand.Backdrop(dark));
-                        if (Assert.IsType<SolidColorBrush>(window.Background).Color != Brand.For(dark, glass: true).WindowBackground)
+                        if (Assert.IsType<SolidColorBrush>(window.Background).Color != Brand.For(dark, glass: window is not StatusWindow).WindowBackground)
                             failures.Add($"{name} {theme}: the window is not wearing the brand's glass background.");
                         // Buttons and tabs say one line each; narrower than that line, they cut it.
                         foreach (var control in Visible<Control>(root).Where(control => control is Button or TabItem))
@@ -598,8 +598,8 @@ public sealed partial class WindowShotsTests
         while (DateTime.UtcNow < settle) window.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
     }
 
-    private static T Field<T>(RecordingsWindow window, string name) =>
-        (T)typeof(RecordingsWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
+    private static T Field<T>(Window window, string name) =>
+        (T)window.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
 
     private static SessionListItem Item(string title, DateTimeOffset when) => new(
         Path.Combine(Path.GetTempPath(), "kritzel-shots-missing", Guid.NewGuid().ToString("N")), title, when,

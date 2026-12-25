@@ -260,7 +260,7 @@ public static class SummaryOptions
         var selected = items.FindIndex(item => item.Value == value);
         if (selected < 0)
         {
-            items.Add(new SettingMenuItem(JsonValue.Create(value), value, T($"Own value: {value}", $"Eigener Wert: {value}")));
+            items.Add(new SettingMenuItem(JsonValue.Create(value), value, T($"Custom: {value}", $"Benutzerdefiniert: {value}")));
             selected = items.Count - 1;
         }
         return (items, selected);

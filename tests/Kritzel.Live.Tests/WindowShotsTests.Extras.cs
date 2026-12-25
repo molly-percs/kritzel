@@ -179,8 +179,8 @@ public sealed partial class WindowShotsTests
                     if (state == "sound")
                     {
                         PrivateTalkFiles.Write(meeting, PrivateTalkFiles.Read(meeting)! with { Pending = new([1, 2, 3], OnlySound: true) });
-                        Mark(PrivateTalkFiles.Deferred, Localized.T("Private passages were cut from the transcript, but are still in the kept sound: The file is in use",
-                            "Private Stellen sind aus dem Transkript entfernt, im behaltenen Ton aber noch zu hören: Die Datei wird verwendet"));
+                        Mark(PrivateTalkFiles.Deferred, Localized.T("Filtered in transcript but still present in audio: The file is in use",
+                            "Im Transkript entfernt jedoch noch im Audio enthalten: Die Datei wird verwendet"));
                     }
                     var window = new RecordingsWindow(runtime);
                     Themed(window, dark);
@@ -297,6 +297,217 @@ public sealed partial class WindowShotsTests
                 });
             }
         }));
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    /// <summary>From a word written over in the transcript to every transcript, and back to this place alone.</summary>
+    [Fact]
+    public void A_word_changed_in_the_transcript_is_learned_and_can_be_kept_to_its_place()
+    {
+        var shots = Environment.GetEnvironmentVariable("KRITZEL_SHOTS");
+        var failures = new List<string>();
+        WindowThread.Run(() =>
+        {
+            if (Spelling.IsWord("Haus") is null) return;
+            foreach (var language in new[] { InterfaceLanguage.German, InterfaceLanguage.English })
+            {
+                using var spoken = Localized.Use(language);
+                foreach (var dark in new[] { false, true })
+                    WithRuntime(runtime =>
+                    {
+                        var recordings = runtime.Settings.RecordingsDirectory;
+                        Directory.CreateDirectory(recordings);
+                        TranscriptSegment[] talk = [new(0, 4000, "Krützel schreibt mit und Krützel läuft lokal.", "me"), new(5000, 9000, "Dann nehmen wir Krützel und Cloud Code.", "them")];
+                        var directory = Task.Run(() => MeetingAsync(recordings, "Webshop", talk, "Gut", day: 2)).GetAwaiter().GetResult();
+                        var other = Task.Run(() => MeetingAsync(recordings, "Retro", talk[..1], "Gut")).GetAwaiter().GetResult();
+                        var window = (RecordingsWindow)Themed(new RecordingsWindow(runtime), dark);
+                        window.Show();
+                        Reload(window);
+                        var view = Field<TranscriptView>(window, "transcript");
+                        var notice = Field<LearnedNotice>(window, "notice");
+                        Assert.False(notice.IsVisible);
+                        string Shown() => new System.Windows.Documents.TextRange(view.Document.ContentStart, view.Document.ContentEnd).Text;
+                        // Asked for again and again while it is being written.
+                        string Stored(string folder)
+                        {
+                            try
+                            {
+                                using var reader = new StreamReader(new FileStream(Path.Combine(folder, "transcript.md"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+                                return reader.ReadToEnd();
+                            }
+                            catch (IOException) { return ""; }
+                        }
+                        void Change(string from, string to)
+                        {
+                            view.Selection.Select(CorrectionTests.Find(view, from), CorrectionTests.End(view, from));
+                            CorrectionTests.Type(view, to);
+                            // From the message loop, as a key comes, or what follows would not find back to this thread.
+                            window.Dispatcher.InvokeAsync(() => System.Windows.Documents.EditingCommands.EnterParagraphBreak.Execute(null, view));
+                            Settle(window);
+                        }
+                        void Press()
+                        {
+                            window.Dispatcher.InvokeAsync(() => Visible<Button>(notice).Single().RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)));
+                            Settle(window);
+                        }
+
+                        // No word at all: learned at once, for all of this call and none of the others.
+                        Change("Krützel", "kritzel");
+                        Until(window, () => notice.IsVisible);
+                        Assert.Contains(Visible<TextBlock>(notice), text => text.Text.Contains("Krützel → kritzel", StringComparison.Ordinal));
+                        Until(window, () => !Shown().Contains("Krützel", StringComparison.Ordinal));
+                        Assert.Equal("kritzel", runtime.Settings.Transcription.Corrections["Krützel"]);
+                        Assert.Contains("Krützel schreibt mit und Krützel", Stored(other));
+                        Picture(window, "edit-1-learned");
+
+                        // Only here: the word typed stays, all the others are as they were.
+                        Press();
+                        Until(window, () => Shown().Contains("wir Krützel", StringComparison.Ordinal));
+                        Assert.Contains("kritzel schreibt mit und Krützel", Stored(directory));
+                        Assert.Empty(runtime.Settings.Transcription.Corrections);
+                        Assert.False(notice.IsVisible);
+
+                        // A word there is: changed here, and asked about.
+                        Change("Cloud", "Claude");
+                        Until(window, () => notice.IsVisible);
+                        Assert.Contains("Claude Code", Stored(directory));
+                        Assert.Empty(runtime.Settings.Transcription.Corrections);
+                        Picture(window, "edit-2-asked");
+                        Press();
+                        Until(window, () => runtime.Settings.Transcription.Corrections.GetValueOrDefault("Cloud") == "Claude");
+
+                        // Another word is a matter of the sentence, and switched off nothing is learned at all.
+                        Change("lokal", "daheim");
+                        Until(window, () => Stored(directory).Contains("daheim", StringComparison.Ordinal));
+                        runtime.Update(settings => settings.Transcription.LearnCorrections = false);
+                        Change("wir Krützel", "wir kritzel");
+                        Until(window, () => Stored(directory).Contains("wir kritzel", StringComparison.Ordinal));
+                        Settle(window);
+                        Assert.Single(runtime.Settings.Transcription.Corrections);
+                        Assert.False(notice.IsVisible);
+                        window.Close();
+
+                        void Picture(Window shown, string name)
+                        {
+                            Settle(shown);
+                            var root = (FrameworkElement)VisualTreeHelper.GetChild(shown, 0);
+                            Fits(failures, $"{name} {In(language, dark)}", root);
+                            if (!string.IsNullOrWhiteSpace(shots)) Save(root, Path.Combine(shots, $"{name}-{In(language, dark)}.png"), Brand.Backdrop(dark));
+                        }
+                    });
+            }
+        });
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    private static void Until(Window window, Func<bool> done)
+    {
+        var until = DateTime.UtcNow.AddSeconds(15);
+        while (!done() && DateTime.UtcNow < until) window.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
+        Assert.True(done());
+    }
+
+    /// <summary>From the word selected in a transcript to the corrected one, and the list of what was learned.</summary>
+    [Fact]
+    public void A_word_is_corrected_from_the_transcript_and_kept_in_the_list()
+    {
+        var shots = Environment.GetEnvironmentVariable("KRITZEL_SHOTS");
+        var failures = new List<string>();
+        WindowThread.Run(() =>
+        {
+            foreach (var language in new[] { InterfaceLanguage.German, InterfaceLanguage.English })
+            {
+                using var spoken = Localized.Use(language);
+                foreach (var dark in new[] { false, true })
+                    WithRuntime(runtime =>
+                    {
+                        var recordings = runtime.Settings.RecordingsDirectory;
+                        Directory.CreateDirectory(recordings);
+                        TranscriptSegment[] talk = [new(0, 4000, "Krützel schreibt mit und Krützel läuft lokal.", "me"), new(5000, 9000, "Dann nehmen wir Krützel.", "them")];
+                        // Off this thread, which the windows before made one that waits for itself.
+                        var directory = Task.Run(() => MeetingAsync(recordings, "Webshop", talk, "Gut", day: 2)).GetAwaiter().GetResult();
+                        Task.Run(() => MeetingAsync(recordings, "Retro", talk[..1], "Gut")).GetAwaiter().GetResult();
+                        var window = (RecordingsWindow)Themed(new RecordingsWindow(runtime), dark);
+                        window.Show();
+                        Reload(window);
+                        var correct = Field<Button>(window, "correct");
+                        Assert.False(correct.IsEnabled);
+                        var preview = Field<MarkdownPreview>(window, "transcript");
+                        var start = preview.Document.ContentStart;
+                        while (start.GetTextInRun(System.Windows.Documents.LogicalDirection.Forward).IndexOf("Krützel", StringComparison.Ordinal) < 0)
+                            start = start.GetNextContextPosition(System.Windows.Documents.LogicalDirection.Forward)!;
+                        start = start.GetPositionAtOffset(start.GetTextInRun(System.Windows.Documents.LogicalDirection.Forward).IndexOf("Krützel", StringComparison.Ordinal))!;
+                        preview.Selection.Select(start, start.GetPositionAtOffset("Krützel ".Length)!);
+                        Assert.True(correct.IsEnabled);
+                        Picture(window, "correct-1-selected");
+
+                        var word = Kritzel.Core.Processing.Corrections.Chosen(preview.Selection.Text);
+                        var dialog = (WordDialog)Themed(new WordDialog(null, new WordChange(word, word), entry => _ = Task.Run(() => runtime.CorrectAsync(directory, entry.Heard, entry.Meant)), fromTranscript: true), dark);
+                        dialog.Show();
+                        var boxes = Visible<TextBox>(dialog).ToArray();
+                        var save = Visible<Button>(dialog).Single(button => Words(button) is "Speichern" or "Save"); // A text field has a button of its own.
+                        Assert.Equal("Krützel", boxes[0].Text);
+                        Assert.False(save.IsEnabled);
+                        Assert.Equal("Krützel", boxes[1].Text);
+                        boxes[0].Text = "kritzel";
+                        Assert.True(save.IsEnabled);
+                        Picture(dialog, "correct-2-dialog");
+                        save.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                        Assert.False(dialog.IsVisible);
+                        Until(window, () => new System.Windows.Documents.TextRange(preview.Document.ContentStart, preview.Document.ContentEnd).Text.Contains("nehmen wir kritzel", StringComparison.Ordinal));
+                        Assert.DoesNotContain("Krützel", File.ReadAllText(Path.Combine(directory, "transcript.md")));
+                        Picture(window, "correct-3-done");
+
+                        Until(window, () => runtime.Settings.Transcription.Corrections.Count == 1);
+                        runtime.SetWord(null, new WordChange("Cloud Code", "Claude Code"));
+                        runtime.SetWord(null, new WordChange("", " Horváth "));
+                        var list = Themed(new DictionaryWindow(runtime, null), dark);
+                        list.Show();
+                        Picture(list, "correct-4-list");
+
+                        // An entry from the past is changed: a word alone gets its misspelling.
+                        var edit = (WordDialog)Themed(new WordDialog(null, new WordChange("", "Horváth"), entry => runtime.SetWord(new WordChange("", "Horváth"), entry)), dark);
+                        edit.Show();
+                        Picture(edit, "correct-5-word");
+                        var toggle = Visible<System.Windows.Controls.CheckBox>(edit).Single();
+                        toggle.IsChecked = true;
+                        toggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                        Settle(edit);
+                        save = Visible<Button>(edit).Single(button => Words(button) is "Speichern" or "Save");
+                        Assert.False(save.IsEnabled);
+                        Visible<TextBox>(edit).Last().Text = "Horwart";
+                        Assert.True(save.IsEnabled);
+                        Picture(edit, "correct-6-misspelling");
+                        save.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                        Assert.Empty(runtime.Settings.Transcription.Words);
+                        Assert.Equal("Horváth", runtime.Settings.Transcription.Corrections["Horwart"]);
+
+                        Until(list, () => Visible<Button>(list).Count(button => Words(button) is "Entfernen" or "Remove") == 3);
+                        var remove = Visible<Button>(list).First(button => Words(button) is "Entfernen" or "Remove");
+                        remove.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                        Assert.Equal(2, runtime.Settings.Transcription.Corrections.Count);
+                        Until(list, () => Visible<Button>(list).Count(button => Words(button) is "Entfernen" or "Remove") == 2);
+
+                        // Many of them are searched.
+                        foreach (var name in new[] { "Tarabela", "Voltaeris", "Lindqvist", "Siemens", "Kubernetes", "Offenburg", "Marburg" }) runtime.SetWord(null, new WordChange("", name));
+                        var search = Field<TextBox>(list, "search");
+                        Until(list, () => search.IsVisible);
+                        search.Text = "helab";
+                        Until(list, () => Visible<Button>(list).Count(button => Words(button) is "Entfernen" or "Remove") == 1);
+                        Picture(list, "correct-7-search");
+                        list.Close();
+                        window.Close();
+
+                        void Picture(Window shown, string name)
+                        {
+                            Settle(shown);
+                            var root = (FrameworkElement)VisualTreeHelper.GetChild(shown, 0);
+                            Fits(failures, $"{name} {In(language, dark)}", root);
+                            if (!string.IsNullOrWhiteSpace(shots)) Save(root, Path.Combine(shots, $"{name}-{In(language, dark)}.png"), Brand.Backdrop(dark));
+                        }
+                    });
+            }
+        });
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 }

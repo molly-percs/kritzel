@@ -104,8 +104,8 @@ public sealed class KritzelRuntime : IAsyncDisposable
             SessionsChanged?.Invoke(this, EventArgs.Empty);
         };
         coordinator.AutomaticStartFailed += (_, failure) =>
-            Notify(T("Couldn't start recording", "Aufnahme konnte nicht starten"),
-                failure.Error.Message.TrimEnd('.', ' ') + T($", next attempt in {(int)failure.RetryIn.TotalSeconds} s", $", nächster Versuch in {(int)failure.RetryIn.TotalSeconds} s"),
+            Notify(T("Start failed", "Aufnahmestart fehlgeschlagen"),
+                failure.Error.Message.TrimEnd('.', ' ') + T($" (retry in {(int)failure.RetryIn.TotalSeconds} s)", $" (neuer Versuch in {(int)failure.RetryIn.TotalSeconds} s)"),
                 NotificationKind.Error);
 
         processing.StatusChanged += (_, status) =>
@@ -116,7 +116,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
             else if (status.Stage == "failed")
                 Notify(T("Processing failed", "Verarbeitung fehlgeschlagen"), status.Message, NotificationKind.Error);
             else if (status.Stage == "asked")
-                Notify(status.Message, T("Decide in the recordings whether it is removed", "Entscheide in den Aufnahmen, ob es entfernt wird"), NotificationKind.Warning);
+                Notify(status.Message, T("Choose in Recordings whether to remove it", "In den Aufnahmen über das Entfernen entscheiden"), NotificationKind.Warning);
         };
         processing.LiveTextRemoved += (_, directory) => LiveTextRemoved?.Invoke(this, directory);
         processing.SessionsChanged += (_, _) => SessionsChanged?.Invoke(this, EventArgs.Empty);
@@ -128,14 +128,14 @@ public sealed class KritzelRuntime : IAsyncDisposable
             Task.Run(processing.Rescan);
             if (item == Npu.Model) speech.PrepareNpu();
         };
-        callTranscriber.LineReady += (_, line) => LiveLineReady?.Invoke(this, line);
+        callTranscriber.LineReady += (_, line) => LiveLineReady?.Invoke(this, line with { Text = new Corrections(Settings.Transcription.Corrections).Apply(line.Text) });
         capture.TrackLost += (_, track) => Notify(
-            T("A recording device went away", "Ein Aufnahmegerät ist weg"),
+            T("Audio device disconnected", "Audiogerät getrennt"),
             track == "mic"
-                ? T("The recording goes on with the call audio alone",
-                    "Die Aufnahme läuft mit dem Call-Ton allein weiter")
-                : T("The recording goes on with the microphone and a new recording picks up the new device",
-                    "Die Aufnahme läuft mit dem Mikrofon weiter und eine neue Aufnahme nutzt das neue Gerät"),
+                ? T("Recording continues with call audio only",
+                    "Aufnahme läuft nur mit Call-Audio weiter")
+                : T("Recording continues with microphone only",
+                    "Aufnahme läuft nur mit Mikrofon weiter"),
             NotificationKind.Warning);
 
         try
@@ -226,8 +226,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), DataFolderName);
 
     /// <summary>
-    /// Reads the config and settles the interface language before anything shows
-    /// a word: every window reads its words once, when it is built.
+    /// Reads the config and settles the interface language before anything shows a word.
     /// </summary>
     public static KritzelRuntime Create()
     {
@@ -334,7 +333,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
                 // codex is told no model while the default is stored, so there the
                 // default is Codex's own choice rather than the API model's name.
                 return SummaryOptions.Menu(ModelCatalog.For(openAi, summary).Models, summary.OpenAiModel, new SummarySettings().OpenAiModel,
-                    openAi == "codex-cli" ? T("Codex’s own model", "Eigenes Modell von Codex") : null);
+                    openAi == "codex-cli" ? T("Codex default model", "Codex-Standardmodell") : null);
             default:
                 return SummaryOptions.Menu(ModelCatalog.For("ollama", summary).Models, summary.OllamaModel, new SummarySettings().OllamaModel);
         }
@@ -407,6 +406,8 @@ public sealed class KritzelRuntime : IAsyncDisposable
 
     private void Apply(AppSettings previous, AppSettings next)
     {
+        // First, so that whoever hears of the change below already speaks it.
+        if (previous.InterfaceLanguage != next.InterfaceLanguage) Current = Choose(next.InterfaceLanguage, CultureInfo.CurrentUICulture.Name);
         coordinator.Policy.Update(Options(next));
         if (!string.Equals(previous.RecordingsDirectory, next.RecordingsDirectory, StringComparison.OrdinalIgnoreCase))
         {
@@ -521,14 +522,6 @@ public sealed class KritzelRuntime : IAsyncDisposable
     // MARK: the visible guest
 
     internal Guest.IGuestRecording RecordingForGuest() => new Guest.GuestRecording(coordinator);
-
-    /// <summary>The place of the appointment the running recording belongs to, which may hold the meeting's link. Not looked at while the guest is off.</summary>
-    internal async Task<string?> PlaceOfMeetingAsync()
-    {
-        if (!Settings.Guest.Enabled || !Settings.MeetingPrompts.OutlookCalendar || State.StartedAt is not { } started) return null;
-        var events = await OutlookCalendar.ReadAsync(started - MeetingMatcher.DefaultTolerance, started + MeetingMatcher.DefaultTolerance, withLocation: true);
-        return MeetingMatcher.At(events, started)?.Location;
-    }
 
     /// <summary>
     /// What becomes of a recording that just ended. Asked about, it waits out of
@@ -711,11 +704,81 @@ public sealed class KritzelRuntime : IAsyncDisposable
     public Task SetSpeakerNameAsync(string directory, string label, string name, CancellationToken cancellationToken = default, string? title = null) =>
         processing.SetSpeakerNameAsync(directory, label, name, cancellationToken, title);
 
+    /// <summary>
+    /// Learns what was meant by a word the recogniser gets wrong, for this
+    /// meeting and every transcript to come. Others there are stay as they are.
+    /// </summary>
+    internal async Task CorrectAsync(string directory, string heard, string meant)
+    {
+        await processing.TeachAsync(directory, rules => Corrections.Learn(rules, heard, meant));
+        Update(settings => settings.Transcription.Corrections = Corrections.Learn(settings.Transcription.Corrections, heard, meant));
+    }
+
+    /// <summary>Puts an entry into the dictionary, in the place of an earlier one if there is one. It counts for transcripts to come.</summary>
+    /// <param name="entry">A word with its misspelling, or with none.</param>
+    internal void SetWord(WordChange? earlier, WordChange entry) => Update(settings =>
+    {
+        var (heard, meant) = (Corrections.Tidy(entry.Heard), Corrections.Tidy(entry.Meant));
+        if (meant.Length == 0) return;
+        if (earlier is not null) Remove(settings.Transcription, earlier);
+        settings.Transcription.Words.Remove(meant);
+        if (heard.Length == 0 || heard == meant) settings.Transcription.Words.Add(meant);
+        else settings.Transcription.Corrections[heard] = meant;
+    });
+
+    internal void RemoveWord(WordChange entry) => Update(settings => Remove(settings.Transcription, entry));
+
+    private static void Remove(TranscriptionSettings transcription, WordChange entry)
+    {
+        if (entry.Heard.Length == 0) transcription.Words.Remove(entry.Meant);
+        else transcription.Corrections.Remove(entry.Heard);
+    }
+
+    /// <summary>Writes other words into a line of a transcript, and learns from it what the recogniser gets wrong.</summary>
+    /// <returns>What came of it; null when the line was not there any more.</returns>
+    internal async Task<TranscriptEdit?> EditTranscriptAsync(string directory, SpokenLine line, string words, Func<string, bool?> isWord)
+    {
+        var dictionary = Settings.Transcription.Corrections;
+        var (learned, offered) = (new List<WordChange>(), new List<WordChange>());
+        if (Settings.Transcription.LearnCorrections)
+        {
+            var spoken = await processing.SpokenAsync(directory, line) ?? new TranscriptSegment(0, 0, line.Words);
+            var changes = TranscriptEdits.Changes(spoken, line.Words, words);
+            var names = changes.Count == 0 ? null : await KnownNamesAsync(directory, dictionary);
+            foreach (var change in changes)
+                (TranscriptEdits.Judge(change, isWord, names) switch { Lesson.Learn => learned, Lesson.Offer => offered, _ => null })?.Add(change);
+        }
+        IReadOnlyDictionary<string, string> rules = new Dictionary<string, string>();
+        Dictionary<string, string> Taught(IReadOnlyDictionary<string, string> known) =>
+            learned.Aggregate(new Dictionary<string, string>(known), (so, change) => Corrections.Learn(so, change.Heard, change.Meant));
+        if (await processing.EditAsync(directory, line, words, learned.Count == 0 ? null : own => Taught(rules = own)) is not { } now) return null;
+        if (learned.Count > 0)
+        {
+            await processing.TeachAsync(directory, Taught, done: true);
+            Update(settings => settings.Transcription.Corrections = Taught(settings.Transcription.Corrections));
+        }
+        return new TranscriptEdit(directory, now, words, learned, offered, rules, dictionary);
+    }
+
+    /// <summary>Forgets what was learned from an edit, in the meeting and in the dictionary. The edit itself stays, as somebody made it.</summary>
+    internal async Task UnlearnAsync(TranscriptEdit edit)
+    {
+        Dictionary<string, string> Without(IReadOnlyDictionary<string, string> rules) => Corrections.Unlearn(rules, edit.Learned, edit.Rules);
+        await processing.EditAsync(edit.Directory, edit.Line, edit.Typed, Without, typedUnder: true);
+        await processing.TeachAsync(edit.Directory, Without, done: true);
+        Update(settings => settings.Transcription.Corrections = Corrections.Unlearn(settings.Transcription.Corrections, edit.Learned, edit.Dictionary));
+    }
+
+    private async Task<IReadOnlySet<string>> KnownNamesAsync(string directory, IReadOnlyDictionary<string, string> corrections) =>
+        (await SpeakerFile.ReadAsync(directory, CancellationToken.None)).Names.Values
+            .Concat(AttendeeFile.ReadIfEnabled(directory, Settings).Select(attendee => attendee.Name)).Concat(corrections.Values).Concat(Settings.Transcription.Words)
+            .SelectMany(name => name.Split([' ', ',', '-'], StringSplitOptions.RemoveEmptyEntries)).ToHashSet(StringComparer.Ordinal);
+
     /// <summary>Moves a session to the Recycle Bin, where it can still be got back.</summary>
     public void DeleteSession(string directory)
     {
         if (State.SessionDirectory is { } recording && string.Equals(recording, directory, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(T("This recording is still running", "Diese Aufnahme läuft noch"));
+            throw new InvalidOperationException(T("Recording is still active", "Aufnahme läuft noch"));
         if (!processing.TryUseIdleSession(directory, () =>
         {
             var removed = PrivateTalkFiles.Read(directory)?.Store;
@@ -728,7 +791,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
                 // It goes at midnight.
             }
         }))
-            throw new InvalidOperationException(T("This recording is queued or in processing", "Diese Aufnahme wartet auf die Verarbeitung oder ist gerade dran"));
+            throw new InvalidOperationException(T("Recording is currently processing", "Aufnahme wird gerade verarbeitet"));
         SessionsChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -743,12 +806,12 @@ public sealed class KritzelRuntime : IAsyncDisposable
     public string RenameMeeting(string directory, string title)
     {
         if (State.SessionDirectory is { } recording && string.Equals(recording, directory, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(T("This recording is still running", "Diese Aufnahme läuft noch"));
+            throw new InvalidOperationException(T("Recording is still active", "Aufnahme läuft noch"));
         if (processing.IsHeld(directory))
-            throw new InvalidOperationException(T("This meeting still waits for its name", "Dieses Meeting wartet noch auf seinen Namen"));
+            throw new InvalidOperationException(T("Meeting awaits confirmation", "Meeting wartet auf Bestätigung"));
         var renamed = directory;
         if (!processing.TryUseIdleSession(directory, () => renamed = SessionStore.Rename(directory, title)))
-            throw new InvalidOperationException(T("This recording is queued or in processing", "Diese Aufnahme wartet auf die Verarbeitung oder ist gerade dran"));
+            throw new InvalidOperationException(T("Recording is currently processing", "Aufnahme wird gerade verarbeitet"));
         SessionsChanged?.Invoke(this, EventArgs.Empty);
         return renamed;
     }
@@ -764,7 +827,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
     public EnginePlan TranscriptionPlan()
     {
         var transcription = Settings.Transcription;
-        return EngineResolver.Plan(transcription.Engine, transcription.Cloud, provider => !string.IsNullOrWhiteSpace(secrets.Get(provider)), models.IsReady);
+        return EngineResolver.Plan(transcription.Engine, transcription.Cloud, provider => EngineResolver.ServiceReady(provider, transcription, secrets.Get), models.IsReady);
     }
 
     /// <summary>
@@ -794,7 +857,7 @@ public sealed class KritzelRuntime : IAsyncDisposable
         }
         catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or FileNotFoundException)
         {
-            Ui.ShowError(null, T("Couldn’t open it", "Konnte nicht geöffnet werden"), $"{target}\n{exception.Message}");
+            Ui.ShowError(null, T("Open failed", "Öffnen fehlgeschlagen"), $"{target}\n{exception.Message}");
         }
     }
 

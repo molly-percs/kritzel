@@ -65,5 +65,23 @@ public static class AtomicFiles
         }
     }
 
+    /// <summary>
+    /// Reads a file somebody else may be replacing this moment. Windows refuses to
+    /// open it for that instant, which is no reason to give a meeting up, so this
+    /// waits as long as <see cref="Replace"/> does.
+    /// </summary>
+    public static async Task<string> ReadTextAsync(string path, CancellationToken cancellationToken = default)
+    {
+        for (var wait = 20; ; wait *= 2)
+        {
+            try { return await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false); }
+            catch (Exception exception) when (wait < 1000 && exception is IOException or UnauthorizedAccessException
+                && exception is not (FileNotFoundException or DirectoryNotFoundException))
+            {
+                await Task.Delay(wait, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
     private static string Beside(string path) => $"{path}.tmp-{Guid.NewGuid():N}";
 }

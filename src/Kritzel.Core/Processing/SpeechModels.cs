@@ -29,10 +29,10 @@ public static class SpeechModels
     private const string NpuSource = "https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-ov/resolve/b299728668074299b2d19208d30d28460ad81adb/";
 
     /// <summary>Made by scripts/speech-model from the version Qualcomm publishes, in a release of kritzel's own.</summary>
-    private const string HexagonSource = "https://github.com/molly-percs/kritzel/releases/download/speech-model-1/";
+    private const string HexagonSource = "https://github.com/palatine-dev/kritzel/releases/download/speech-model-1/";
 
     /// <summary>A copy of sherpa-onnx's conversion, unpacked, by .github/workflows/voice-model.yml.</summary>
-    private const string VoicesSource = "https://github.com/molly-percs/kritzel/releases/download/voice-model-1/";
+    private const string VoicesSource = "https://github.com/palatine-dev/kritzel/releases/download/voice-model-1/";
 
     public static IReadOnlyDictionary<string, SpeechModel> All { get; } = new[]
     {

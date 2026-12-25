@@ -50,11 +50,12 @@ internal sealed partial class SettingsForm
     {
         this.runtime = runtime;
         this.page = page;
+        if (page == SettingsPage.Setup) View.Children.Add(LanguageCorner());
         if (page != SettingsPage.Notes) View.Children.Add(MicrophoneNotice());
         switch (page)
         {
             case SettingsPage.Setup:
-                Section(T("Transcription", "Transkription"), [Transcription(), CloudKey(), Accelerator()]);
+                Section(T("Transcription", "Transkription"), [Transcription(), TranscriptionServer(), CloudKey(), Accelerator()]);
                 Section(T("Summary", "Zusammenfassung"), [SummaryService(), ServiceState(), SummaryKey(), SummaryServer()]);
                 Section(T("Recording", "Aufnahme"), [DetectedCalls(), Switch("start_at_login", settings => settings.StartAtLogin, (settings, on) => settings.StartAtLogin = on)]);
                 break;
@@ -67,7 +68,7 @@ internal sealed partial class SettingsForm
                     Guest(),
                     Switch("start_at_login", settings => settings.StartAtLogin, (settings, on) => settings.StartAtLogin = on),
                 ]);
-                Section(T("Transcription", "Transkription"), [Transcription(), CloudKey(), CloudLanguage(), Accelerator(), Voices()]);
+                Section(T("Transcription", "Transkription"), [Transcription(), TranscriptionServer(), CloudKey(), CloudLanguage(), Accelerator(), Voices(), WordBookRow()]);
                 Section(T("Files", "Ablage"),
                 [
                     RecordingsFolder(),
@@ -79,15 +80,15 @@ internal sealed partial class SettingsForm
                 [
                     Switch("dock.always_visible", settings => settings.Dock.AlwaysVisible, (settings, on) => settings.Dock.AlwaysVisible = on),
                     SoundChoice(),
-                    Listed("interface_language", "\uE774"),
+                    Segments("appearance", "\uE793", settings => settings.Appearance),
+                    Segments("interface_language", "\uE774", _ => Code),
                     Switch("updates.enabled", settings => settings.Updates.Enabled, (settings, on) => settings.Updates.Enabled = on),
                 ]);
-                View.Children.Add(ConfigFile());
                 break;
             case SettingsPage.Notes:
                 Section(T("Summary", "Zusammenfassung"),
                     [SummaryService(), ServiceState(), SummaryKey(), SummaryServer(), Model(), Listed("summary.language", "\uE774", settings => settings.Summary.IsOn), Background(), MeetingTypes()]);
-                Section(T("Names", "Namen"), [OwnName(), NamesFromOffice()]);
+                Section(T("Names", "Namen"), [OwnName(), NamesFromOutlook()]);
                 Section(T("Private talk", "Privates"), [PrivateTalk()]);
                 break;
         }
@@ -188,7 +189,7 @@ internal sealed partial class SettingsForm
     {
         var combo = Combo(label);
         foreach (var (value, name) in choices) combo.Items.Add(new ComboBoxItem { Content = name, Tag = value });
-        var own = new ComboBoxItem { Content = T("As set in the file", "Wie in der Datei festgelegt"), Visibility = Visibility.Collapsed };
+        var own = new ComboBoxItem { Content = T("Custom (from config)", "Benutzerdefiniert (Datei)"), Visibility = Visibility.Collapsed };
         combo.Items.Add(own);
         refreshers.Add(() =>
         {
@@ -230,6 +231,32 @@ internal sealed partial class SettingsForm
         return row;
     }
 
+    /// <summary>A row with the schema's choices side by side.</summary>
+    private Grid Segments(string path, string glyph, Func<AppSettings, string> read) =>
+        Ui.Row(Ui.Symbol(glyph), Ui.Title(SettingsSchema.Find(path)!.Label!), null, SegmentsOnly(path, read));
+
+    private Border SegmentsOnly(string path, Func<AppSettings, string> read)
+    {
+        var entry = SettingsSchema.Find(path)!;
+        var (view, show) = Ui.Segments(entry.Label!, [.. entry.Presets!.Select(preset => (preset.Value, preset.Label))], value =>
+        {
+            if (!Ui.TryUpdate(Owner, () => runtime.SetValue(path, System.Text.Json.Nodes.JsonValue.Create(value)))) Refresh();
+        });
+        refreshers.Add(() => show(read(runtime.Settings)));
+        return view;
+    }
+
+    /// <summary>EN or DE before anything else is read, in the corner beside the first heading rather than as a step of its own.</summary>
+    private Border LanguageCorner()
+    {
+        var corner = SegmentsOnly("interface_language", _ => Code);
+        corner.HorizontalAlignment = HorizontalAlignment.Right;
+        corner.Height = 32;
+        corner.Margin = new Thickness(0, -8, 0, -24);
+        Panel.SetZIndex(corner, 1);
+        return corner;
+    }
+
     private void Store(string path, ComboBox combo)
     {
         if (refreshing || combo.SelectedItem is not SettingMenuItem item) return;
@@ -242,10 +269,10 @@ internal sealed partial class SettingsForm
     private FrameworkElement MicrophoneNotice()
     {
         var row = Ui.Row(Ui.Symbol("\uE720").Brush(TextBlock.ForegroundProperty, Ui.Critical),
-            Ui.Title(T("Microphone blocked by Windows", "Mikrofon von Windows gesperrt")),
-            Ui.Detail(T("Your own voice reaches the transcript once desktop apps may use the microphone",
-                "Deine Stimme kommt ins Transkript, sobald Desktop-Apps das Mikrofon nutzen dürfen")),
-            Ui.Button(T("Open Windows settings", "Windows-Einstellungen öffnen"), MicrophoneAccess.OpenSettings));
+            Ui.Title(T("Microphone access blocked", "Mikrofonzugriff gesperrt")),
+            Ui.Detail(T("Allow desktop apps to use the microphone in Windows settings",
+                "Mikrofonzugriff für Desktop-Apps in Windows erlauben")),
+            Ui.Button(T("Windows settings", "Windows-Einstellungen"), MicrophoneAccess.OpenSettings));
         var box = Ui.Box(row);
         box.Margin = new Thickness(0, 0, 0, Ui.SectionGap);
         refreshers.Add(() => box.Visibility = MicrophoneBlocked ? Visibility.Visible : Visibility.Collapsed);
@@ -255,21 +282,22 @@ internal sealed partial class SettingsForm
     private static bool MicrophoneBlocked =>
         MicrophoneAccess.Read() is MicrophoneAccess.State.DeniedForDesktopApps or MicrophoneAccess.State.DeniedForEveryone;
 
+    /// <summary>Each choice says what becomes of the call, the two that ask by what happens when nobody answers.</summary>
     private Grid DetectedCalls() => Choice<CallStartChoice>("\uE717", SettingsSchema.Find("auto_record.enabled")!.Label!, null,
     [
-        (CallStartChoice.AskThenRecord, T("Ask, then record (default)", "Kurz fragen, dann aufnehmen (Standard)")),
-        (CallStartChoice.AskAndWait, T("Record only after Yes", "Nur nach Ja aufnehmen")),
-        (CallStartChoice.RecordAtOnce, T("Record without asking", "Ohne Frage aufnehmen")),
-        (CallStartChoice.Never, T("Record by hand only", "Nur von Hand aufnehmen")),
+        (CallStartChoice.AskThenRecord, T("Ask: record without an answer (default)", "Fragen: ohne Antwort aufnehmen (Standard)")),
+        (CallStartChoice.AskAndWait, T("Ask: don't record without an answer", "Fragen: ohne Antwort nicht aufnehmen")),
+        (CallStartChoice.RecordAtOnce, T("Always record without asking", "Immer ohne Nachfrage aufnehmen")),
+        (CallStartChoice.Never, T("Never record automatically", "Nie automatisch aufnehmen")),
     ], settings => CallStart.Read(settings), (settings, choice) => choice.ApplyTo(settings));
 
     private enum Tones { None, Done, All }
 
     private Grid SoundChoice() => Choice<Tones>("\uE767", SettingsSchema.Find("dock.sounds")!.Label!, null,
     [
-        (Tones.None, T("None (default)", "Keine (Standard)")),
-        (Tones.Done, T("When the transcript is done", "Bei fertigem Transkript")),
-        (Tones.All, T("At start, stop and transcript", "Bei Start, Stopp und Transkript")),
+        (Tones.None, T("Off (default)", "Aus (Standard)")),
+        (Tones.Done, T("Finished transcript only", "Nur bei fertigem Transkript")),
+        (Tones.All, T("Start / Stop / Finished transcript", "Start / Stopp / Fertiges Transkript")),
     ], settings => settings.Dock switch
     {
         { Sounds: false } => Tones.None,
@@ -286,7 +314,7 @@ internal sealed partial class SettingsForm
 
     // MARK: transcription
 
-    private enum Transcriber { Computer, AssemblyAi, OpenAi, ElevenLabs, Off }
+    private enum Transcriber { Computer, OwnServer, AssemblyAi, OpenAi, ElevenLabs, Off }
 
     private static string? Provider(AppSettings settings) =>
         settings.Transcription.Enabled && TranscriptionSettings.CloudEngines.Contains(settings.Transcription.Engine) ? settings.Transcription.Engine : null;
@@ -299,14 +327,16 @@ internal sealed partial class SettingsForm
         download.HorizontalAlignment = HorizontalAlignment.Left;
         var row = Choice<Transcriber>("\uE8D2", SettingsSchema.Find("transcription.engine")!.Label!, detail,
         [
-            (Transcriber.Computer, T("On this computer (default)", "Auf diesem Rechner (Standard)")),
-            (Transcriber.AssemblyAi, T("AssemblyAI, cloud", "AssemblyAI, Cloud")),
-            (Transcriber.OpenAi, T("OpenAI, cloud", "OpenAI, Cloud")),
-            (Transcriber.ElevenLabs, T("ElevenLabs, cloud", "ElevenLabs, Cloud")),
+            (Transcriber.Computer, T("Local on this PC (default)", "Lokal auf diesem PC (Standard)")),
+            (Transcriber.OwnServer, T("Own server (OpenAI-compatible)", "Eigener Server (OpenAI-kompatibel)")),
+            (Transcriber.AssemblyAi, T("AssemblyAI (Cloud)", "AssemblyAI (Cloud)")),
+            (Transcriber.OpenAi, T("OpenAI (Cloud)", "OpenAI (Cloud)")),
+            (Transcriber.ElevenLabs, T("ElevenLabs (Cloud)", "ElevenLabs (Cloud)")),
             (Transcriber.Off, T("Off", "Aus")),
         ], settings => !settings.Transcription.Enabled ? Transcriber.Off : settings.Transcription.Engine switch
         {
             TranscriptionSettings.OnThisComputer => Transcriber.Computer,
+            TranscriptionSettings.OwnServer => Transcriber.OwnServer,
             "assemblyai" => Transcriber.AssemblyAi,
             "openai" => Transcriber.OpenAi,
             "elevenlabs" => Transcriber.ElevenLabs,
@@ -317,6 +347,7 @@ internal sealed partial class SettingsForm
             if (choice == Transcriber.Off) return;
             settings.Transcription.Engine = choice switch
             {
+                Transcriber.OwnServer => TranscriptionSettings.OwnServer,
                 Transcriber.AssemblyAi => "assemblyai",
                 Transcriber.OpenAi => "openai",
                 Transcriber.ElevenLabs => "elevenlabs",
@@ -331,10 +362,11 @@ internal sealed partial class SettingsForm
             var ready = runtime.IsLocalModelReady(model);
             var here = settings.Transcription.Enabled && Provider(settings) is null;
             var size = Ui.Megabytes(runtime.LocalModelSize(model) + (VoicesComeAlong ? runtime.LocalModelSize(SpeechModels.Voices) : 0));
-            detail.Text = !settings.Transcription.Enabled ? T("Recordings stay without a text", "Aufnahmen bleiben ohne Text")
-                : !here ? T("The service receives the audio of the meeting", "Der Dienst erhält den Ton des Meetings")
-                : ready ? T("The audio stays on this computer", "Der Ton bleibt auf diesem Rechner")
-                : DownloadState(model) ?? T($"Needs the speech model once, {size}", $"Braucht einmalig das Sprachmodell, {size}");
+            detail.Text = !settings.Transcription.Enabled ? T("Recordings are saved without a transcript", "Aufnahmen werden ohne Transkript gespeichert")
+                : Provider(settings) == TranscriptionSettings.OwnServer ? T("Audio goes to this address", "Audio geht an diese Adresse")
+                : !here ? T("Audio leaves this PC", "Audio verlässt diesen PC")
+                : ready ? "" // The choice itself says where: "Local on this PC".
+                : DownloadState(model) ?? T($"Requires a one-time speech model download ({size})", $"Benötigt einmalig das lokale Sprachmodell ({size})");
             download.Visibility = here && !ready ? Visibility.Visible : Visibility.Collapsed;
             download.IsEnabled = !runtime.IsLocalModelDownloading(model);
         });
@@ -347,7 +379,7 @@ internal sealed partial class SettingsForm
         var model = Npu.Model ?? SpeechModels.ParakeetNpu;
         var detail = Ui.Detail("");
         var download = Ui.Button(T("Download", "Laden"), () => _ = DownloadAsync(model));
-        var row = Ui.Row(Ui.Symbol("\uE945"), Ui.Title(T("Faster on the NPU", "Schneller über den KI-Chip")), detail, download);
+        var row = Ui.Row(Ui.Symbol("\uE945"), Ui.Title(T("NPU acceleration", "NPU-Beschleunigung")), detail, download);
         refreshers.Add(() =>
         {
             var state = runtime.Accelerator;
@@ -355,12 +387,12 @@ internal sealed partial class SettingsForm
             row.Visibility = here && state != AcceleratorState.None ? Visibility.Visible : Visibility.Collapsed;
             detail.Text = state switch
             {
-                AcceleratorState.Ready => T("Transcribes on the NPU of this computer and leaves the processor alone", "Transkribiert auf dem KI-Chip dieses Rechners und schont den Prozessor"),
-                AcceleratorState.Preparing => T("Being set up for this computer, may take a few minutes", "Wird für diesen Rechner eingerichtet, das kann ein paar Minuten dauern"),
-                AcceleratorState.Failed => T("This NPU could not load the model, the processor transcribes as before", "Dieser KI-Chip konnte das Modell nicht laden, der Prozessor transkribiert wie bisher"),
+                AcceleratorState.Ready => T("Active on this PC's NPU to save CPU load", "Aktiv auf der NPU dieses PCs zur Entlastung der CPU"),
+                AcceleratorState.Preparing => T("Setting up NPU model (takes a few minutes)", "NPU-Modell wird eingerichtet (dauert einige Minuten)"),
+                AcceleratorState.Failed => T("NPU unavailable: using CPU instead", "NPU nicht verfügbar: CPU-Transkription aktiv"),
                 _ => DownloadState(model)
-                    ?? T($"Extra model of {Ui.Megabytes(runtime.LocalModelSize(model))}, tested on {Npu.TestedOn}",
-                        $"Zusätzliches Modell mit {Ui.Megabytes(runtime.LocalModelSize(model))}, getestet auf {Npu.TestedOn}"),
+                    ?? T($"Optional NPU model ({Ui.Megabytes(runtime.LocalModelSize(model))}) tested on {Npu.TestedOn}",
+                        $"Zusätzliches NPU-Modell ({Ui.Megabytes(runtime.LocalModelSize(model))}) getestet auf {Npu.TestedOn}"),
             };
             download.Visibility = state == AcceleratorState.Available ? Visibility.Visible : Visibility.Collapsed;
             download.IsEnabled = !runtime.IsLocalModelDownloading(model);
@@ -381,6 +413,7 @@ internal sealed partial class SettingsForm
             {
                 "openai" => "https://platform.openai.com/api-keys",
                 "elevenlabs" => "https://elevenlabs.io/app/developers/api-keys",
+                TranscriptionSettings.OwnServer => null,
                 _ => "https://www.assemblyai.com/dashboard/signup",
             });
         });
@@ -405,6 +438,14 @@ internal sealed partial class SettingsForm
             if (combo.SelectedItem is ComboBoxItem { Tag: string code }) Change(settings => settings.Transcription.Language = code.Length == 0 ? null : code);
         };
         return row;
+    }
+
+    /// <summary>What was learned is a list of its own length, so it has a window of its own.</summary>
+    private Grid WordBookRow()
+    {
+        var entry = SettingsSchema.Find("transcription.corrections")!;
+        return Ui.Row(Ui.Symbol("\uE82D"), Ui.Title(entry.Label!), Ui.Detail(entry.Help!),
+            Ui.Button(T("Manage…", "Verwalten…"), () => DictionaryWindow.Open(runtime, Owner)));
     }
 
     // MARK: downloads
@@ -534,14 +575,6 @@ internal sealed partial class SettingsForm
         return row;
     }
 
-    /// <summary>The way to everything the window leaves out.</summary>
-    private FrameworkElement ConfigFile()
-    {
-        var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(T("Show the settings file", "Einstellungsdatei anzeigen")));
-        link.Click += (_, _) => SettingsWindow.RevealConfig(runtime);
-        return new TextBlock(link) { FontSize = 12, Margin = new Thickness(0, -8, 0, 16), ToolTip = runtime.ConfigPath };
-    }
-
     // MARK: summary
 
     private enum Writer { None, Automatic, ClaudeCode, Codex, Anthropic, OpenAi, OwnServer, Ollama }
@@ -553,12 +586,12 @@ internal sealed partial class SettingsForm
         [
             (Writer.None, T("Off (default)", "Aus (Standard)")),
             (Writer.Automatic, T("Automatic", "Automatisch")),
-            (Writer.ClaudeCode, T("Claude, with a subscription", "Claude, mit Abo")),
-            (Writer.Codex, T("ChatGPT, with a subscription", "ChatGPT, mit Abo")),
-            (Writer.Anthropic, T("Claude, with an API key", "Claude, mit API-Schlüssel")),
-            (Writer.OpenAi, T("OpenAI, with an API key", "OpenAI, mit API-Schlüssel")),
-            (Writer.OwnServer, T("Own OpenAI-compatible server", "Eigener OpenAI-kompatibler Server")),
-            (Writer.Ollama, T("Ollama, on this computer", "Ollama, auf diesem Rechner")),
+            (Writer.ClaudeCode, T("Claude (Subscription)", "Claude (Abo)")),
+            (Writer.Codex, T("ChatGPT (Subscription)", "ChatGPT (Abo)")),
+            (Writer.Anthropic, T("Claude (API key)", "Claude (API-Schlüssel)")),
+            (Writer.OpenAi, T("OpenAI (API key)", "OpenAI (API-Schlüssel)")),
+            (Writer.OwnServer, T("Custom server (OpenAI-compatible)", "Eigener Server (OpenAI-kompatibel)")),
+            (Writer.Ollama, T("Ollama (Local)", "Ollama (Lokal)")),
         ], settings => !settings.Summary.Enabled ? Writer.None : settings.Summary.Backend switch
         {
             "auto" => Writer.Automatic,
@@ -586,11 +619,12 @@ internal sealed partial class SettingsForm
         });
         refreshers.Add(() => detail.Text = runtime.Settings.Summary switch
         {
-            { Enabled: false } or { Backend: "none" } => T("Meetings end with the transcript", "Meetings enden mit dem Transkript"),
+            { Enabled: false } or { Backend: "none" } => T("Summaries only: recording and transcripts work without an AI account",
+                "Nur für Zusammenfassungen: Aufnahme und Transkript laufen ohne KI-Konto"),
             { Backend: "ollama" } summary when Uri.TryCreate(summary.OllamaBaseUrl, UriKind.Absolute, out var server) && KeyRouting.IsLocal(server) =>
-                T("The transcript stays on this computer", "Das Transkript bleibt auf diesem Rechner"),
-            { Backend: "auto" } => T("Takes the first service that is set up, the service receives the transcript", "Nimmt den ersten eingerichteten Dienst, dieser erhält das Transkript"),
-            _ => T("The service receives the transcript", "Der Dienst erhält das Transkript"),
+                "",
+            { Backend: "auto" } => T("First available service: transcript leaves this PC", "Erster verfügbarer Dienst: Transkript verlässt diesen PC"),
+            _ => T("Transcript leaves this PC", "Transkript verlässt diesen PC"),
         });
         return row;
     }
@@ -615,7 +649,7 @@ internal sealed partial class SettingsForm
 
         async Task ShowAsync(string service)
         {
-            words.Text = T("looking…", "wird gesucht…");
+            words.Text = T("Checking…", "Suche läuft…");
             words.SetResourceReference(TextBlock.ForegroundProperty, Ui.Secondary);
             install.Visibility = signIn.Visibility = Visibility.Collapsed;
             var (good, text) = (false, "");
@@ -630,7 +664,7 @@ internal sealed partial class SettingsForm
             words.Text = text;
             words.SetResourceReference(TextBlock.ForegroundProperty, good ? Ui.Good : Ui.Caution);
             if (good || signIn.Visibility == Visibility.Visible) return;
-            install.Content = Ui.Link(T("Install it", "Installieren"), service switch
+            install.Content = Ui.Link(T("Install", "Installieren"), service switch
             {
                 "claude-cli" => "https://claude.com/product/claude-code",
                 "codex-cli" => "https://developers.openai.com/codex/cli/",
@@ -643,7 +677,7 @@ internal sealed partial class SettingsForm
         {
             if (shown is not { } service) return;
             signIn.IsEnabled = false;
-            words.Text = T("sign-in in the browser…", "Anmeldung im Browser…");
+            words.Text = T("Sign in via browser…", "Anmeldung im Browser…");
             try { await CliProbe.SignInAsync(Tool(service)); }
             finally { signIn.IsEnabled = true; }
             await ShowAsync(service);
@@ -668,11 +702,11 @@ internal sealed partial class SettingsForm
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             using var response = await runtime.Http.GetAsync(runtime.Settings.Summary.OllamaBaseUrl.TrimEnd('/') + "/api/tags", timeout.Token);
-            return (response.IsSuccessStatusCode, T("running", "läuft"));
+            return (response.IsSuccessStatusCode, T("Running", "Aktiv"));
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException)
         {
-            return (false, T("no answer", "keine Antwort"));
+            return (false, T("Not reachable", "Nicht erreichbar"));
         }
     }
 
@@ -695,29 +729,39 @@ internal sealed partial class SettingsForm
         return row;
     }
 
-    private FrameworkElement SummaryServer()
+    private FrameworkElement SummaryServer() => Server("summary.openai_base_url",
+        settings => settings.Summary is { Enabled: true, Backend: "openai-api", UsesCompatibleOpenAi: true },
+        settings => settings.Summary.EffectiveOpenAiBaseUrl,
+        (settings, address) => settings.Summary.OpenAiBaseUrl = address.Length > 0 ? address : new SummarySettings().OpenAiBaseUrl);
+
+    private FrameworkElement TranscriptionServer() => Server("transcription.own_server.base_url",
+        settings => Provider(settings) == TranscriptionSettings.OwnServer,
+        settings => settings.Transcription.Server.BaseUrl,
+        (settings, address) => settings.Transcription.Server.BaseUrl = address);
+
+    /// <summary>The address of a server of the user's own, under the service that uses it.</summary>
+    private FrameworkElement Server(string path, Func<AppSettings, bool> used, Func<AppSettings, string> read, Action<AppSettings, string> write)
     {
         var (view, box) = Ui.Field("https://server.example/v1", 340);
-        System.Windows.Automation.AutomationProperties.SetName(box, SettingsSchema.Find("summary.openai_base_url")!.Label!);
+        System.Windows.Automation.AutomationProperties.SetName(box, SettingsSchema.Find(path)!.Label!);
         var row = Below(view);
         refreshers.Add(() =>
         {
-            var summary = runtime.Settings.Summary;
-            row.Visibility = summary is { Enabled: true, Backend: "openai-api", UsesCompatibleOpenAi: true } ? Visibility.Visible : Visibility.Collapsed;
-            if (!box.IsKeyboardFocusWithin) box.Text = summary.EffectiveOpenAiBaseUrl;
+            row.Visibility = used(runtime.Settings) ? Visibility.Visible : Visibility.Collapsed;
+            if (!box.IsKeyboardFocusWithin) box.Text = read(runtime.Settings);
         });
         OnLeave(box, () =>
         {
             var address = box.Text.Trim();
-            if (address == runtime.Settings.Summary.EffectiveOpenAiBaseUrl) return;
+            if (address == read(runtime.Settings)) return;
             if (address.Length > 0 && !KeyRouting.AcceptableServer(address))
             {
-                Ui.ShowError(Owner, T("Address needs https", "Adresse braucht https"),
-                    T("Addresses outside this computer need https because they receive the meeting",
-                      "Adressen außerhalb dieses Rechners brauchen https, weil sie das Meeting erhalten"));
+                Ui.ShowError(Owner, T("HTTPS required", "HTTPS erforderlich"),
+                    T("Remote servers require HTTPS to protect meeting data",
+                      "Externe Server erfordern HTTPS zum Schutz der Meeting-Daten"));
                 return;
             }
-            Change(settings => settings.Summary.OpenAiBaseUrl = address.Length > 0 ? address : new SummarySettings().OpenAiBaseUrl);
+            Change(settings => write(settings, address));
         });
         return row;
     }
@@ -791,9 +835,9 @@ internal sealed partial class SettingsForm
         return Ui.Row(Ui.Symbol("\uE77B"), Ui.Title(label), null, view);
     }
 
-    private Grid NamesFromOffice() => Switch("meeting_prompts.outlook_calendar",
-        settings => settings.MeetingPrompts.OutlookCalendar || settings.MeetingPrompts.OutlookAttendees || settings.SpeakerNames.TeamsCaptions,
-        (settings, on) => settings.MeetingPrompts.OutlookCalendar = settings.MeetingPrompts.OutlookAttendees = settings.SpeakerNames.TeamsCaptions = on);
+    private Grid NamesFromOutlook() => Switch("meeting_prompts.outlook_calendar",
+        settings => settings.MeetingPrompts.OutlookCalendar || settings.MeetingPrompts.OutlookAttendees,
+        (settings, on) => settings.MeetingPrompts.OutlookCalendar = settings.MeetingPrompts.OutlookAttendees = on);
 
     private static void OnLeave(System.Windows.Controls.TextBox box, Action leave)
     {
@@ -822,8 +866,8 @@ internal sealed partial class SettingsForm
         public KeyField(SettingsForm form)
         {
             this.form = form;
-            (field, box) = Ui.Secret(T("Paste the API key", "API-Schlüssel einfügen"), 260);
-            replace = Ui.Button(T("Replace…", "Ersetzen…"), () => { replacing = true; form.Refresh(); box.Focus(); });
+            (field, box) = Ui.Secret(T("Paste API key", "API-Schlüssel einfügen"), 260);
+            replace = Ui.Button(T("Replace…", "Ändern…"), () => { replacing = true; form.Refresh(); box.Focus(); });
             foreach (var part in new FrameworkElement[] { status, replace, link }) part.Margin = new Thickness(10, 0, 0, 0);
             View.Children.Add(field);
             View.Children.Add(status);
@@ -841,14 +885,14 @@ internal sealed partial class SettingsForm
                 (slot, replacing) = (wanted, false);
                 box.Clear();
                 status.Text = "";
-                link.Content = url is null ? null : Ui.Link(T("Get a key", "Schlüssel holen"), url);
+                link.Content = url is null ? null : Ui.Link(T("Get API key", "Schlüssel erstellen"), url);
             }
             var asks = !saved || replacing;
             field.Visibility = asks ? Visibility.Visible : Visibility.Collapsed;
             replace.Visibility = asks ? Visibility.Collapsed : Visibility.Visible;
             link.Visibility = asks && url is not null ? Visibility.Visible : Visibility.Collapsed;
             if (asks) return;
-            status.Text = T("Key saved in Windows Credential Manager", "Schlüssel in der Windows-Anmeldeinformationsverwaltung gespeichert");
+            status.Text = T("Saved in Windows Credential Manager", "In Windows-Anmeldeinformationen gespeichert");
             status.SetResourceReference(TextBlock.ForegroundProperty, Ui.Good);
         }
 
@@ -857,9 +901,9 @@ internal sealed partial class SettingsForm
             var key = box.Password.Trim();
             if (key.Length == 0 || slot is not { } target) return;
             box.Clear();
-            Say(T("checking…", "wird geprüft…"), Ui.Secondary);
+            Say(T("Checking…", "Prüfung läuft…"), Ui.Secondary);
             // An own server has no one place to check a key against.
-            if (target != SecretNames.OpenAiCompatible)
+            if (target is not (SecretNames.OpenAiCompatible or TranscriptionSettings.OwnServer))
             {
                 var (verdict, message) = await KeyCheck.CheckAsync(form.runtime.Http, target, key, CancellationToken.None);
                 if (verdict == KeyVerdict.Refused)
@@ -876,7 +920,7 @@ internal sealed partial class SettingsForm
             }
             catch (System.ComponentModel.Win32Exception exception)
             {
-                Say(T("The key wasn’t saved: ", "Der Schlüssel wurde nicht gespeichert: ") + exception.Message, Ui.Critical);
+                Say(T("Save failed: ", "Speichern fehlgeschlagen: ") + exception.Message, Ui.Critical);
             }
         }
 
@@ -892,11 +936,12 @@ internal sealed partial class SettingsForm
     {
         var settings = runtime.Settings;
         var left = new List<string>();
-        if (MicrophoneBlocked) left.Add(T("the microphone", "das Mikrofon"));
+        if (MicrophoneBlocked) left.Add(T("microphone access", "Mikrofonzugriff"));
         if (settings.Transcription.Enabled && !runtime.TranscriptionPlan().Usable)
-            left.Add(Provider(settings) is null ? T("the speech model", "das Sprachmodell") : T("the key for the transcription", "der Schlüssel für die Transkription"));
+            left.Add(Provider(settings) is null ? T("speech model", "Sprachmodell")
+                : Provider(settings) == TranscriptionSettings.OwnServer ? T("server URL", "Server-Adresse") : T("transcription API key", "Transkriptions-Schlüssel"));
         if (settings.Summary.IsOn && runtime.LanguageModels.For(EgressPurpose.Summary).Count == 0)
-            left.Add(T("a service for summaries", "ein Dienst für Zusammenfassungen"));
+            left.Add(T("summary service", "Zusammenfassungsdienst"));
         return left;
     }
 }

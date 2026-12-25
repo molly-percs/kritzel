@@ -7,8 +7,8 @@ using System.Windows.Media;
 namespace Kritzel.App;
 
 /// <summary>
-/// The window as a pane of glass: Windows 11's acrylic behind it, a brand tint
-/// over that, and a title bar that is dark when the window is. Where there is
+/// The window as a pane of glass: Windows 11's acrylic behind it and a brand
+/// tint over that, title bar included (<see cref="WindowFrame"/>). Where there is
 /// no glass to be had — transparency effects off, high contrast, or a Windows
 /// without system backdrops — the same window is opaque, in the same colours.
 /// </summary>
@@ -17,7 +17,6 @@ internal static class Glass
     private const int UseImmersiveDarkMode = 20;
     private const int SystemBackdropType = 38;
     private const int CaptionColor = 35;
-    private const int CaptionTextColor = 36;
     private const int BackdropNone = 1;
     /// <summary>DWMSBT_TRANSIENTWINDOW: acrylic, the blurred desktop rather than Mica's wallpaper tint.</summary>
     private const int BackdropAcrylic = 3;
@@ -30,6 +29,7 @@ internal static class Glass
     {
         window.SetResourceReference(Control.BackgroundProperty, Brand.WindowBackground);
         window.SetResourceReference(Control.ForegroundProperty, Brand.Text);
+        WindowFrame.Apply(window);
         window.SourceInitialized += (_, _) => Refresh(window);
         EventHandler changed = (_, _) => Refresh(window);
         BrandTheme.Changed += changed;
@@ -49,15 +49,9 @@ internal static class Glass
         var glass = window.TryFindResource(Brand.IsGlass) is true;
         var darkValue = dark ? 1 : 0;
         DwmSetWindowAttribute(handle, UseImmersiveDarkMode, ref darkValue, sizeof(int));
-        // The title bar is DWM's, not WPF's, so the tint never reaches it: over a
-        // white desktop a dark window's caption came out grey above a navy body.
-        // It is given the window's own colour as it looks over a typical desktop.
-        var caption = Brand.Over(Brand.For(dark, glass: true).WindowBackground, Brand.Backdrop(dark));
-        var captionValue = caption.R | caption.G << 8 | caption.B << 16;
-        DwmSetWindowAttribute(handle, CaptionColor, ref captionValue, sizeof(int));
-        var words = dark ? Brand.White : Brand.Navy;
-        var wordsValue = words.R | words.G << 8 | words.B << 16;
-        DwmSetWindowAttribute(handle, CaptionTextColor, ref wordsValue, sizeof(int));
+        // Windows' own caption, which the surface now covers, would shine through it.
+        var none = unchecked((int)0xFFFFFFFE);
+        DwmSetWindowAttribute(handle, CaptionColor, ref none, sizeof(int));
         var backdrop = glass ? BackdropAcrylic : BackdropNone;
         var applied = DwmSetWindowAttribute(handle, SystemBackdropType, ref backdrop, sizeof(int)) == 0;
         if (glass && applied)

@@ -4,7 +4,7 @@
              ShutdownMode="OnExplicitShutdown">
   <!--
     The controls are the Windows 11 Fluent theme's own (ThemeMode is set in
-    App.xaml.cs), following the system's light or dark mode. The brand goes on
+    App.xaml.cs), light or dark as the settings say. The brand goes on
     top in OnStartup: BrandTheme puts the styles from BrandStyles.xaml and the
     app's own colours into these resources, replacing the Fluent theme's
     accent and text brushes, and swaps them when Windows changes mode.

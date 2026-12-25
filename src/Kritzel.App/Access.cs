@@ -46,15 +46,15 @@ public static class KeyCheck
                 var status = (int)response.StatusCode;
                 return status switch
                 {
-                    >= 200 and < 300 => (KeyVerdict.Works, T("key works", "Schlüssel funktioniert")),
-                    401 or 403 => (KeyVerdict.Refused, T($"the service refused this key (HTTP {status})", $"der Dienst hat diesen Schlüssel abgelehnt (HTTP {status})")),
-                    _ => (KeyVerdict.Unchecked, T($"saved and checked with the next meeting after HTTP {status}",
-                        $"gespeichert und beim nächsten Meeting geprüft nach HTTP {status}")),
+                    >= 200 and < 300 => (KeyVerdict.Works, T("Valid key", "Schlüssel gültig")),
+                    401 or 403 => (KeyVerdict.Refused, T($"Key rejected (HTTP {status})", $"Schlüssel abgelehnt (HTTP {status})")),
+                    _ => (KeyVerdict.Unchecked, T($"Saved (verified on next meeting: HTTP {status})",
+                        $"Gespeichert (Prüfung beim nächsten Meeting: HTTP {status})")),
                 };
             }
             catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
             {
-                return (KeyVerdict.Unchecked, T("saved and checked once the service is reachable", "gespeichert und geprüft, sobald der Dienst erreichbar ist"));
+                return (KeyVerdict.Unchecked, T("Saved (verified when online)", "Gespeichert (Prüfung bei Verbindung)"));
             }
         }
     }
@@ -106,16 +106,16 @@ public static class CliProbe
     public static async Task<CliStatus> ProbeAsync(string name)
     {
         var path = CommandLineTools.Find(name);
-        if (path is null) return new(CliState.Missing, T("not installed", "nicht installiert"));
+        if (path is null) return new(CliState.Missing, T("Not installed", "Nicht installiert"));
         var version = await RunAsync(path, ["--version"]);
-        if (version is not (0, var output)) return new(CliState.Broken, T("installed and silent", "installiert und stumm"));
+        if (version is not (0, var output)) return new(CliState.Broken, T("Installed without response", "Installiert ohne Antwort"));
         // Only an answer that says so counts as signed out. An older CLI without
         // the status command, or one that does not answer in time, is given the
         // benefit of the doubt: the meeting will say plainly if it was wrong.
         if (await RunAsync(path, CommandLineTools.SignInStatusArguments(name)) is (not 0, var status) && CommandLineTools.SaysSignedOut(status))
-            return new(CliState.SignedOut, T("installed and waiting for sign-in", "installiert und wartet auf Anmeldung"));
+            return new(CliState.SignedOut, T("Sign-in required", "Anmeldung erforderlich"));
         var line = output.Trim().Split('\n')[0].Trim();
-        return new(CliState.Ready, T("answers with ", "antwortet mit ") + (line.Length > 40 ? line[..40] : line));
+        return new(CliState.Ready, T("Ready: ", "Bereit: ") + (line.Length > 40 ? line[..40] : line));
     }
 
     /// <summary>

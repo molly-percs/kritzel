@@ -8,11 +8,12 @@ namespace Kritzel.Live.Tests;
 public sealed class GuestPagesTests
 {
     [Fact]
-    public void Only_Zoom_has_a_sign_because_only_there_one_was_seen()
+    public void Zoom_and_Teams_have_a_sign_and_only_Teams_is_joined_by_itself()
     {
         Assert.True(GuestPages.For(MeetingPlatform.Zoom).CanTell);
-        Assert.False(GuestPages.For(MeetingPlatform.Teams).CanTell);
+        Assert.True(GuestPages.For(MeetingPlatform.Teams).CanTell);
         Assert.False(GuestPages.For(MeetingPlatform.Meet).CanTell);
+        Assert.Equal([MeetingPlatform.Teams], Enum.GetValues<MeetingPlatform>().Where(platform => GuestPages.For(platform).JoinsItself));
     }
 
     [Theory]

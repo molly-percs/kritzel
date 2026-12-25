@@ -11,8 +11,16 @@ public static class GuestNotice
     /// <summary>What the guest is called: the name in the settings, or one that says for whom it takes notes.</summary>
     public static string GuestName(string? configured, string? person) =>
         !string.IsNullOrWhiteSpace(configured) ? configured.Trim()
-        : string.IsNullOrWhiteSpace(person) ? T("kritzel (notes)", "kritzel (Notizen)")
-        : T($"kritzel (notes for {person.Trim()})", $"kritzel (Notizen für {person.Trim()})");
+        : string.IsNullOrWhiteSpace(person) ? T("kritzel-Bot - notes", "kritzel-Bot - Notizen")
+        : T($"kritzel-Bot - notes for {person.Trim()}", $"kritzel-Bot - Notizen für {person.Trim()}");
+
+    /// <summary>The name with only what Teams accepts in one: letters, digits, spaces and <c>- ' . _ @</c>. It refuses brackets, for one.</summary>
+    public static string ForTeams(string name)
+    {
+        var kept = new string([.. name.Select(letter => char.IsLetterOrDigit(letter) || "-'._@".Contains(letter) ? letter : ' ')]);
+        kept = string.Join(' ', kept.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        return kept.Length > 0 ? kept : "kritzel";
+    }
 
     /// <summary>For somebody who has no guest: their own name in the call, with the notice behind it.</summary>
     public static string OwnName(string? person) =>
@@ -27,13 +35,13 @@ public static class GuestNotice
     /// </summary>
     public static string ChatSentence(AppSettings settings) =>
         UsesService(settings)
-            ? T("I'm letting kritzel take notes, an AI service helps with it. Is that okay for everyone?",
-                "Ich lasse kritzel mitschreiben, ein KI-Dienst hilft dabei. Ist das für alle okay?")
+            ? T("I'm taking notes with kritzel using an AI service. Is that okay for everyone?",
+                "Ich lasse kritzel mit einem KI-Dienst mitschreiben. Ist das für alle okay?")
         : MayBeCopied(settings)
-            ? T("I'm letting kritzel take notes. Is that okay for everyone?",
+            ? T("I'm taking notes with kritzel. Is that okay for everyone?",
                 "Ich lasse kritzel mitschreiben. Ist das für alle okay?")
-        : T("I'm letting kritzel take notes. The text stays on my computer. Is that okay for everyone?",
-            "Ich lasse kritzel mitschreiben. Der Text bleibt auf meinem Rechner. Ist das für alle okay?");
+        : T("I'm taking notes locally with kritzel on my PC. Is that okay for everyone?",
+            "Ich lasse kritzel lokal auf meinem PC mitschreiben. Ist das für alle okay?");
 
     /// <summary>Whether sound or words may reach a service away from this computer. <c>auto</c> may, so it counts.</summary>
     private static bool UsesService(AppSettings settings) =>

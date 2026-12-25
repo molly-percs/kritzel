@@ -1,6 +1,9 @@
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows;
+using Kritzel.Core.Captions;
 using Kritzel.Core.Recording;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -20,14 +23,16 @@ internal sealed class GuestBrowserMissingException(Exception inner) : Exception(
 /// page is opened, so kritzel is no bigger for whoever has no guest.
 /// </para>
 /// <para>
-/// It looks at the page and never touches it: no click, no key, no text. A person
-/// takes every step there, a check against robots included.
+/// In Teams it takes the known steps into the call (<see cref="GuestPages.JoinScript"/>).
+/// Everywhere else it only looks, and a check against robots is a person's on
+/// every page.
 /// </para>
 /// </remarks>
 internal sealed class GuestBrowser : IDisposable
 {
     private readonly GuestPage page;
     private readonly string profile;
+    private readonly string name;
     private readonly WebView2 view = new();
     /// <summary>Navigations that end as failures because kritzel stopped them. The page they started from is still there and fine.</summary>
     private readonly HashSet<ulong> stopped = [];
@@ -37,7 +42,11 @@ internal sealed class GuestBrowser : IDisposable
     private CoreWebView2Environment? environment;
     private string? address;
     private bool looking;
+    private bool listening;
+    private bool quiet;
     private bool disposed;
+    /// <summary>What is left of the tries to turn the others' pictures off.</summary>
+    private int pictureSteps = 8;
 
     /// <summary>For the tests: extra arguments for the browser, and a look at it before its first page.</summary>
     internal static string? TestArguments;
@@ -53,8 +62,9 @@ internal sealed class GuestBrowser : IDisposable
 
     public UIElement View => view;
 
-    public GuestBrowser(GuestPage page, string profile)
+    public GuestBrowser(GuestPage page, string profile, string name)
     {
+        this.name = name;
         this.page = page;
         this.profile = profile;
     }
@@ -160,6 +170,11 @@ internal sealed class GuestBrowser : IDisposable
             if (args.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited)
                 Died?.Invoke();
         };
+        environment.ProcessInfosChanged += (_, _) => { if (quiet) SavePower(true); };
+        if (page.JoinsItself) await core.AddScriptToExecuteOnDocumentCreatedAsync(SpeakerScripts.Listen);
+        if (disposed) return;
+        if (page.JoinsItself && Logo() is { } logo) await core.AddScriptToExecuteOnDocumentCreatedAsync(GuestPages.LogoScript(logo));
+        if (disposed) return;
         TestPrepare?.Invoke(core);
         core.Navigate(meeting.AbsoluteUri);
     }
@@ -181,6 +196,115 @@ internal sealed class GuestBrowser : IDisposable
         finally
         {
             looking = false;
+        }
+    }
+
+    /// <summary>Takes the next step into the call and says how far the guest is. A page that does not answer is underway.</summary>
+    public async Task<GuestProgress> StepAsync(bool act)
+    {
+        if (looking || disposed || view.CoreWebView2 is not { } core) return GuestProgress.Underway;
+        looking = true;
+        try
+        {
+            var answer = await core.ExecuteScriptAsync(GuestPages.JoinScript(name, act));
+            return Enum.TryParse<GuestProgress>(answer.Trim('"'), out var progress) ? progress : GuestProgress.Underway;
+        }
+        catch (Exception exception) when (exception is COMException or InvalidOperationException or ObjectDisposedException)
+        {
+            return GuestProgress.Underway;
+        }
+        finally
+        {
+            looking = false;
+        }
+    }
+
+    /// <summary>Who was heard since the last look. Null when the page does not say, or is still busy with the look before.</summary>
+    /// <param name="tiles">Whether to read the lit frames as well.</param>
+    public async Task<SpeakingLook?> ListenAsync(bool tiles)
+    {
+        if (listening || disposed || view.CoreWebView2 is not { } core) return null;
+        listening = true;
+        try
+        {
+            var look = JsonSerializer.Deserialize<SpeakingLook>(await core.ExecuteScriptAsync(SpeakerScripts.Look(tiles)), JsonSerializerOptions.Web);
+            if (look is { Video: > 0 } && pictureSteps > 0 && !disposed) await StopPicturesAsync(core);
+            return look;
+        }
+        catch (Exception exception) when (exception is COMException or InvalidOperationException or ObjectDisposedException or JsonException)
+        {
+            return null;
+        }
+        finally
+        {
+            listening = false;
+        }
+    }
+
+    /// <summary>
+    /// The others' cameras are the dearest part of a call, and nobody watches them
+    /// here. Teams has a switch for that; where it is not found, the call goes on
+    /// with the pictures.
+    /// </summary>
+    private async Task StopPicturesAsync(CoreWebView2 core)
+    {
+        pictureSteps--;
+        var answer = await core.ExecuteScriptAsync(SpeakerScripts.NoVideoStep);
+        if (answer == "\"done\"") pictureSteps = 0;
+        else if (pictureSteps == 0) await core.ExecuteScriptAsync(SpeakerScripts.CloseMenu);
+    }
+
+    /// <summary>
+    /// As small as a call can be while nobody looks: nothing is drawn, the browser
+    /// gives back the memory it can do without, and Windows runs it on the cores
+    /// that need little power. The call goes on, and so does the listening.
+    /// </summary>
+    public void BeQuiet(bool wanted)
+    {
+        if (quiet == wanted || disposed) return;
+        quiet = wanted;
+        try
+        {
+            view.Visibility = wanted ? Visibility.Hidden : Visibility.Visible;
+            if (view.CoreWebView2 is { } core)
+                core.MemoryUsageTargetLevel = wanted ? CoreWebView2MemoryUsageTargetLevel.Low : CoreWebView2MemoryUsageTargetLevel.Normal;
+        }
+        // A browser that crashed has nothing left to spare.
+        catch (Exception exception) when (exception is COMException or InvalidOperationException or NotImplementedException) { }
+        SavePower(wanted);
+    }
+
+    private void SavePower(bool save)
+    {
+        try
+        {
+            foreach (var part in environment!.GetProcessInfos())
+            {
+                using var process = Process.GetProcessById(part.ProcessId);
+                BackgroundProcess.SavePower(process, save);
+            }
+        }
+        // A part that has just ended needs no saving.
+        catch (Exception exception) when (exception is ArgumentException or COMException or InvalidOperationException) { }
+    }
+
+    /// <summary>The largest picture in kritzel's icon, as PNG.</summary>
+    private static string? Logo()
+    {
+        try
+        {
+            using var icon = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/kritzel;component/Assets/kritzel.ico"))?.Stream;
+            if (icon is null) return null;
+            var frame = System.Windows.Media.Imaging.BitmapDecoder.Create(icon, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames.MaxBy(frame => frame.PixelWidth)!;
+            var png = new System.Windows.Media.Imaging.PngBitmapEncoder { Frames = { frame } };
+            using var picture = new MemoryStream();
+            png.Save(picture);
+            return Convert.ToBase64String(picture.ToArray());
+        }
+        catch (Exception exception) when (exception is IOException or NotSupportedException or FileFormatException)
+        {
+            // Then Teams shows initials, as for any other guest.
+            return null;
         }
     }
 

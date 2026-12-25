@@ -21,7 +21,7 @@ using TableCell = System.Windows.Documents.TableCell;
 namespace Kritzel.App;
 
 /// <summary>Selectable native text, without a browser or external image requests.</summary>
-internal sealed class MarkdownPreview : RichTextBox
+internal class MarkdownPreview : RichTextBox
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .DisableHtml().UsePipeTables().UseTaskLists()
@@ -39,6 +39,8 @@ internal sealed class MarkdownPreview : RichTextBox
     {
         IsReadOnly = true;
         IsDocumentEnabled = true;
+        // Seen also while a button or a dialog acts on it.
+        IsInactiveSelectionHighlightEnabled = true;
         FontFamily = BodyFont;
         FontSize = BodySize;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -53,17 +55,39 @@ internal sealed class MarkdownPreview : RichTextBox
         ShowText("");
     }
 
-    public void ShowMarkdown(string markdown)
+    /// <summary>What is on show, for a text that comes again.</summary>
+    private string? shown;
+
+    /// <param name="again">
+    /// Whether this is the text on show in its latest state. It then stays where
+    /// it was read, and an unchanged one keeps what is selected in it.
+    /// </param>
+    public virtual void ShowMarkdown(string markdown, bool again = false)
     {
+        if (again && shown == markdown) return;
+        var place = again && shown is not null ? VerticalOffset : 0;
         var document = NewDocument();
         var parsed = Markdown.Parse(markdown, Pipeline);
-        foreach (var block in parsed) document.Blocks.Add(RenderBlock(block, markdown));
+        foreach (var block in parsed) document.Blocks.Add(Own(block, markdown) ?? RenderBlock(block, markdown));
         Document = document;
-        ScrollToHome();
+        shown = markdown;
+        if (place > 0)
+        {
+            UpdateLayout();
+            ScrollToVerticalOffset(place);
+        }
+        else ScrollToHome();
     }
 
-    public void ShowText(string text)
+    /// <summary>A block drawn another way than Markdown says; null for the usual one.</summary>
+    protected virtual System.Windows.Documents.Block? Own(Block block, string source) => null;
+
+    /// <summary>Says that this text is on show, for whoever brought the document up to it without a new one.</summary>
+    protected void Took(string markdown) => shown = markdown;
+
+    public virtual void ShowText(string text)
     {
+        shown = null;
         Document = NewDocument();
         Document.Blocks.Add(new Paragraph(TextRun(text)) { FontFamily = BodyFont, Margin = new Thickness(0) });
         ScrollToHome();
@@ -147,10 +171,12 @@ internal sealed class MarkdownPreview : RichTextBox
 
     private static Paragraph Paragraph(ContainerInline? inline)
     {
-        var paragraph = new Paragraph { FontFamily = BodyFont, Margin = new Thickness(0, 0, 0, 8), LineHeight = BodyLineHeight };
+        var paragraph = NewParagraph();
         AddInlines(paragraph.Inlines, inline);
         return paragraph;
     }
+
+    protected static Paragraph NewParagraph() => new() { FontFamily = BodyFont, Margin = new Thickness(0, 0, 0, 8), LineHeight = BodyLineHeight };
 
     private static void AddInlines(InlineCollection target, ContainerInline? container)
     {
@@ -159,7 +185,7 @@ internal sealed class MarkdownPreview : RichTextBox
     }
 
     // Runs can retain WPF's default serif face when moved into a new document.
-    private static Run TextRun(string text) => new(text) { FontFamily = BodyFont };
+    protected static Run TextRun(string text) => new(text) { FontFamily = BodyFont };
 
     private static void AddInline(InlineCollection target, Inline inline)
     {

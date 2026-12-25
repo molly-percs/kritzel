@@ -25,7 +25,9 @@ internal sealed class TrayIconService : IDisposable
     private readonly MenuItem stateItem = new() { IsEnabled = false };
     private readonly MenuItem recordItem = new();
     private readonly MenuItem pauseItem = new();
-    private readonly MenuItem autoRecordItem = new() { Header = T("Automatic meeting recording", "Automatische Meeting-Aufnahme"), IsCheckable = true };
+    private readonly MenuItem autoRecordItem = new() { IsCheckable = true };
+    /// <summary>The lines whose words change with the language alone.</summary>
+    private readonly List<(MenuItem Item, Func<string> Words)> named = [];
     private readonly ContextMenu menu = new();
     /// <summary>
     /// Setup is offered only until it was finished once: afterwards Settings opens
@@ -48,25 +50,26 @@ internal sealed class TrayIconService : IDisposable
         {
             if (!Ui.TryUpdate(null, () => runtime.SetAutoRecord(autoRecordItem.IsChecked))) Refresh();
         };
+        named.Add((autoRecordItem, () => T("Automatic call recording", "Automatische Call-Aufnahme")));
         menu.Items.Add(stateItem);
         menu.Items.Add(recordItem);
         menu.Items.Add(pauseItem);
         menu.Items.Add(new Separator());
         menu.Items.Add(autoRecordItem);
         menu.Items.Add(new Separator());
-        menu.Items.Add(Item(T("kritzel window", "kritzel-Fenster"), window.Reveal));
-        menu.Items.Add(Item(T("Recordings folder", "Aufnahmeordner"), () =>
+        menu.Items.Add(Item(() => T("Open kritzel", "kritzel öffnen"), window.Reveal));
+        menu.Items.Add(Item(() => T("Recordings folder", "Aufnahmeordner"), () =>
         {
             KritzelRuntime.Open(runtime.Settings.RecordingsDirectory);
         }));
-        menu.Items.Add(Item(T("Recordings…", "Aufnahmen…"), App.ShowRecordings));
+        menu.Items.Add(Item(() => T("Recordings…", "Aufnahmen…"), App.ShowRecordings));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Item(T("Settings…", "Einstellungen…"), () => App.ShowSettings(0)));
-        setupItem = Item(T("Setup…", "Einrichtung…"), App.ShowSetup);
+        menu.Items.Add(Item(() => T("Settings…", "Einstellungen…"), () => App.ShowSettings(0)));
+        setupItem = Item(() => T("Setup…", "Einrichtung…"), App.ShowSetup);
         menu.Items.Add(setupItem);
-        menu.Items.Add(Item(T("About kritzel", "Über kritzel"), App.ShowAbout));
+        menu.Items.Add(Item(() => T("About kritzel", "Über kritzel"), App.ShowAbout));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Item(T("Quit kritzel", "kritzel beenden"), () => _ = App.QuitAsync()));
+        menu.Items.Add(Item(() => T("Quit", "Beenden"), () => _ = App.QuitAsync()));
 
         icon = new System.Windows.Forms.NotifyIcon { Icon = idleIcon, Text = "kritzel", Visible = runtime.Settings.TrayIcon };
         icon.MouseUp += (_, args) =>
@@ -82,9 +85,10 @@ internal sealed class TrayIconService : IDisposable
         Refresh();
     }
 
-    private MenuItem Item(string header, Action action)
+    private MenuItem Item(Func<string> words, Action action)
     {
-        var item = new MenuItem { Header = header };
+        var item = new MenuItem();
+        named.Add((item, words));
         item.Click += (_, _) => action();
         return item;
     }
@@ -109,9 +113,10 @@ internal sealed class TrayIconService : IDisposable
         var elapsed = state.StartedAt is { } started ? DateTimeOffset.Now - started : TimeSpan.Zero;
         var display = RecordingDisplay.From(state, elapsed);
         var problem = runtime.ConfigProblems.FirstOrDefault()?.Headline;
-        stateItem.Header = state.IsPaused ? $"❙❙ {display.Heading}, {display.Elapsed}"
-            : state.IsRecording ? $"● {display.Heading}, {display.Elapsed}"
+        stateItem.Header = state.IsPaused ? $"❙❙ {display.Heading} · {display.Elapsed}"
+            : state.IsRecording ? $"● {display.Heading} · {display.Elapsed}"
             : problem ?? display.Heading;
+        foreach (var (item, words) in named) item.Header = words();
         recordItem.Header = display.RecordAction;
         pauseItem.Header = display.PauseAction;
         pauseItem.IsEnabled = display.CanPause;
@@ -119,7 +124,7 @@ internal sealed class TrayIconService : IDisposable
         setupItem.Visibility = runtime.IsSetupComplete ? Visibility.Collapsed : Visibility.Visible;
         icon.Visible = runtime.Settings.TrayIcon;
         icon.Icon = state.IsPaused ? pausedIcon : state.IsRecording ? recordingIcon : idleIcon;
-        var tooltip = state.IsRecording ? $"kritzel - {display.Heading}, {display.Elapsed}" : $"kritzel - {display.Heading}";
+        var tooltip = state.IsRecording ? $"kritzel – {display.Heading} ({display.Elapsed})" : $"kritzel – {display.Heading}";
         icon.Text = tooltip.Length > 63 ? tooltip[..63] : tooltip;
     }
 

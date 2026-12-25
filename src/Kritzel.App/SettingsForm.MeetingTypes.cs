@@ -32,7 +32,7 @@ internal sealed partial class SettingsForm
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            Ui.ShowError(Owner, T("Couldn’t open the templates", "Vorlagen konnten nicht geöffnet werden"), exception.Message);
+            Ui.ShowError(Owner, T("Failed to open templates", "Vorlagen konnten nicht geöffnet werden"), exception.Message);
         }
     }
 }

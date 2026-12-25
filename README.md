@@ -12,7 +12,7 @@ joins the meeting and you do not need an account.
 
 ## Install
 
-1. Download [kritzel-Setup.exe](https://github.com/molly-percs/kritzel/releases/latest/download/kritzel-Setup.exe) and run it.
+1. Download [kritzel-Setup.exe](https://github.com/palatine-dev/kritzel/releases/latest/download/kritzel-Setup.exe) and run it.
    It looks at the processor in your computer and fetches the version made for it.
 2. The installer is not signed, so Windows shows a blue warning. Click *More
    info*, then *Run anyway*.
@@ -27,7 +27,7 @@ of it. If you have the [GitHub CLI](https://cli.github.com), you can check that
 your download is one of them:
 
 ```powershell
-gh attestation verify kritzel-Setup.exe --repo molly-percs/kritzel
+gh attestation verify kritzel-Setup.exe --repo palatine-dev/kritzel
 ```
 
 ## What it does
@@ -45,11 +45,22 @@ to eight. That happens on your computer as well, and no voice print is kept.
 
 The speech model is NVIDIA's Parakeet v3, which knows 25 European languages,
 among them English, German, French, Spanish and Polish. For other languages you
-can use AssemblyAI, OpenAI or ElevenLabs with your own key.
+can use AssemblyAI, OpenAI or ElevenLabs with your own key, or your own server if
+it speaks OpenAI's transcription interface.
+
+You can write in the transcript itself. If you change a name or term kritzel got
+wrong, it learns the word for the whole call and for every transcript to come. Older
+transcripts stay as they are. kritzel says so below the transcript, where one click
+keeps the change to that place. If the wrong word is a real one, such as "Cloud" for
+"Claude", kritzel asks first. Other changes stay where you make them.
+
+What it learned is in the dictionary, where you can add, change and remove words. A
+word alone, such as "Horváth", also takes the place of what sounds almost like it and
+is no word. The dictionary is on your computer and needs no AI account.
 
 If you have classic Outlook, kritzel names the recording after the appointment
-and knows who was invited. In Teams it reads the live captions, if you have them
-on, to tell who said what.
+and knows who was invited. Who said what in a Teams call it learns from the
+kritzel-Bot, if you bring it in.
 
 Summaries are off until you choose who writes them: Claude or ChatGPT with your
 subscription or an API key, your own OpenAI-compatible server, or Ollama on your
@@ -74,10 +85,14 @@ These are off until you want them:
   and gossip, and kritzel takes them out of the transcript, the summary and the kept
   sound. It misses some, so read a transcript before you pass it on. You can bring
   passages back until midnight.
-- **Visible guest, on trial.** kritzel opens the meeting in a small window, and you
-  let a guest in whose name says that notes are being taken. The guest neither hears
-  nor records. It has been in one Zoom meeting so far and in none in Teams or Google
-  Meet ([how to try it](docs/guest-trial.md)).
+- **kritzel-Bot, on trial.** One click brings it into the Teams call you have open, in
+  the app or in a browser. Its name says that notes are being taken, and its picture is
+  kritzel's logo. Somebody has to let it in from the lobby. While it is in, it notes who
+  is speaking and when, so that the transcript shows names. It records no sound and no
+  words. In Zoom and Google Meet you join with it yourself, and it tells no speakers
+  apart there. So far it has been in private Teams calls and one Zoom meeting, in no
+  company's and in none on Meet, and telling speakers apart has not been tried in a real
+  call ([what was tried](docs/bot-trial.md)).
 
 The summary by type and the removal of private talk need the service that writes
 your summaries.

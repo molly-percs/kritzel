@@ -27,12 +27,12 @@ internal sealed partial class SettingsForm
             // Switched on before the service went, it can still be switched off.
             toggle.IsEnabled = can || toggle.IsChecked == true;
             detail.Text = !can
-                ? T("Needs a language model, choose a service for the summary first", "Braucht ein Sprachmodell, wähle zuerst einen Dienst für die Zusammenfassung")
+                ? T("Requires an active summary service", "Erfordert zuerst einen Dienst für die Zusammenfassung")
                 : StaysHere(asOn)
-                    ? T("Removes small talk, private matters and gossip as far as they are found, checked on this computer",
-                        "Entfernt Smalltalk, Privates und Klatsch, soweit erkannt, geprüft auf diesem Rechner")
-                    : T("Removes small talk, private matters and gossip as far as the service finds them. For that it reads everything",
-                        "Entfernt Smalltalk, Privates und Klatsch, soweit der Dienst sie erkennt. Dafür liest er alles mit");
+                    ? T("Filters detected private content locally on this PC",
+                        "Entfernt erkannte private Inhalte lokal auf diesem PC")
+                    : T("Sends the full transcript to the service to filter private content",
+                        "Sendet das volle Transkript zum Filtern privater Inhalte an den Dienst");
         });
         return row;
     }

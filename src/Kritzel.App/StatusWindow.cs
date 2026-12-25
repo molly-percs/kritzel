@@ -61,7 +61,10 @@ internal sealed class StatusWindow : Window
     private readonly TextBlock problemLine = Ui.Status("", Ui.Caution);
     private readonly System.Windows.Controls.Button record;
     private readonly System.Windows.Controls.Button pause;
-    private readonly CheckBox autoRecord = Ui.Switch(T("Automatic meeting recording", "Automatische Meeting-Aufnahme"));
+    private readonly CheckBox autoRecord = Ui.Switch("");
+    private readonly TextBlock autoRecordTitle = Ui.Title("");
+    private readonly StackPanel places = new() { Margin = new Thickness(4) };
+    private string spoken = "";
     private readonly Grid livePanel = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
     private readonly TextBlock liveReveal = new() { FontSize = 12, Visibility = Visibility.Collapsed, Margin = new Thickness(4, 10, 0, 0) };
     private readonly Run liveRevealText = new();
@@ -89,13 +92,14 @@ internal sealed class StatusWindow : Window
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KRITZEL_TEST_DATA")))
             Title = "kritzel - Live transcript test";
 #endif
-        Width = 380;
+        // With the room its shadow takes on both sides.
+        Width = 414;
         SizeToContent = SizeToContent.Height;
-        MinWidth = 340;
+        MinWidth = 374;
         ResizeMode = ResizeMode.CanMinimize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Icon = App.WindowIcon;
-        Glass.Apply(this);
+        WindowFrame.ApplyRound(this);
         AllowDrop = true;
 
         record = Ui.Button(T("Start recording", "Aufnahme starten"), () => _ = ToggleRecordingAsync(), accent: true);
@@ -104,12 +108,11 @@ internal sealed class StatusWindow : Window
         liveText.Document = new FlowDocument { PagePadding = new Thickness(6), FontFamily = SystemFonts.MessageFontFamily, FontSize = 13 };
         Ui.KeepOnScreen(this);
 
-        var stack = new StackPanel { Margin = new Thickness(20, 18, 20, 20) };
+        var stack = new StackPanel { Margin = new Thickness(20, 8, 20, 20) };
         stack.Children.Add(Hero());
 
         var switches = Ui.Box(
-            Ui.Row(autoRecord, Ui.Title(T("Automatic meeting recording", "Automatische Meeting-Aufnahme")),
-                Ui.Detail(T("kritzel records every call by itself from start to end", "kritzel nimmt jeden Call von selbst von Anfang bis Ende auf"))));
+            Ui.Row(autoRecord, autoRecordTitle));
         switches.Margin = new Thickness(0, 14, 0, 0);
         stack.Children.Add(switches);
         liveReveal.Inlines.Add(new Hyperlink(liveRevealText));
@@ -119,16 +122,6 @@ internal sealed class StatusWindow : Window
         livePanel.Children.Add(liveText);
         stack.Children.Add(livePanel);
 
-        // Importing a file lives in the Recordings window only, next to the
-        // recordings it adds to, where its button can say what it does.
-        var places = new StackPanel { Margin = new Thickness(4) };
-        foreach (var (glyph, text, action) in new (string, string, Action)[]
-        {
-            ("", T("Recordings folder", "Aufnahmeordner"), () => KritzelRuntime.Open(runtime.Settings.RecordingsDirectory)),
-            ("", T("Recordings…", "Aufnahmen…"), App.ShowRecordings),
-            ("", T("Settings…", "Einstellungen…"), () => App.ShowSettings(0)),
-        })
-            places.Children.Add(Place(glyph, text, action));
         var list = Ui.Box(places);
         list.Margin = new Thickness(0, 14, 0, 0);
         stack.Children.Add(list);
@@ -205,7 +198,7 @@ internal sealed class StatusWindow : Window
         decision.TextTrimming = TextTrimming.CharacterEllipsis;
         decision.TextWrapping = TextWrapping.NoWrap;
         decision.Margin = new Thickness(0, 2, 0, 0);
-        words.Children.Add(decision);
+        words.Children.Add(Ui.GoneWhenEmpty(decision));
         var top = new DockPanel();
         top.Children.Add(mark);
         top.Children.Add(words);
@@ -298,7 +291,7 @@ internal sealed class StatusWindow : Window
         }
         catch (Exception exception)
         {
-            Ui.ShowError(IsVisible ? this : null, T("Recording error", "Fehler bei der Aufnahme"), exception.Message);
+            Ui.ShowError(IsVisible ? this : null, T("Recording error", "Aufnahmefehler"), exception.Message);
         }
         finally
         {
@@ -315,8 +308,30 @@ internal sealed class StatusWindow : Window
         finally { Refresh(); }
     }
 
+    /// <summary>The words that stay, in the language of the moment. The others are written again with every refresh.</summary>
+    private void Say()
+    {
+        if (spoken == Code) return;
+        spoken = Code;
+        autoRecordTitle.Text = T("Automatic call recording", "Automatische Call-Aufnahme");
+        System.Windows.Automation.AutomationProperties.SetName(autoRecord, autoRecordTitle.Text);
+        ShowLive(livePanel.Visibility == Visibility.Visible);
+        // Importing a file lives in the Recordings window only, next to the
+        // recordings it adds to, where its button can say what it does.
+        places.Children.Clear();
+        foreach (var (glyph, text, action) in new (string, string, Action)[]
+        {
+            ("", T("Recordings folder", "Aufnahmeordner"), () => KritzelRuntime.Open(runtime.Settings.RecordingsDirectory)),
+            ("", T("Recordings…", "Aufnahmen…"), App.ShowRecordings),
+            ("\uE82D", $"{DictionaryWindow.Label}…", () => DictionaryWindow.Open(runtime)),
+            ("", T("Settings…", "Einstellungen…"), () => App.ShowSettings(0)),
+        })
+            places.Children.Add(Place(glyph, text, action));
+    }
+
     private void Refresh()
     {
+        Say();
         var current = runtime.State;
         var settings = runtime.Settings;
         var elapsed = current.StartedAt is { } started ? DateTimeOffset.Now - started : TimeSpan.Zero;
@@ -334,10 +349,12 @@ internal sealed class StatusWindow : Window
         pause.IsEnabled = !operationPending;
         autoRecord.IsChecked = settings.AutoRecord.Enabled;
         decision.Text = current.IsRecording
-            ? $"{display.Elapsed}, " + (current.Trigger == SessionTrigger.Manual
-                ? T("by hand with microphone and call audio", "von Hand mit Mikrofon und Call-Ton")
-                : T($"microphone in use by {current.ProcessFamily}", $"Mikrofon bei {current.ProcessFamily}"))
-            : settings.AutoRecord.Enabled ? runtime.AutoRecord.LastDecision : T("Automatic recording off", "Automatische Aufnahme aus");
+            ? $"{display.Elapsed} · " + (current.Trigger == SessionTrigger.Manual
+                ? T("Started manually", "Manuell gestartet")
+                : T($"Call in {current.ProcessFamily}", $"Call in {current.ProcessFamily}"))
+            : settings.AutoRecord.Enabled && !runtime.AutoRecord.OnlyWaiting ? runtime.AutoRecord.LastDecision : "";
+        // "Ready" says it, and the switch below says whether calls are recorded:
+        // the line is there only when it adds something.
         if (!wasRecording && current.IsRecording)
         {
             ClearLive();
@@ -444,12 +461,12 @@ internal sealed class StatusWindow : Window
     private static string ProcessingText(ProcessingStatus status) =>
         status.Stage switch
         {
-            "queued" => T("Waiting to be processed", "Wartet auf Verarbeitung"),
+            "queued" => T("Waiting in queue", "In Warteschlange"),
             "transcribing" or "private" or "speakers" or "summary" when status.Progress is { } progress =>
                 status.Message + " " + Percent(progress.Fraction),
-            "complete" => T("Ready to read in Recordings", "Fertig zum Lesen unter Aufnahmen"),
-            "failed" => T("Processing failed: ", "Verarbeitung fehlgeschlagen: ") + status.Message,
-            "deferred" => T("Waiting: ", "Wartet: ") + status.Message,
+            "complete" => T("Ready in Recordings", "Fertig unter Aufnahmen"),
+            "failed" => T("Failed: ", "Fehlgeschlagen: ") + status.Message,
+            "deferred" => T("Paused: ", "Pausiert: ") + status.Message,
             _ => status.Message,
         };
 
@@ -503,7 +520,7 @@ internal sealed class StatusWindow : Window
     private void ShowLive(bool visible)
     {
         livePanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        liveRevealText.Text = visible ? T("Hide the text so far", "Bisherigen Text ausblenden") : T("Show the text so far", "Bisherigen Text einblenden");
+        liveRevealText.Text = visible ? T("Hide live transcript", "Live-Transkript ausblenden") : T("Show live transcript", "Live-Transkript einblenden");
         if (visible) liveText.ScrollToEnd();
     }
 

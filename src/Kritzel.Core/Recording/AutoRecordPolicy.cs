@@ -106,7 +106,10 @@ public sealed class AutoRecordPolicy(AutoRecordOptions initial)
     public AutoRecordPhase Phase { get; private set; } = AutoRecordPhase.Watching;
 
     /// <summary>What the policy is thinking, for the window: "why didn't it record?"</summary>
-    public string LastDecision { get; private set; } = T("Waiting for a call", "Warten auf einen Call");
+    public string LastDecision { get; private set; } = T("Ready for calls", "Bereit für Calls");
+
+    /// <summary>Nothing is going on, so there is nothing to add to "Ready".</summary>
+    public bool OnlyWaiting => LastDecision == T("Ready for calls", "Bereit für Calls");
 
     public bool Enabled => options.Enabled;
 
@@ -220,27 +223,25 @@ public sealed class AutoRecordPolicy(AutoRecordOptions initial)
         switch (Phase)
         {
             case AutoRecordPhase.AwaitingAnswer when !callOver:
-                LastDecision = T("Prompt open, waiting for your answer",
-                    "Rückfrage offen, Antwort ausstehend");
+                LastDecision = T("Awaiting confirmation", "Bestätigung ausstehend");
                 return AutoRecordDecision.None;
             case AutoRecordPhase.AwaitingAnswer:
                 // The call ended with the question still open, and takes it along.
                 Phase = AutoRecordPhase.Watching;
                 microphoneHeldSince = null;
-                LastDecision = T("Waiting for a call", "Warten auf einen Call");
+                LastDecision = T("Ready for calls", "Bereit für Calls");
                 return AutoRecordDecision.Withdraw;
             case AutoRecordPhase.StandingDown when !callOver:
                 LastDecision = standingDownAfterDecline
-                    ? T("Call declined without recording", "Call ohne Aufnahme abgelehnt")
+                    ? T("Recording declined for this call", "Aufnahme für diesen Call abgelehnt")
                     : standingDownAfterManualStop
-                    ? T("Paused after a manual stop until the call ends", "Pause nach manuellem Stopp bis zum Call-Ende")
-                    : T("Safety limit reached, waiting for the microphone to be released",
-                        "Sicherheitsgrenze erreicht, Warten auf Freigabe des Mikrofons");
+                    ? T("Stopped manually until call ends", "Manuell gestoppt bis Call-Ende")
+                    : T("Time limit reached until call ends", "Zeitlimit erreicht bis Call-Ende");
                 return AutoRecordDecision.None;
             case AutoRecordPhase.BackingOff when backingOffUntil is { } until && observation.At < until:
                 var seconds = (int)Math.Ceiling((until - observation.At).TotalSeconds);
-                LastDecision = T($"Recording start failed, retry in {seconds} s",
-                                 $"Aufnahmestart fehlgeschlagen, neuer Versuch in {seconds} s");
+                LastDecision = T($"Start failed (retry in {seconds} s)",
+                                 $"Start fehlgeschlagen (neuer Versuch in {seconds} s)");
                 return AutoRecordDecision.None;
             case AutoRecordPhase.StandingDown or AutoRecordPhase.BackingOff or AutoRecordPhase.Recording:
                 Phase = AutoRecordPhase.Watching;
@@ -256,7 +257,7 @@ public sealed class AutoRecordPolicy(AutoRecordOptions initial)
         if (!owned)
         {
             microphoneHeldSince = null;
-            LastDecision = T("Waiting for a call", "Warten auf einen Call");
+            LastDecision = T("Ready for calls", "Bereit für Calls");
             return AutoRecordDecision.None;
         }
 
@@ -269,8 +270,8 @@ public sealed class AutoRecordPolicy(AutoRecordOptions initial)
             return AutoRecordDecision.Ask;
         }
         var remaining = (int)Math.Ceiling((options.StartDelay - held).TotalSeconds);
-        LastDecision = T($"Microphone in use by {observation.MicrophoneOwner}, start in {remaining} s",
-                         $"Mikrofon bei {observation.MicrophoneOwner}, Start in {remaining} s");
+        LastDecision = T($"{observation.MicrophoneOwner} active (start in {remaining} s)",
+                         $"{observation.MicrophoneOwner} aktiv (Start in {remaining} s)");
         return AutoRecordDecision.None;
     }
 
@@ -279,8 +280,7 @@ public sealed class AutoRecordPolicy(AutoRecordOptions initial)
         if (observation.At - started >= options.MaximumDuration) return AutoRecordDecision.Stop("max-duration");
         if (manualRecording)
         {
-            LastDecision = T("Manual recording, runs until you stop it",
-                             "Manuelle Aufnahme, läuft bis zum Stopp");
+            LastDecision = T("Manual recording active", "Manuelle Aufnahme aktiv");
             return AutoRecordDecision.None;
         }
 
@@ -295,15 +295,14 @@ public sealed class AutoRecordPolicy(AutoRecordOptions initial)
         if (bothTracksSilentSince is { } silent && observation.At - silent >= options.SilenceStop)
             return AutoRecordDecision.Stop("silence");
 
-        var app = recordingCallApp ?? observation.MicrophoneOwner ?? T("The call app", "Die Call-App");
+        var app = recordingCallApp ?? observation.MicrophoneOwner ?? T("Call app", "Call-App");
         if (microphoneReleasedSince is { } since)
         {
             var remaining = (int)Math.Ceiling((options.StopDelay - (observation.At - since)).TotalSeconds);
-            LastDecision = T($"{app} released the microphone, stop in {remaining} s",
-                             $"{app} hat das Mikrofon freigegeben, Stopp in {remaining} s");
+            LastDecision = T($"{app} ended (stop in {remaining} s)",
+                             $"{app} beendet (Stopp in {remaining} s)");
         }
-        else LastDecision = T($"{app} holds the microphone, the call is still running",
-                              $"{app} hält das Mikrofon, der Call läuft noch");
+        else LastDecision = T($"{app} call active", $"{app}-Call aktiv");
         return AutoRecordDecision.None;
     }
 

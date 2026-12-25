@@ -6,9 +6,9 @@ namespace Kritzel.Core.Tests;
 
 public sealed class GuestNoticeTests
 {
-    private const string Stays = "I'm letting kritzel take notes. The text stays on my computer. Is that okay for everyone?";
-    private const string Service = "I'm letting kritzel take notes, an AI service helps with it. Is that okay for everyone?";
-    private const string Neither = "I'm letting kritzel take notes. Is that okay for everyone?";
+    private const string Stays = "I'm taking notes locally with kritzel on my PC. Is that okay for everyone?";
+    private const string Service = "I'm taking notes with kritzel using an AI service. Is that okay for everyone?";
+    private const string Neither = "I'm taking notes with kritzel. Is that okay for everyone?";
 
     private static string Sentence(Action<AppSettings> change)
     {
@@ -33,7 +33,7 @@ public sealed class GuestNoticeTests
     [Fact]
     public void Every_way_to_a_service_is_said()
     {
-        foreach (var engine in new[] { "auto", "assemblyai", "openai", "elevenlabs", "something new" })
+        foreach (var engine in new[] { "auto", "assemblyai", "openai", "elevenlabs", "own-server", "something new" })
             Assert.Equal(Service, Sentence(settings => settings.Transcription.Engine = engine));
         foreach (var backend in new[] { "auto", "claude-cli", "anthropic-api", "codex-cli", "openai-api" })
         {
@@ -57,17 +57,23 @@ public sealed class GuestNoticeTests
         Assert.Equal(Neither, Sentence(settings => settings.RecordingsDirectory = @"\\server\share\kritzel"));
     }
 
+    [Theory]
+    [InlineData("kritzel-Bot - Notizen für Jörg O'Neil", "kritzel-Bot - Notizen für Jörg O'Neil")]
+    [InlineData("Notes (for Deniz & Co)", "Notes for Deniz Co")]
+    [InlineData("(!)", "kritzel")]
+    public void Teams_gets_a_name_it_accepts(string name, string expected) => Assert.Equal(expected, GuestNotice.ForTeams(name));
+
     [Fact]
     public void The_names_say_for_whom_and_do_without_a_name_nobody_gave()
     {
-        Assert.Equal("kritzel (notes for Deniz)", GuestNotice.GuestName(null, " Deniz "));
-        Assert.Equal("kritzel (notes)", GuestNotice.GuestName(" ", null));
+        Assert.Equal("kritzel-Bot - notes for Deniz", GuestNotice.GuestName(null, " Deniz "));
+        Assert.Equal("kritzel-Bot - notes", GuestNotice.GuestName(" ", null));
         Assert.Equal("Notes", GuestNotice.GuestName(" Notes ", "Deniz"));
         Assert.Equal("Deniz (kritzel is taking notes)", GuestNotice.OwnName("Deniz"));
         Assert.Equal("(kritzel is taking notes)", GuestNotice.OwnName(null));
         using var german = Localized.Use(InterfaceLanguage.German);
-        Assert.Equal("kritzel (Notizen für Deniz)", GuestNotice.GuestName(null, "Deniz"));
+        Assert.Equal("kritzel-Bot - Notizen für Deniz", GuestNotice.GuestName(null, "Deniz"));
         Assert.Equal("Deniz (kritzel schreibt mit)", GuestNotice.OwnName("Deniz"));
-        Assert.StartsWith("Ich lasse kritzel mitschreiben. Der Text bleibt auf meinem Rechner.", Sentence(_ => { }), StringComparison.Ordinal);
+        Assert.StartsWith("Ich lasse kritzel lokal auf meinem PC mitschreiben.", Sentence(_ => { }), StringComparison.Ordinal);
     }
 }

@@ -75,24 +75,28 @@ internal sealed partial class SideDock : Window
     public const double MaxOpenWidth = 220;
     private const double TallestBar = 300;
     /// <summary>
-    /// The window, always: room for the largest open bar on any edge. It is
-    /// never resized, so no frame can show the glass of one size in the window
-    /// of another. What a larger see-through window costs is a megabyte of
-    /// picture, of which only the part that changed is drawn again. The window
-    /// stands flush on the screen's edge and the glass floats
-    /// <see cref="DockGeometry.Gap"/> inside it, so the window is that much
-    /// larger across the edge and, for a glass kept the gap off an end of the
-    /// edge, along it.
+    /// The window, always: room for the largest open bar on any edge, plus a
+    /// gap-sized margin on every side so an overlay close badge can protrude
+    /// cleanly past the top-left corner without clipping.
     /// </summary>
-    internal static readonly Size Room = new(MaxOpenWidth + DockGeometry.Gap, TallestBar + DockGeometry.Gap);
+    internal static readonly Size Room = new(MaxOpenWidth + 2 * DockGeometry.Gap, TallestBar + 2 * DockGeometry.Gap);
     /// <summary>
     /// The corners of every button on the bar: a pill end looked odd on buttons
     /// 24 to 30 pixels tall, a square one would clash with the rounded glass.
     /// </summary>
-    public const double DockButtonRadius = 6;
-    /// <summary>The quiet strip's corners folded, and open around its buttons: their radius plus the 6 px margin.</summary>
-    private const double QuietFoldedRadius = 3;
-    private const double QuietOpenRadius = DockButtonRadius + 6;
+    public const double DockButtonRadius = 8;
+    /// <summary>The glass between the open panel's edge and its buttons, which the panel's own corners are reckoned from.</summary>
+    public const double PanelMargin = 10;
+    /// <summary>The glass around the quiet strip's two buttons.</summary>
+    public const double QuietMargin = 6;
+    /// <summary>The close button in a panel's corner is a circle, like the badge on the finished card.</summary>
+    public const double CloseSize = 22;
+    /// <summary>The small floating circular dismiss badge protruding at the top-left corner of the finished-transcript card.</summary>
+    public const double OverlayCloseSize = 18;
+    public const double OverlayCloseOverhang = 5;
+    /// <summary>The quiet strip is a full capsule when folded and smoothly rounded when open around its buttons.</summary>
+    private const double QuietFoldedRadius = DockGeometry.IdleThickness / 2;
+    internal const double QuietOpenRadius = DockButtonRadius + QuietMargin;
     /// <summary>The round buttons of the pill: as wide as the folded strip less three pixels of glass on either side.</summary>
     public const double PillButton = DockGeometry.StripThickness - 6;
     /// <summary>
@@ -140,8 +144,12 @@ internal sealed partial class SideDock : Window
     private readonly Border countdown = new() { Height = 2, CornerRadius = new CornerRadius(1), Margin = new Thickness(12, -2, 12, 8), Visibility = Visibility.Collapsed };
     private readonly ScaleTransform countdownScale = new(1, 1);
     private readonly Button close;
+    private readonly Button overlayClose;
     private readonly TranslateTransform collapsedShift = new();
     private readonly TranslateTransform expandedShift = new();
+    private readonly ScaleTransform expandedScale = new(1, 1);
+    private readonly TranslateTransform overlayCloseShift = new();
+    private bool overlayDismissable;
     private readonly DispatcherTimer idleClock = new(DispatcherPriority.Render) { Interval = ActiveTick };
     private readonly Stopwatch watch = Stopwatch.StartNew();
     private readonly DockMotion motion = new();
@@ -189,12 +197,14 @@ internal sealed partial class SideDock : Window
         // the brand's dark set of controls, whatever the rest of kritzel wears.
         ThemeMode = ThemeMode.Dark;
         BrandTheme.Apply(Resources, dark: true, glass: true);
+        // Its fields stand in line with its buttons, which are smaller than a window's.
+        Resources["ControlCornerRadius"] = new CornerRadius(DockButtonRadius);
 
         close = new Button
         {
             Content = new TextBlock { Text = "",FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 8 },
-            Width = 22,
-            Height = 22,
+            Width = CloseSize,
+            Height = CloseSize,
             Padding = new Thickness(0),
             Margin = new Thickness(0, 5, 5, 0),
             MinWidth = 0,
@@ -206,12 +216,38 @@ internal sealed partial class SideDock : Window
             Cursor = Cursors.Hand,
         };
         close.SetResourceReference(StyleProperty, "Brand.Button");
-        Rounding.SetRadius(close, new CornerRadius(DockButtonRadius));
+        Rounding.SetRadius(close, new CornerRadius(CloseSize / 2));
         close.BorderThickness = new Thickness(0);
         close.Background = Brushes.Transparent;
         close.SetResourceReference(ForegroundProperty, Brand.Text);
-        AutomationProperties(close, T("Close", "Schließen"));
         close.Click += (_, _) => Dismissed?.Invoke(this, EventArgs.Empty);
+
+        overlayClose = new Button
+        {
+            Content = new TextBlock { Text = "\uE8BB", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 7.5 },
+            Width = OverlayCloseSize,
+            Height = OverlayCloseSize,
+            Padding = new Thickness(0),
+            MinWidth = 0,
+            MinHeight = 0,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Focusable = false,
+            Visibility = Visibility.Collapsed,
+            Cursor = Cursors.Hand,
+            RenderTransform = overlayCloseShift,
+        };
+        overlayClose.SetResourceReference(StyleProperty, "Brand.Button");
+        Rounding.SetRadius(overlayClose, new CornerRadius(OverlayCloseSize / 2));
+        // No face of its own: the surface draws the badge from the card's glass
+        // and edge, and the button adds only the light under the pointer.
+        overlayClose.BorderThickness = new Thickness(0);
+        overlayClose.Background = Brushes.Transparent;
+        overlayClose.SetResourceReference(ForegroundProperty, Brand.Text);
+        Say();
+        overlayClose.Click += (_, _) => Dismissed?.Invoke(this, EventArgs.Empty);
+        overlayClose.MouseEnter += (_, _) => Wake();
+        overlayClose.MouseLeave += (_, _) => Wake();
 
         var countdownFill = new Border { CornerRadius = new CornerRadius(1), RenderTransformOrigin = new Point(0, 0.5), RenderTransform = countdownScale };
         countdownFill.SetResourceReference(Border.BackgroundProperty, Brand.Accent);
@@ -226,7 +262,7 @@ internal sealed partial class SideDock : Window
         Grid.SetRow(countdown, 1);
         expandedHost.Children.Add(countdown);
         expandedHost.Children.Add(close);
-        expandedHost.RenderTransform = expandedShift;
+        expandedHost.RenderTransform = new TransformGroup { Children = { expandedScale, expandedShift } };
         collapsedHost.RenderTransform = collapsedShift;
         stage.Children.Add(expandedHost);
         layer.Children.Add(collapsedHost);
@@ -255,6 +291,7 @@ internal sealed partial class SideDock : Window
         root.Height = Room.Height;
         root.Children.Add(surface);
         root.Children.Add(layer);
+        root.Children.Add(overlayClose);
         Content = root;
         UpdateFolded();
         Apply();
@@ -434,6 +471,25 @@ internal sealed partial class SideDock : Window
         set => close.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>Whether the open bar shows a small protruding circular close badge at its top-left corner.</summary>
+    public bool OverlayDismissable
+    {
+        get => overlayDismissable;
+        set
+        {
+            if (value == overlayDismissable) return;
+            overlayDismissable = value;
+            overlayClose.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            Apply();
+        }
+    }
+
+    /// <summary>The protruding overlay close badge, for layout checks in tests.</summary>
+    internal Button OverlayCloseButton => overlayClose;
+
+    /// <summary>Where the protruding overlay close badge stands inside the window.</summary>
+    internal Rect OverlayCloseRect => new(lastBar.Left - OverlayCloseOverhang, lastBar.Top - OverlayCloseOverhang, OverlayCloseSize, OverlayCloseSize);
+
     /// <summary>
     /// Keeps the bar out of screen sharing, recordings of the screen and
     /// screenshots — Windows leaves it out of every capture and the person at
@@ -579,6 +635,14 @@ internal sealed partial class SideDock : Window
     {
         UpdateLayout();
         motion.Settle(Pose);
+        Apply();
+        UpdateLayout();
+    }
+
+    /// <summary>One frame of the motion, a chosen time long: for tests that look at every frame of it.</summary>
+    internal void Advance(double seconds)
+    {
+        motion.Step(Pose, seconds, reduced: false);
         Apply();
         UpdateLayout();
     }
@@ -765,6 +829,7 @@ internal sealed partial class SideDock : Window
 
     private double lastRadius = DockSurface.Radius;
     private Color? lastOutline;
+    private double lastBadgeShown;
 
     /// <summary>Draws the bar where the springs have it, and stands the window where that puts the glass on the screen.</summary>
     private void Apply()
@@ -788,12 +853,14 @@ internal sealed partial class SideDock : Window
         // radius plus the margin around them.
         if (quiet && !pill)
             radius = QuietFoldedRadius + (QuietOpenRadius - QuietFoldedRadius) * Math.Clamp(motion.Reveal, 0, 1);
-        if (bar != lastBar || radius != lastRadius || outline != lastOutline)
+        var badgeShown = overlayDismissable ? Math.Clamp((motion.Reveal - 0.5) * 2, 0, 1) * Math.Clamp(motion.ContentFade, 0, 1) : 0;
+        if (bar != lastBar || radius != lastRadius || outline != lastOutline || badgeShown != lastBadgeShown)
         {
+            lastBadgeShown = badgeShown;
             lastBar = bar;
             lastRadius = radius;
             lastOutline = outline;
-            surface.Update(bar, radius, outline, 1 - pillness);
+            surface.Update(bar, radius, outline, 1 - pillness, badgeShown > 0 ? OverlayCloseRect : Rect.Empty, badgeShown);
             clip.Rect = bar.Width > 0 && bar.Height > 0 ? bar : Rect.Empty;
             clip.RadiusX = clip.RadiusY = radius;
         }
@@ -821,6 +888,26 @@ internal sealed partial class SideDock : Window
         expandedShift.Y = edge == DockEdge.Bottom
             ? bar.Bottom - words.Height
             : Math.Round(bar.Top + (bar.Height - words.Height) / 2);
+        // The quiet strip's buttons nearly fill its glass, so they grow and
+        // shrink with it: standing still, they were sliced off by the folding
+        // glass while they could still be seen.
+        var fit = quiet && words.Width > 0 && words.Height > 0 ? Math.Min(1, Math.Min(bar.Width / words.Width, bar.Height / words.Height)) : 1;
+        expandedScale.ScaleX = expandedScale.ScaleY = fit;
+        if (fit < 1)
+        {
+            expandedShift.X = bar.Left + (bar.Width - words.Width * fit) / 2;
+            expandedShift.Y = bar.Top + (bar.Height - words.Height * fit) / 2;
+        }
+        if (quiet && !signStays)
+        {
+            // Both come from and go to the middle of the glass, so the grip
+            // takes over where the buttons went.
+            var (offX, offY) = ((bar.Width - folded.Width) / 2, (bar.Height - folded.Height) / 2);
+            if (edge == DockEdge.Bottom) collapsedShift.Y -= offY;
+            else collapsedShift.X += edge == DockEdge.Left ? offX : -offX;
+        }
+        overlayCloseShift.X = bar.Left - OverlayCloseOverhang;
+        overlayCloseShift.Y = bar.Top - OverlayCloseOverhang;
         // Last, with the glass where it now is in the window.
         PlaceWindow();
         // Words come in over the second half of the opening and leave over the
@@ -828,10 +915,14 @@ internal sealed partial class SideDock : Window
         // a half-grown panel; a sign that stays simply stays.
         var open = Math.Clamp(motion.Reveal, 0, 1);
         var fade = Math.Clamp(motion.ContentFade, 0, 1);
-        collapsedHost.Opacity = (signStays ? 1 : Math.Clamp(1 - open * 2, 0, 1)) * fade;
-        expandedHost.Opacity = Math.Clamp((open - 0.5) * 2, 0, 1) * fade;
+        collapsedHost.Opacity = (signStays ? 1 : Math.Clamp(1 - open * (quiet ? 3 : 2), 0, 1)) * fade;
+        // On the quiet strip the buttons shrink with the glass and so may be
+        // seen for longer: the glass is never empty between them and the grip.
+        expandedHost.Opacity = (quiet ? Math.Clamp((open - 0.3) / 0.55, 0, 1) : Math.Clamp((open - 0.5) * 2, 0, 1)) * fade;
+        overlayClose.Opacity = expandedHost.Opacity;
         collapsedHost.IsHitTestVisible = signStays || open < 0.5;
         expandedHost.IsHitTestVisible = open >= 0.5;
+        overlayClose.IsHitTestVisible = overlayDismissable && open >= 0.5;
         // The quiet strip's glass is fainter folded and full once open, along
         // the same reveal as the words, so it never jumps.
         surface.Opacity = quiet ? QuietGlass + (1 - QuietGlass) * open : 1;
@@ -917,6 +1008,14 @@ internal sealed partial class SideDock : Window
             case ContentPresenter presenter: presenter.Content = null; break;
             case ContentControl control: control.Content = null; break;
         }
+    }
+
+    /// <summary>The words that belong to the bar itself, in the language of the moment.</summary>
+    internal void Say()
+    {
+        AutomationProperties(close, T("Close", "Schließen"));
+        AutomationProperties(overlayClose, T("Close", "Schließen"));
+        overlayClose.ToolTip = T("Close", "Schließen");
     }
 
     private static void AutomationProperties(DependencyObject element, string name) =>

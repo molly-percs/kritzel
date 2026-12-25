@@ -6,6 +6,9 @@ namespace Kritzel.Core.Captions;
 public sealed record CaptionNaming(TranscriptDocument Transcript, IReadOnlyDictionary<string, string> Names)
 {
     public bool Changed => Names.Count > 0;
+
+    /// <summary>Where the names come from, for speakers.json.</summary>
+    public string Source { get; init; } = CaptionSpeakerNames.Source;
 }
 
 /// <summary>
@@ -21,6 +24,8 @@ public sealed record CaptionNaming(TranscriptDocument Transcript, IReadOnlyDicti
 public static class CaptionSpeakerNames
 {
     public const string Source = "teams-captions";
+    /// <summary>The bot heard it in the call.</summary>
+    public const string BotSource = "teams-bot";
 
     public static bool IsCallSide(string? label) => SpeakerLabels.IsThem(label);
 
@@ -37,11 +42,32 @@ public static class CaptionSpeakerNames
         IReadOnlyDictionary<string, string> existingNames,
         string? ownName)
     {
-        var none = new CaptionNaming(transcript, new Dictionary<string, string>());
-        if (timeline.Lines.Count == 0) return none;
-        var input = transcript.Segments.Select(segment => new AlignmentSegment(segment.StartMs, segment.EndMs, segment.Text, segment.Speaker)).ToArray();
-        var result = SpeakerAlignment.Align(input, timeline, IsCallSide, ownName);
-        if (result.Named == 0) return none;
+        if (timeline.Lines.Count == 0) return new CaptionNaming(transcript, new Dictionary<string, string>());
+        return Label(transcript, SpeakerAlignment.Align(Input(transcript), timeline, IsCallSide, ownName), attendees, existingNames);
+    }
+
+    /// <summary>The same with the turns the bot heard in the call, which say who and when but not what.</summary>
+    public static CaptionNaming Apply(
+        TranscriptDocument transcript,
+        IReadOnlyList<SpeakingTurn> turns,
+        IReadOnlyList<Attendee> attendees,
+        IReadOnlyDictionary<string, string> existingNames,
+        string? ownName)
+    {
+        if (turns.Count == 0) return new CaptionNaming(transcript, new Dictionary<string, string>());
+        return Label(transcript, SpeakingAlignment.Align(Input(transcript), turns, IsCallSide, ownName), attendees, existingNames) with { Source = BotSource };
+    }
+
+    private static AlignmentSegment[] Input(TranscriptDocument transcript) =>
+        [.. transcript.Segments.Select(segment => new AlignmentSegment(segment.StartMs, segment.EndMs, segment.Text, segment.Speaker))];
+
+    private static CaptionNaming Label(
+        TranscriptDocument transcript,
+        AlignmentResult result,
+        IReadOnlyList<Attendee> attendees,
+        IReadOnlyDictionary<string, string> existingNames)
+    {
+        if (result.Named == 0) return new CaptionNaming(transcript, new Dictionary<string, string>());
 
         var taken = new HashSet<string>(transcript.Segments.Select(segment => segment.Speaker).OfType<string>(), StringComparer.Ordinal);
         taken.UnionWith(existingNames.Keys);

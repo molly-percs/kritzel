@@ -17,6 +17,8 @@ internal sealed class GuestRecording : IGuestRecording, IDisposable
     }
 
     public bool IsRecording => recorder.State.IsRecording;
+    public GuestSession? Session => recorder.State is { IsRecording: true, SessionDirectory: { } directory, StartedAt: { } started } state
+        ? new(directory, started, state.IsPaused) : null;
     public event EventHandler? Ended;
     public event EventHandler? Overruled;
 

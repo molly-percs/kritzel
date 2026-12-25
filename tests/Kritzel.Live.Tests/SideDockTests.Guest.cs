@@ -73,13 +73,13 @@ public sealed partial class SideDockTests
     [Fact]
     public void The_guests_button_comes_and_goes_with_its_switch_and_stop_stays_last() => WithGuest(bar =>
     {
-        Assert.Equal(["Pause", "Bring in the guest", "Stop"], bar.Names());
+        Assert.Equal(["Pause", "Add bot", "Stop"], bar.Names());
         bar.World.Settings.Dock.RememberButton = true;
         bar.Controller.SettingsChanged();
-        Until(() => bar.Names() is ["Pause", "Remember this", "Bring in the guest", "Stop"], bar.Dock);
+        Until(() => bar.Names() is ["Pause", "Bookmark moment", "Add bot", "Stop"], bar.Dock);
         bar.World.Settings.Guest.Enabled = false;
         bar.Controller.SettingsChanged();
-        Until(() => bar.Names() is ["Pause", "Remember this", "Stop"], bar.Dock);
+        Until(() => bar.Names() is ["Pause", "Bookmark moment", "Stop"], bar.Dock);
     });
 
     /// <summary>
@@ -92,30 +92,30 @@ public sealed partial class SideDockTests
         WithGuest(bar =>
         {
             using var pages = new LocalPages();
-            Click(bar.Button("Bring in the guest"));
+            Click(bar.Button("Add bot"));
             Assert.NotNull(bar.Window);
-            bar.Says("Paused until the guest is in");
+            bar.Says("Paused: bot joining");
             Assert.Equal(DockMode.GuestWait, bar.Controller.Shown.Mode);
             Assert.Equal(PauseReason.Guest, bar.Recorder.State.Pause);
-            Assert.Equal(["Record without the guest", "Show the guest", "Stop"], bar.Names());
+            Assert.Equal(["Record without bot", "Show bot", "Stop"], bar.Names());
 
             // The person opens the page, lets the guest in and says so.
-            bar.Window!.Invite("https://teams.microsoft.com/meet/1234567890123?p=made-up");
-            Assert.True(GuestStage.Until(() => pages.Script("document.title") == "\"teams call\"", 30));
+            bar.Window!.Invite("https://meet.google.com/abc-defg-hij");
+            Assert.True(GuestStage.Until(() => pages.Script("document.title") == "\"meet call\"", 30));
             Click(bar.Window.AnswerButton);
             Until(() => bar.Controller.Shown.Mode == DockMode.Recording, bar.Dock);
             Assert.False(bar.Recorder.State.IsPaused);
-            Until(() => bar.Names() is ["Pause", "Show the guest", "Stop"], bar.Dock);
+            Until(() => bar.Names() is ["Pause", "Show bot", "Stop"], bar.Dock);
 
             // Gone in the middle of the call: the bar opens by itself, without a pointer.
             bar.Dock.HeldOverride = false;
             Until(() => !bar.Controller.Shown.Expanded, bar.Dock);
             bar.Window.Close();
-            bar.Says("Paused, the guest is gone");
+            bar.Says("Paused: bot left the call");
             Assert.True(bar.Controller.Shown.Expanded);
-            Assert.Equal(["Record without the guest", "Bring in the guest", "Stop"], bar.Names());
+            Assert.Equal(["Record without bot", "Add bot", "Stop"], bar.Names());
 
-            Click(bar.Button("Record without the guest"));
+            Click(bar.Button("Record without bot"));
             Until(() => bar.Controller.Shown.Mode == DockMode.Recording, bar.Dock);
             Assert.False(bar.Recorder.State.IsPaused);
             // From here on the guest pauses nothing in this recording.
@@ -131,10 +131,10 @@ public sealed partial class SideDockTests
     public void Resuming_a_pause_by_hand_while_the_guest_is_missing_records_without_it() => WithGuest(bar =>
     {
         Click(bar.Button("Pause"));
-        Until(() => bar.Names() is ["Resume", "Bring in the guest", "Stop"], bar.Dock);
-        Click(bar.Button("Bring in the guest"));
+        Until(() => bar.Names() is ["Resume", "Add bot", "Stop"], bar.Dock);
+        Click(bar.Button("Add bot"));
         // Still the person's own pause, and the bar says no other.
-        Until(() => bar.Names() is ["Resume", "Show the guest", "Stop"], bar.Dock);
+        Until(() => bar.Names() is ["Resume", "Show bot", "Stop"], bar.Dock);
         Assert.Equal((DockMode.Paused, GuestHold.Waiting), (bar.Controller.Shown.Mode, bar.Guest.Hold));
         Click(bar.Button("Resume"));
         Until(() => bar.Controller.Shown.Mode == DockMode.Recording && bar.Guest.Hold == GuestHold.None, bar.Dock);
@@ -146,8 +146,8 @@ public sealed partial class SideDockTests
     [Fact]
     public void Stop_ends_a_recording_that_waits_for_the_guest_and_closes_its_window() => WithGuest(bar =>
     {
-        Click(bar.Button("Bring in the guest"));
-        bar.Says("Paused until the guest is in");
+        Click(bar.Button("Add bot"));
+        bar.Says("Paused: bot joining");
         Click(bar.Button("Stop"));
         Until(() => !bar.Recorder.State.IsRecording && !bar.Window!.IsVisible, bar.Dock);
         Until(() => bar.Controller.Shown.Mode == DockMode.Hidden, bar.Dock);

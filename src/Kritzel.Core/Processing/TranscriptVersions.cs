@@ -65,7 +65,7 @@ public static class TranscriptVersions
             if (!File.Exists(transcript)) return;
             try
             {
-                var document = JsonSerializer.Deserialize<TranscriptDocument>(await File.ReadAllTextAsync(transcript, cancellationToken).ConfigureAwait(false));
+                var document = JsonSerializer.Deserialize<TranscriptDocument>(await AtomicFiles.ReadTextAsync(transcript, cancellationToken).ConfigureAwait(false));
                 if (document is null) return;
                 var engine = document.Engine == "local" ? document.Model : document.Engine;
                 // A crash after archiving but before replacing the current file must not show it twice.

@@ -43,7 +43,7 @@ public sealed class MeetingTypeProcessingTests
         world.Answer = (_, _) => { during = ProcessingWorld.Read(meeting, "summary.md"); return "The new note"; };
         using (Localized.Use(InterfaceLanguage.English))
             Assert.Equal("complete", (await world.SettledAsync(meeting, () => world.Queue.SetMeetingType(meeting, MeetingTypes.Client))).Stage);
-        Assert.Contains(world.Statuses, status => status.Message == "Rewriting the summary…");
+        Assert.Contains(world.Statuses, status => status.Message == "Updating summary…");
         Assert.Contains(MeetingTypes.BuiltIn(MeetingTypes.Client), Assert.Single(world.Model.Asked).System);
         // Readable until the new one is there.
         Assert.Equal("The old note", during);

@@ -14,15 +14,56 @@
   -->
 
   <!--
-    The ring around a focused switch, drawn by WPF's focus visual only when
-    focus arrives by keyboard. As a trigger on IsKeyboardFocused it showed after
-    every click too, a heavy frame around a switch somebody had just flipped.
+    The rings around what the keyboard is on, one for each corner in use. WPF's
+    focus visual draws them only when focus arrives by keyboard. As triggers on
+    IsKeyboardFocused they showed after every click too, a heavy frame around
+    a choice somebody had just made.
   -->
   <Style x:Key="Brand.ToggleFocus">
     <Setter Property="Control.Template">
       <Setter.Value>
         <ControlTemplate>
-          <Border CornerRadius="13" Margin="-3" BorderThickness="1.5" SnapsToDevicePixels="True"
+          <Border CornerRadius="14" Margin="-3" BorderThickness="2" SnapsToDevicePixels="True"
+                  BorderBrush="{DynamicResource Brand.Focus}"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="Brand.Focus.7">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Border CornerRadius="7" Margin="0" BorderThickness="2" SnapsToDevicePixels="True"
+                  BorderBrush="{DynamicResource Brand.Focus}"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="Brand.Focus.10">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Border CornerRadius="13" Margin="-3" BorderThickness="2" SnapsToDevicePixels="True"
+                  BorderBrush="{DynamicResource Brand.Focus}"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="Brand.Focus.12">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Border CornerRadius="15" Margin="-3" BorderThickness="2" SnapsToDevicePixels="True"
+                  BorderBrush="{DynamicResource Brand.Focus}"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="Brand.Focus.List">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Border CornerRadius="10" Margin="2" BorderThickness="2" SnapsToDevicePixels="True"
                   BorderBrush="{DynamicResource Brand.Focus}"/>
         </ControlTemplate>
       </Setter.Value>
@@ -40,25 +81,18 @@
       <Setter.Value>
         <ControlTemplate TargetType="CheckBox">
           <Grid Width="40" Height="22" Background="Transparent">
-            <Border x:Name="Track" CornerRadius="11" BorderThickness="1.5"
-                    Background="Transparent" BorderBrush="{DynamicResource Brand.ToggleOff}"/>
-            <Ellipse x:Name="Knob" Width="12" Height="12" HorizontalAlignment="Left" Margin="5,0,0,0"
-                     Fill="{DynamicResource Brand.ToggleOff}"/>
+            <Border x:Name="Track" CornerRadius="11" Background="{DynamicResource Brand.ToggleTrack}"/>
+            <Ellipse x:Name="Knob" Width="16" Height="16" HorizontalAlignment="Left" Margin="3,0,0,0"
+                     Fill="{DynamicResource Brand.OnAccent}"/>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Knob" Property="Width" Value="14"/>
-              <Setter TargetName="Knob" Property="Height" Value="14"/>
-              <Setter TargetName="Knob" Property="Margin" Value="4,0,0,0"/>
+              <Setter TargetName="Track" Property="Background" Value="{DynamicResource Brand.ToggleOff}"/>
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="Track" Property="Background" Value="{DynamicResource Brand.Accent}"/>
-              <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource Brand.Accent}"/>
-              <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource Brand.OnAccent}"/>
-              <Setter TargetName="Knob" Property="Width" Value="14"/>
-              <Setter TargetName="Knob" Property="Height" Value="14"/>
               <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
-              <Setter TargetName="Knob" Property="Margin" Value="0,0,4,0"/>
+              <Setter TargetName="Knob" Property="Margin" Value="0,0,3,0"/>
             </Trigger>
             <MultiTrigger>
               <MultiTrigger.Conditions>
@@ -66,7 +100,6 @@
                 <Condition Property="IsMouseOver" Value="True"/>
               </MultiTrigger.Conditions>
               <Setter TargetName="Track" Property="Background" Value="{DynamicResource Brand.AccentHover}"/>
-              <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource Brand.AccentHover}"/>
             </MultiTrigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter Property="Opacity" Value="0.4"/>
@@ -77,13 +110,137 @@
     </Setter>
   </Style>
 
+  <!--
+    A window: one surface from edge to edge, with the title bar on it. See
+    WindowFrame for what Windows still does. The maximize button gets its
+    states by Tag, because its pointer belongs to Windows.
+  -->
+  <Style x:Key="Brand.CaptionButton" TargetType="Button">
+    <Setter Property="Width" Value="46"/>
+    <Setter Property="Height" Value="32"/>
+    <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+    <Setter Property="FontSize" Value="10"/>
+    <Setter Property="Foreground" Value="{DynamicResource Brand.Text}"/>
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="local:Rounding.Radius" Value="0"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Face" Background="Transparent" CornerRadius="{TemplateBinding local:Rounding.Radius}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Face" Property="Background" Value="{DynamicResource Brand.InsetHover}"/>
+            </Trigger>
+            <Trigger Property="Tag" Value="over">
+              <Setter TargetName="Face" Property="Background" Value="{DynamicResource Brand.InsetHover}"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Face" Property="Background" Value="{DynamicResource Brand.Inset}"/>
+            </Trigger>
+            <Trigger Property="Tag" Value="down">
+              <Setter TargetName="Face" Property="Background" Value="{DynamicResource Brand.Inset}"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <!-- Red under the pointer, as on every window. -->
+  <Style x:Key="Brand.CloseButton" TargetType="Button" BasedOn="{StaticResource Brand.CaptionButton}">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Face" Background="Transparent" CornerRadius="{TemplateBinding local:Rounding.Radius}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Face" Property="Background" Value="#C42B1C"/>
+              <Setter Property="Foreground" Value="White"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Face" Property="Opacity" Value="0.85"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <ControlTemplate x:Key="Brand.Window" TargetType="Window">
+    <Border Background="{TemplateBinding Background}">
+      <AdornerDecorator>
+        <DockPanel>
+          <DockPanel x:Name="TitleBar" DockPanel.Dock="Top" Height="32">
+            <Button x:Name="Close" DockPanel.Dock="Right" Style="{StaticResource Brand.CloseButton}" Content="&#xE8BB;"
+                    Command="{x:Static SystemCommands.CloseWindowCommand}"/>
+            <Button x:Name="Maximize" DockPanel.Dock="Right" Style="{StaticResource Brand.CaptionButton}" Content="&#xE922;"/>
+            <Button x:Name="Minimize" DockPanel.Dock="Right" Style="{StaticResource Brand.CaptionButton}" Content="&#xE921;"
+                    Command="{x:Static SystemCommands.MinimizeWindowCommand}"/>
+            <Image x:Name="Sign" Source="{TemplateBinding Icon}" Width="16" Height="16" Margin="16,0,0,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+            <TextBlock x:Name="Words" Text="{TemplateBinding Title}" FontSize="12" Margin="10,0,12,0" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Brand.Text}"/>
+          </DockPanel>
+          <ContentPresenter/>
+        </DockPanel>
+      </AdornerDecorator>
+    </Border>
+    <ControlTemplate.Triggers>
+      <Trigger Property="WindowState" Value="Maximized">
+        <Setter TargetName="Maximize" Property="Content" Value="&#xE923;"/>
+      </Trigger>
+      <Trigger Property="ResizeMode" Value="CanMinimize">
+        <Setter TargetName="Maximize" Property="Visibility" Value="Collapsed"/>
+      </Trigger>
+      <Trigger Property="ResizeMode" Value="NoResize">
+        <Setter TargetName="Maximize" Property="Visibility" Value="Collapsed"/>
+        <Setter TargetName="Minimize" Property="Visibility" Value="Collapsed"/>
+      </Trigger>
+      <Trigger Property="IsActive" Value="False">
+        <Setter TargetName="Words" Property="Foreground" Value="{DynamicResource Brand.TextTertiary}"/>
+      </Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate>
+
+  <!--
+    The small window that pops up: a card itself, with the corners of the cards
+    in it. Windows rounds its windows by 8 and no other number, so this one is
+    drawn by kritzel to its outer edge, shadow included; see WindowFrame.ApplyRound.
+  -->
+  <ControlTemplate x:Key="Brand.RoundWindow" TargetType="Window">
+    <local:GlassCard Margin="24,20,24,28" CornerRadius="22" Background="{TemplateBinding Background}" BorderThickness="1"
+                     BorderBrush="{DynamicResource Brand.Divider}" ShadowBrush="{DynamicResource Brand.WindowShadow}">
+      <AdornerDecorator>
+        <DockPanel>
+          <DockPanel x:Name="TitleBar" DockPanel.Dock="Top" Height="44" Background="Transparent">
+            <Button x:Name="Close" DockPanel.Dock="Right" Style="{StaticResource Brand.CloseButton}" Content="&#xE8BB;"
+                    Width="32" Height="28" Margin="2,2,10,0" local:Rounding.Radius="10" Command="{x:Static SystemCommands.CloseWindowCommand}"/>
+            <Button x:Name="Minimize" DockPanel.Dock="Right" Style="{StaticResource Brand.CaptionButton}" Content="&#xE921;"
+                    Width="32" Height="28" Margin="0,2,0,0" local:Rounding.Radius="10" Command="{x:Static SystemCommands.MinimizeWindowCommand}"/>
+            <Image Source="{TemplateBinding Icon}" Width="16" Height="16" Margin="22,2,0,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+            <TextBlock x:Name="Words" Text="{TemplateBinding Title}" FontSize="12" Margin="10,2,12,0" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Brand.Text}"/>
+          </DockPanel>
+          <ContentPresenter/>
+        </DockPanel>
+      </AdornerDecorator>
+    </local:GlassCard>
+    <ControlTemplate.Triggers>
+      <Trigger Property="IsActive" Value="False">
+        <Setter TargetName="Words" Property="Foreground" Value="{DynamicResource Brand.TextTertiary}"/>
+      </Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate>
+
   <!-- The glass sheet: a more solid layer on the see-through window, with a light edge and a soft shadow. -->
   <Style x:Key="Card" TargetType="local:GlassCard">
     <Setter Property="Background" Value="{DynamicResource Brand.Surface}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource Brand.SurfaceStroke}"/>
     <Setter Property="ShadowBrush" Value="{DynamicResource Brand.Shadow}"/>
     <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="16"/>
+    <!-- The controls' 10 plus the 12 they stand in from the card's edge. -->
+    <Setter Property="CornerRadius" Value="22"/>
   </Style>
 
   <!--
@@ -99,7 +256,7 @@
     <Setter Property="MinHeight" Value="32"/>
     <Setter Property="HorizontalContentAlignment" Value="Center"/>
     <Setter Property="VerticalContentAlignment" Value="Center"/>
-    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Brand.Focus.10}"/>
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="local:Press.Feedback" Value="True"/>
     <Setter Property="Template">
@@ -111,8 +268,6 @@
                                 VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                 RecognizesAccessKey="True"/>
             </Border>
-            <Border x:Name="Focus" CornerRadius="{TemplateBinding local:Rounding.Radius}" BorderThickness="1.5" Visibility="Collapsed"
-                    BorderBrush="{DynamicResource Brand.Focus}"/>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
@@ -121,12 +276,37 @@
             <Trigger Property="IsPressed" Value="True">
               <Setter TargetName="Face" Property="Background" Value="{DynamicResource Brand.AccentPressed}"/>
             </Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Focus" Property="Visibility" Value="Visible"/>
-            </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="Face" Property="Background" Value="{DynamicResource Brand.DisabledFill}"/>
               <Setter Property="Foreground" Value="{DynamicResource Brand.DisabledText}"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- One of a few words side by side. What marks the chosen one is a pill behind all of them that slides: Ui.Segments. -->
+  <Style x:Key="Brand.Segment" TargetType="RadioButton">
+    <Setter Property="Foreground" Value="{DynamicResource Brand.TextSecondary}"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="Padding" Value="12,4,12,5"/>
+    <Setter Property="MinHeight" Value="26"/>
+    <Setter Property="MinWidth" Value="0"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Brand.Focus.7}"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="RadioButton">
+          <Grid Background="Transparent">
+            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter Property="Foreground" Value="{DynamicResource Brand.Text}"/>
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter Property="Foreground" Value="{DynamicResource Brand.Text}"/>
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -145,7 +325,7 @@
     <Setter Property="MinHeight" Value="32"/>
     <Setter Property="HorizontalContentAlignment" Value="Center"/>
     <Setter Property="VerticalContentAlignment" Value="Center"/>
-    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Brand.Focus.10}"/>
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="local:Press.Feedback" Value="True"/>
     <Setter Property="Template">
@@ -159,8 +339,6 @@
                                 VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                 RecognizesAccessKey="True"/>
             </Border>
-            <Border x:Name="Focus" CornerRadius="{TemplateBinding local:Rounding.Radius}" BorderThickness="1.5" Visibility="Collapsed"
-                    BorderBrush="{DynamicResource Brand.Focus}"/>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
@@ -168,9 +346,6 @@
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
               <Setter TargetName="Face" Property="Background" Value="{DynamicResource Brand.ControlFillPressed}"/>
-            </Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Focus" Property="Visibility" Value="Visible"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="Words" Property="Opacity" Value="0.45"/>
@@ -188,6 +363,7 @@
     not a dialog. Still wider and taller than a fingertip needs for a mouse.
   -->
   <Style x:Key="Brand.SmallAccentButton" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Brand.Focus.12}"/>
     <Setter Property="FontSize" Value="12"/>
     <Setter Property="Padding" Value="8,3,8,4"/>
     <Setter Property="MinHeight" Value="24"/>
@@ -195,6 +371,7 @@
     <Setter Property="local:Rounding.Radius" Value="12"/>
   </Style>
   <Style x:Key="Brand.SmallButton" TargetType="Button" BasedOn="{StaticResource Brand.Button}">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Brand.Focus.12}"/>
     <Setter Property="FontSize" Value="12"/>
     <Setter Property="Padding" Value="8,3,8,4"/>
     <Setter Property="MinHeight" Value="24"/>
@@ -216,7 +393,7 @@
     <Setter Property="HorizontalAlignment" Value="Stretch"/>
     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     <Setter Property="VerticalContentAlignment" Value="Center"/>
-    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Brand.Focus.List}"/>
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="Template">
       <Setter.Value>
@@ -227,8 +404,6 @@
               <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                 VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"/>
             </Border>
-            <Border x:Name="Focus" Margin="2" BorderThickness="1.5" Visibility="Collapsed" BorderBrush="{DynamicResource Brand.Focus}"
-                    CornerRadius="{TemplateBinding local:Rounding.Radius}"/>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
@@ -236,9 +411,6 @@
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
               <Setter TargetName="Face" Property="Background" Value="{DynamicResource Brand.Inset}"/>
-            </Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Focus" Property="Visibility" Value="Visible"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter Property="Opacity" Value="0.45"/>
@@ -264,7 +436,7 @@
       <Setter.Value>
         <ControlTemplate TargetType="TabItem">
           <Grid Background="Transparent">
-            <Border x:Name="Hover" CornerRadius="8" Margin="0,2,0,4" Background="Transparent"/>
+            <Border x:Name="Hover" CornerRadius="10" Margin="0,2,0,4" Background="Transparent"/>
             <ContentPresenter x:Name="Words" ContentSource="Header" Margin="{TemplateBinding Padding}"
                               HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
             <Border x:Name="Bar" Height="3" CornerRadius="1.5" Margin="12,0" VerticalAlignment="Bottom"

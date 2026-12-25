@@ -27,8 +27,8 @@ public sealed class TeamsCaptionWatch(Func<AppSettings> settings) : IDisposable
     /// sending input to Teams, so it can only suggest it.
     /// </summary>
     public static string HintText => T(
-        "Turn on live captions in Teams to get names in the transcript",
-        "Live-Untertitel in Teams einschalten, dann stehen die Namen im Transkript");
+        "Enable live captions in Teams for automatic speaker names",
+        "Live-Untertitel in Teams aktivieren für automatische Sprechernamen");
 
     /// <summary>Raised at most once per run of kritzel, with <see cref="HintText"/>.</summary>
     public event EventHandler<string>? HintRequested;

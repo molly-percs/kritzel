@@ -24,12 +24,12 @@ internal sealed partial class RecordingsWindow
 
     private void BuildPrivateLine()
     {
-        bringBack = Ui.Button(T("Bring back ▾", "Zurückholen ▾"), () => { if (Selected is { } row) OpenBringBackMenu(row); }, small: true);
+        bringBack = Ui.Button(T("Restore ▾", "Wiederherstellen ▾"), () => { if (Selected is { } row) OpenBringBackMenu(row); }, small: true);
         removePrivate = Ui.Button(T("Remove", "Entfernen"), () => DecidePrivateTalk(directory => runtime.AnswerPrivateTalk(directory, remove: true)), small: true);
-        keepPrivate = Ui.Button(T("Keep everything", "Alles behalten"), () => DecidePrivateTalk(directory => runtime.AnswerPrivateTalk(directory, remove: false)), small: true);
-        useAsItIs = Ui.Button(T("Use as it is", "So verwenden"), () => DecidePrivateTalk(directory => runtime.AnswerPrivateTalk(directory, remove: false)));
-        useAsItIs.ToolTip = T("Names, summary and copies are made from the transcript with the private talk in it",
-            "Namen, Zusammenfassung und Kopien entstehen aus dem Transkript mit dem Privaten darin");
+        keepPrivate = Ui.Button(T("Keep all", "Alles behalten"), () => DecidePrivateTalk(directory => runtime.AnswerPrivateTalk(directory, remove: false)), small: true);
+        useAsItIs = Ui.Button(T("Use unfiltered", "Ungefiltert nutzen"), () => DecidePrivateTalk(directory => runtime.AnswerPrivateTalk(directory, remove: false)));
+        useAsItIs.ToolTip = T("Creates summary and exports from the unfiltered transcript",
+            "Erstellt Zusammenfassung und Exporte aus dem ungefilterten Transkript");
         privateText.Margin = new Thickness(0, 2, 12, 2);
         privateLine.Children.Add(privateText);
         foreach (var button in new[] { bringBack, removePrivate, keepPrivate })
@@ -84,7 +84,7 @@ internal sealed partial class RecordingsWindow
         var menu = new ContextMenu();
         // Read now: it may have become midnight since the button was drawn.
         var passages = runtime.RemovedPrivateTalk(directory);
-        if (passages.Count == 0) menu.Items.Add(new MenuItem { Header = T("Gone since midnight", "Seit Mitternacht gelöscht"), IsEnabled = false });
+        if (passages.Count == 0) menu.Items.Add(new MenuItem { Header = T("Expired at midnight", "Seit Mitternacht gelöscht"), IsEnabled = false });
         foreach (var passage in passages) Add($"{MeetingMarks.Time(passage.FromMs)}   {passage.Words}", [passage.Id]);
         if (passages.Count > 1)
         {
@@ -108,7 +108,7 @@ internal sealed partial class RecordingsWindow
         try { await runtime.BringBackPrivateTalkAsync(directory, ids); }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            Ui.ShowError(this, T("Couldn’t bring it back", "Zurückholen hat nicht geklappt"), exception.Message);
+            Ui.ShowError(this, T("Restore failed", "Wiederherstellen fehlgeschlagen"), exception.Message);
         }
         await ReloadAsync();
     }
@@ -119,7 +119,7 @@ internal sealed partial class RecordingsWindow
         try { decide(row.Item.Directory); }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            Ui.ShowError(this, T("Couldn’t do that now", "Das geht gerade nicht"), exception.Message);
+            Ui.ShowError(this, T("Action unavailable", "Aktion aktuell nicht möglich"), exception.Message);
         }
         _ = ReloadAsync();
     }

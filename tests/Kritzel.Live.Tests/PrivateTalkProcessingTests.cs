@@ -21,7 +21,7 @@ public sealed class PrivateTalkProcessingTests : IAsyncDisposable
     private const string Sentinel = "Zwetschgenkuchen";
 
     /// <summary>What no line about removed private talk may leave out.</summary>
-    private const string Hint = ". Private talk can be missed, read the transcript before passing it on";
+    private const string Hint = ". Review transcript before sharing";
 
     private static readonly TranscriptSegment[] Talk =
     [
@@ -105,7 +105,7 @@ public sealed class PrivateTalkProcessingTests : IAsyncDisposable
         }.Select(caption => CaptionLog.Format(caption) + "\n")));
     }
 
-    private static void Tone(string path, int seconds)
+    internal static void Tone(string path, int seconds)
     {
         using var writer = new WaveFileWriter(path, new WaveFormat(16_000, 16, 1));
         for (var index = 0; index < seconds * 16_000; index++) writer.WriteSample((float)Math.Sin(index * 2 * Math.PI * 440 / 16_000) * 0.3f);
@@ -230,7 +230,7 @@ public sealed class PrivateTalkProcessingTests : IAsyncDisposable
         var directory = Recorded();
         await world.ProcessAsync(directory);
         Assert.Equal(Talk.Select(segment => segment.Text), Lines(directory));
-        Assert.Equal("Checked for private talk, nothing removed" + Hint, Line(directory));
+        Assert.Equal("Checked: no private talk removed" + Hint, Line(directory));
         Assert.False(ProcessingWorld.Has(directory, "mic.wav"));
         Assert.Single(Copies);
         AssertHeard(directory, 200, 8200);
@@ -241,6 +241,7 @@ public sealed class PrivateTalkProcessingTests : IAsyncDisposable
     public async Task With_the_switch_off_nothing_is_asked_and_nothing_is_left()
     {
         world.Settings.PrivateTalk.Enabled = false;
+        world.Settings.SpeakerNames.TeamsCaptions = true;
         var directory = Recorded();
         await world.ProcessAsync(directory);
         Assert.Equal(0, Asked(aboutPrivateTalk: true));
@@ -275,7 +276,7 @@ public sealed class PrivateTalkProcessingTests : IAsyncDisposable
         privateAnswer = _ => throw new HttpRequestException("no route");
         Assert.Equal("deferred", (await world.ProcessAsync(directory)).Stage);
         AssertHeldBack(directory);
-        Assert.StartsWith("Private talk is still in this transcript: ", Line(directory));
+        Assert.StartsWith("Not filtered yet: ", Line(directory));
         // The tracks are needed to make a silent file, and there is no compressed one that holds everything.
         Assert.True(ProcessingWorld.Has(directory, "mic.wav"));
         Assert.False(ProcessingWorld.Has(directory, "audio.m4a"));
@@ -359,7 +360,7 @@ public sealed class PrivateTalkProcessingTests : IAsyncDisposable
         Assert.Equal("complete", (await world.ProcessAsync(directory)).Stage);
         Assert.Empty(world.Model.Asked);
         Assert.Equal(Talk.Select(segment => segment.Text), Lines(directory));
-        Assert.Equal("Private talk was not removed, no language model is chosen", Line(directory));
+        Assert.Equal("Not filtered: no language model configured", Line(directory));
         Assert.Single(Copies);
         Assert.True(ProcessingWorld.Has(directory, "audio.m4a"));
     }
@@ -386,7 +387,7 @@ public sealed class PrivateTalkProcessingTests : IAsyncDisposable
         var directory = Recorded();
         var status = await world.ProcessAsync(directory);
         Assert.Equal("asked", status.Stage);
-        Assert.Matches("^\\d\\d % of this meeting looks private$", status.Message);
+        Assert.Matches("^\\d\\d % of this meeting appears private$", status.Message);
         AssertHeldBack(directory);
         Assert.DoesNotContain(Sentinel, ProcessingWorld.Read(directory, PrivateTalkFiles.Question));
         world.Queue.Rescan();
@@ -491,7 +492,7 @@ public sealed class PrivateTalkProcessingTests : IAsyncDisposable
         Assert.Empty(Leaks());
         Assert.Contains("der vertrag geht heute raus", ProcessingWorld.Read(directory, "transcripts/aaaa/transcript.md"));
         Assert.Equal("# Der Vertrag geht raus", ProcessingWorld.Read(directory, "summary.md").Trim());
-        Assert.Equal("2 private passages removed. Copies already filed stay as they are" + Hint, Line(directory));
+        Assert.Equal("2 private passages removed. Existing exports stay unchanged" + Hint, Line(directory));
         // Not filed a second time.
         Assert.Empty(Copies);
         Assert.Empty(pages);
@@ -518,7 +519,7 @@ public sealed class PrivateTalkProcessingTests : IAsyncDisposable
         await world.SettledAsync(directory, () => world.Queue.RemovePrivateTalk(directory));
         Assert.Equal(Work, Lines(directory));
         Assert.Equal("An old note.", ProcessingWorld.Read(directory, "summary.md"));
-        Assert.Equal("2 private passages removed. The summary is older and may still contain them" + Hint, Line(directory));
+        Assert.Equal("2 private passages removed. Summary is outdated" + Hint, Line(directory));
     }
 
     [Fact]
@@ -529,7 +530,7 @@ public sealed class PrivateTalkProcessingTests : IAsyncDisposable
         {
             var status = await world.SettledAsync(directory, () => world.Queue.RemovePrivateTalk(directory));
             Assert.Equal("deferred", status.Stage);
-            Assert.StartsWith("Private passages were cut from the transcript, but are still in the kept sound", status.Message);
+            Assert.StartsWith("Filtered in transcript but still present in audio", status.Message);
             Assert.Equal(status.Message, Line(directory));
             // Nothing that reads the transcript has to wait for the sound.
             Assert.Equal(Work, Lines(directory));
@@ -600,7 +601,7 @@ public sealed class PrivateTalkProcessingTests : IAsyncDisposable
         await BringBackAsync(directory, [removed[1].Id]);
         Assert.Equal([.. Work, Talk[4].Text], Lines(directory));
         Assert.Contains("Mia Beispiel", ProcessingWorld.Read(directory, "transcript.md"));
-        Assert.Equal("1 private passage removed. Copies already filed stay as they are" + Hint, Line(directory));
+        Assert.Equal("1 private passage removed. Existing exports stay unchanged" + Hint, Line(directory));
         Assert.Equal(before + 1, Asked(aboutPrivateTalk: false));
         lock (world.Model.Asked) Assert.Contains(Sentinel, world.Model.Asked[^1].Prompt);
         Assert.False(ProcessingWorld.Has(directory, "summary.stale"));
@@ -608,7 +609,7 @@ public sealed class PrivateTalkProcessingTests : IAsyncDisposable
 
         await BringBackAsync(directory, null);
         Assert.Equal(Talk.Select(segment => segment.Text), Lines(directory));
-        Assert.Equal("Private talk brought back. Copies already filed stay as they are", Line(directory));
+        Assert.Equal("Private talk restored. Existing exports stay unchanged", Line(directory));
         Assert.DoesNotContain(Sentinel, File.ReadAllText(Assert.Single(Copies)));
         Assert.Single(pages);
         AssertSilent(directory, 200, 8500);

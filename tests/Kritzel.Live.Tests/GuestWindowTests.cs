@@ -10,7 +10,9 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Kritzel.App;
 using Kritzel.App.Guest;
+using Kritzel.Core.Captions;
 using Kritzel.Core.Localization;
+using Kritzel.Core.Processing;
 using Kritzel.Core.Recording;
 using Microsoft.Web.WebView2.Core;
 using Xunit;
@@ -52,6 +54,7 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
 {
     private const string ZoomLink = "https://zoom.us/j/12345678901?pwd=made-up";
     private const string ZoomCall = "https://app.zoom.us/wc/12345678901/join";
+    private const string MeetLink = "https://meet.google.com/abc-defg-hij";
     private const string TeamsLink = "https://teams.microsoft.com/meet/1234567890123?p=made-up";
 
     [Fact]
@@ -73,7 +76,7 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
             var window = stage.Window!;
             Assert.True(GuestStage.Until(() => pages.Asked.Contains(ZoomLink), 30), "The page was not opened.");
             // The page tries its desktop app by itself, as Zoom does. That is stopped and is no failed page.
-            Assert.True(GuestStage.Until(() => window.Noted.Contains("desktop app", StringComparison.Ordinal), 10), window.Noted);
+            Assert.True(GuestStage.Until(() => window.Noted.Contains("Desktop app", StringComparison.Ordinal), 10), window.Noted);
             Assert.Equal("\"zoom start\"", pages.Script("document.title"));
 
             pages.Script($"location.href = '{ZoomCall}'");
@@ -85,7 +88,7 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
 
             pages.Script("show(true)");
             Assert.True(GuestStage.Until(() => window.State == GuestState.Joined, 6), window.Said);
-            Assert.StartsWith("In the call |", window.Said, StringComparison.Ordinal);
+            Assert.StartsWith("In call |", window.Said, StringComparison.Ordinal);
             Assert.True(GuestStage.Until(() => stage.Recording.Asked.Count == 2, 2));
 
             // The sign goes for a moment, then for good.
@@ -106,32 +109,125 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
     }
 
     [Fact]
-    public void In_Teams_only_the_person_says_so_and_a_new_address_a_reload_or_a_crash_ends_it()
+    public void In_Teams_the_guest_joins_by_itself_and_never_twice()
     {
         if (!LocalPages.CanRun) return;
         GuestStage.Run(stage =>
         {
             using var pages = new LocalPages();
+            stage.Settings.Guest.Name = "Notes (for Deniz)";
             stage.Coordinator.BringIn(TeamsLink);
             var window = stage.Window!;
-            Assert.True(GuestStage.Until(() => pages.Script("document.title") == "\"teams call\"", 30));
+            Assert.True(GuestStage.Until(() => window.Said.StartsWith("Waiting in lobby", StringComparison.Ordinal), 40), window.Said);
             // The browser and the processes it started are the ones left out of the call's sound.
             var processes = RenderSessions.ProcessTable();
             var guests = processes.Keys.Where(id => RenderSessions.IsOwnWebView(id, processes, Environment.ProcessId, _ => null)).ToList();
             Assert.True(guests.Count > 1, $"{guests.Count} processes were taken for the guest's.");
             Assert.All(processes.Where(entry => entry.Value.Parent == Environment.ProcessId && entry.Value.Name == "msedgewebview2.exe"), entry => Assert.Contains(entry.Key, guests));
+            // Without sound, under a name Teams accepts, with a drawing for a camera, and with no real one.
+            Assert.Equal("\"Notes for Deniz|silent|1\"", pages.Script("joined"));
+            Assert.Equal("\"video\"", pages.Script("camera"));
+            Assert.Equal("\"NotAllowedError\"", pages.Script("microphone"));
+            Assert.Equal(GuestState.Outside, window.State);
+            Assert.Equal(["pause"], stage.Recording.Asked);
+
+            int Pictures() => int.TryParse(pages.Script("window.pictures"), out var count) ? count : 0;
+            Assert.True(GuestStage.Until(() => Pictures() >= 3, 15), $"{Pictures()} pictures while the window was up.");
+            pages.Script("letIn()");
+            Assert.True(GuestStage.Until(() => window.State == GuestState.Joined, 5), window.Said);
+            Assert.True(GuestStage.Until(() => stage.Recording.Asked.Count == 2, 2));
+            Assert.Equal(WindowState.Minimized, window.WindowState);
+            // The sign is still seen while the window is down, and the others still get the logo.
+            GuestStage.Wait(2);
+            var pictures = Pictures();
+            GuestStage.Wait(10);
+            Assert.True(Pictures() - pictures >= 5, $"{Pictures() - pictures} pictures in ten seconds.");
+            Assert.Equal(GuestState.Joined, window.State);
+
+            // Out of sight it is hidden from the page too, and the others' cameras are off after one press.
+            Assert.Equal("\"hidden\"", pages.Script("document.visibilityState"));
+            Assert.Equal(("1", "1"), (pages.Script("menus"), pages.Script("switched")));
+            window.WindowState = WindowState.Normal;
+            Assert.True(GuestStage.Until(() => pages.Script("document.visibilityState") == "\"visible\"", 5), "The page stayed hidden.");
+
+            pages.Script("end()");
+            Assert.True(GuestStage.Until(() => window.State == GuestState.Gone, 5), window.Said);
+            Assert.True(GuestStage.Until(() => stage.Recording.Asked.Count == 3, 2));
+            // Whoever took the guest out does not get it back, not even when the page begins anew.
+            pages.Script("location.reload()");
+            GuestStage.Wait(5);
+            Assert.Equal("\"start\"", pages.Script("document.title"));
+            Assert.Equal(GuestState.Gone, window.State);
+        });
+    }
+
+    [Fact]
+    public void Who_speaks_in_Teams_ends_up_with_a_name_in_the_transcript()
+    {
+        if (!LocalPages.CanRun) return;
+        GuestStage.Run(stage =>
+        {
+            using var pages = new LocalPages();
+            var session = Directory.CreateDirectory(Path.Combine(stage.Data, "session")).FullName;
+            var started = DateTimeOffset.Now;
+            stage.Recording.Session = new GuestSession(session, started, true);
+            long Now() => (long)(DateTimeOffset.Now - started).TotalMilliseconds;
+            TranscriptSegment Spoken(string who, double seconds)
+            {
+                pages.Script($"speak({who})");
+                var from = Now();
+                GuestStage.Wait(seconds);
+                var segment = new TranscriptSegment(from, Now(), "Worte", "them");
+                pages.Script("speak()");
+                GuestStage.Wait(1);
+                return segment;
+            }
+
+            stage.Coordinator.BringIn(TeamsLink);
+            var window = stage.Window!;
+            Assert.True(GuestStage.Until(() => window.Said.StartsWith("Waiting in lobby", StringComparison.Ordinal), 40), window.Said);
+            pages.Script("roster()");
+            pages.Script("letIn()");
+            Assert.True(GuestStage.Until(() => window.State == GuestState.Joined, 5), window.Said);
+            // While the recording is paused nobody is written down.
+            Spoken("201", 1.5);
+            Assert.False(File.Exists(Path.Combine(session, SpeakingLog.FileName)) && SpeakingLog.Read(session).Count > 0);
+            stage.Recording.Session = stage.Recording.Session with { IsPaused = false };
+
+            // Anna is on the list of participants. Ben is not, and only his frame tells who he is.
+            var said = new[] { Spoken("201", 3), Spoken("305", 7), Spoken("201", 3), Spoken("201, 305", 3) };
+            stage.Recording.End();
+            Assert.True(GuestStage.Until(() => !window.IsVisible, 5));
+
+            var naming = TeamsCaptionNaming.Apply(session, new TranscriptDocument("local", "test", started, said), new Dictionary<string, string>(), stage.Settings);
+            Assert.Equal(["Anna Beispiel", "Ben Muster", "Anna Beispiel", "them"],
+                naming.Transcript.Segments.Select(segment => naming.Names.GetValueOrDefault(segment.Speaker!, segment.Speaker!)));
+            Assert.Contains("\"learned_from_frames\":1", File.ReadAllText(Path.Combine(session, SpeakingLog.DiagnosticFileName)), StringComparison.Ordinal);
+            Assert.DoesNotContain("Anna", File.ReadAllText(Path.Combine(session, SpeakingLog.DiagnosticFileName)), StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void In_Meet_only_the_person_says_so_and_a_new_address_a_reload_or_a_crash_ends_it()
+    {
+        if (!LocalPages.CanRun) return;
+        GuestStage.Run(stage =>
+        {
+            using var pages = new LocalPages();
+            stage.Coordinator.BringIn(MeetLink);
+            var window = stage.Window!;
+            Assert.True(GuestStage.Until(() => pages.Script("document.title") == "\"meet call\"", 30));
             // The page shows a "Leave" button in plain sight. It has never been checked there, so it means nothing.
             GuestStage.Wait(5);
             Assert.Equal(GuestState.Outside, window.State);
-            Assert.Contains("In Teams kritzel cannot tell by itself", window.Said, StringComparison.Ordinal);
-            Assert.Contains("removal is not noticed", window.Said, StringComparison.Ordinal);
+            Assert.Contains("Manual confirmation required for Google Meet", window.Said, StringComparison.Ordinal);
 
             void SayJoined()
             {
-                Assert.Equal("The guest is in the call", window.AnswerButton.Content);
+                Assert.Equal("Confirm bot joined", window.AnswerButton.Content);
                 Press(window.AnswerButton);
                 Assert.Equal(GuestState.Joined, window.State);
-                Assert.Equal("The guest is gone", window.AnswerButton.Content);
+                Assert.Equal("Confirm bot left", window.AnswerButton.Content);
             }
 
             SayJoined();
@@ -139,7 +235,7 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
             // Whatever follows the ? and the # is the page's own business.
             pages.Script("history.replaceState(null, '', location.pathname + '?a=1#b')");
             // So is a try to start the desktop app.
-            pages.Script("location.href = 'msteams:/meet/1'");
+            pages.Script("location.href = 'someapp:/meet/1'");
             GuestStage.Wait(12);
             Assert.Equal(GuestState.Joined, window.State);
 
@@ -171,7 +267,7 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
             var window = stage.Window!;
             Assert.True(GuestStage.Until(() => pages.Script("document.title") == "\"zoom start\"", 30));
             // The page tries its desktop app a moment after it opened; what it does next must not run into that.
-            Assert.True(GuestStage.Until(() => window.Noted.Contains("desktop app", StringComparison.Ordinal), 10), window.Noted);
+            Assert.True(GuestStage.Until(() => window.Noted.Contains("Desktop app", StringComparison.Ordinal), 10), window.Noted);
             Assert.True(pages.Muted);
             pages.Unmute();
             Assert.True(GuestStage.Until(() => pages.Muted, 5), "The guest could be unmuted.");
@@ -213,6 +309,53 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
     }
 
     [Fact]
+    public void The_search_goes_on_until_a_call_is_open()
+    {
+        if (!LocalPages.CanRun) return;
+        GuestStage.Run(stage =>
+        {
+            using var pages = new LocalPages();
+            var answers = new Queue<string?>([null, "https://meet.google.com/abc-defg-hij"]);
+            using var coordinator = new GuestCoordinator(stage.Recording, () => stage.Settings, stage.Data, () => () => Task.FromResult(answers.Dequeue()));
+            coordinator.BeforeShow = shown => GuestStageSet.OutOfSight(shown);
+            coordinator.BringIn();
+            Assert.True(GuestStage.Until(() => pages.Script("document.title") == "\"meet call\"", 40));
+            Assert.Empty(answers);
+        });
+    }
+
+    /// <summary>
+    /// The whole way into a real call that is open on this computer. Only with
+    /// KRITZEL_REAL_CALL set to the seconds the guest is to stay, because it
+    /// needs a Teams call of one's own and somebody who lets the guest in.
+    /// </summary>
+    [Fact]
+    public void Into_the_real_call_that_is_open()
+    {
+        if (!int.TryParse(Environment.GetEnvironmentVariable("KRITZEL_REAL_CALL"), out var seconds)) return;
+        GuestStage.Run(stage =>
+        {
+            stage.Settings.UserName = Environment.GetEnvironmentVariable("KRITZEL_REAL_NAME");
+            using var coordinator = new GuestCoordinator(stage.Recording, () => stage.Settings, stage.Data, () => new OpenCallFinder().FindAsync);
+            GuestWindow? window = null;
+            coordinator.BeforeShow = shown => GuestStageSet.OutOfSight(window = shown);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            coordinator.BringIn();
+            var said = "";
+            var there = GuestStage.Until(() =>
+            {
+                if (window!.Said != said) Console.WriteLine($"{watch.Elapsed.TotalSeconds:N1} s: {said = window.Said}");
+                return window.State == GuestState.Joined;
+            }, 120);
+            Assert.True(there, window!.Said + " | " + window.Noted);
+            Console.WriteLine($"{watch.Elapsed.TotalSeconds:N1} s: in the call");
+            GuestStage.Wait(seconds);
+            Assert.Equal(GuestState.Joined, window.State);
+            Assert.Equal(["pause", "resume"], stage.Recording.Asked);
+        });
+    }
+
+    [Fact]
     public void From_the_bar_the_recording_waits_and_goes_on_with_the_guest_or_without_it()
     {
         if (LocalPages.CanRun) SideDockTests.FromTheClickToTheGuestAndOnWithoutIt();
@@ -228,7 +371,7 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
             Assert.False(window.AnswerButton.IsEnabled);
             var open = Descendants<Button>(window).Single(button => button.Content as string == "Open page");
             Press(open);
-            Assert.Contains("no link to a Teams, Zoom or Meet meeting", window.Noted, StringComparison.Ordinal);
+            Assert.Contains("Supported links: Teams / Zoom / Google Meet", window.Noted, StringComparison.Ordinal);
         });
     }
 
@@ -252,7 +395,8 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
                     window.Width = width;
                     window.Height = width == window.MinWidth ? window.MinHeight : window.Height;
                     GuestStage.Wait(0.2);
-                    var root = (FrameworkElement)window.Content;
+                    // The whole window, title bar and its buttons included.
+                    var root = (FrameworkElement)VisualTreeHelper.GetChild(window, 0);
                     foreach (var button in Descendants<Button>(window))
                     {
                         button.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -270,13 +414,13 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
     }
 
     [Fact]
-    public void The_settings_row_says_trial_and_memory_and_is_off_until_switched_on()
+    public void The_settings_row_says_beta_and_is_off_until_switched_on()
     {
         WindowThread.Run(() => WindowShotsTests.WithRuntime(runtime =>
         {
             var form = new SettingsForm(runtime, SettingsPage.General);
-            Assert.Contains(Logical<TextBlock>(form.View), text => text.Text.Contains("On trial", StringComparison.Ordinal) && text.Text.Contains("1\u00A0GB", StringComparison.Ordinal));
-            var toggle = Assert.Single(Logical<CheckBox>(form.View), box => System.Windows.Automation.AutomationProperties.GetName(box) == "Visible guest");
+            Assert.Contains(Logical<TextBlock>(form.View), text => text.Text.Contains("Beta", StringComparison.Ordinal));
+            var toggle = Assert.Single(Logical<CheckBox>(form.View), box => System.Windows.Automation.AutomationProperties.GetName(box) == "kritzel-Bot");
             Assert.False(toggle.IsChecked);
             toggle.IsChecked = true;
             toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, toggle));
@@ -342,12 +486,66 @@ internal sealed class LocalPages : IDisposable
 
     private const string ZoomClient = """<title>client</title><button id="leave" aria-label="Leave" style="display:none">Leave</button>""";
 
+    // The steps and the ids seen on 25 December 2026. The name counts only when the page heard of it, and brackets are refused.
+    private const string TeamsCall = """
+        <title>start</title><body><button data-tid="joinOnWeb" onclick="before()">Continue</button>
+        <script>
+        let name = '', times = 0, joined = '', camera = '', microphone = '';
+        function before() {
+          document.title = 'before';
+          document.body.innerHTML = `<div id="ask"><button data-focus-target="gum-continue" onclick="this.parentElement.remove()">Continue without audio or video</button></div>
+            <input data-tid="prejoin-display-name-input"><input type="radio" name="sound" aria-label="Computer audio" checked>
+            <input type="radio" name="sound" id="none" aria-label="Don't use audio"><button data-tid="prejoin-join-button">Join now</button>`;
+          const join = document.querySelector('[data-tid=prejoin-join-button]');
+          document.querySelector('[data-tid=prejoin-display-name-input]').addEventListener('input', event => name = /[()]/.test(event.target.value) ? '' : event.target.value);
+          join.onclick = () => { joined = [name, document.getElementById('none').checked ? 'silent' : 'loud', ++times].join('|'); join.disabled = true; };
+          navigator.mediaDevices.getUserMedia({ video: true }).then(async stream => { camera = stream.getTracks().map(track => track.kind).join(); await call(stream); });
+          navigator.mediaDevices.getUserMedia({ audio: true }).catch(refused => microphone = refused.name);
+        }
+        // A call from the page to itself, to count the pictures that arrive on the other side.
+        let there;
+        async function call(stream) {
+          const here = new RTCPeerConnection();
+          there = new RTCPeerConnection();
+          here.onicecandidate = event => there.addIceCandidate(event.candidate);
+          there.onicecandidate = event => here.addIceCandidate(event.candidate);
+          here.addTrack(stream.getVideoTracks()[0], stream);
+          here.addTransceiver('audio');
+          await here.setLocalDescription();
+          await there.setRemoteDescription(here.localDescription);
+          await there.setLocalDescription();
+          await here.setRemoteDescription(there.localDescription);
+          setInterval(async () => (await there.getStats()).forEach(entry => { if (entry.type === 'inbound-rtp') window.pictures = entry.framesReceived; }), 500);
+        }
+        let menus = 0, switched = 0;
+        function letIn() {
+          document.body.innerHTML = `<button id="hangup-button">Leave</button><button id="custom-view-button" onclick="menu()">View</button>
+            <div data-tid="Ben Muster" data-stream-type="Video"><span data-tid="voice-level-stream-outline"></span></div>`;
+        }
+        function menu() {
+          menus++;
+          document.body.insertAdjacentHTML('beforeend', '<button id="toggle-incoming-video-button" onclick="switched++; this.remove()">Turn off incoming video</button>');
+        }
+        // Who is in the sound, as the browser would say it, and whose frame is lit.
+        let voices = [];
+        RTCRtpReceiver.prototype.getContributingSources = () => voices.map(source => ({ source, timestamp: performance.now() }));
+        function speak(...sources) {
+          voices = sources;
+          document.querySelector('[data-tid=voice-level-stream-outline]').setAttribute('data-is-speaking', sources.includes(305));
+        }
+        function roster() {
+          JSON.parse('{"participants":{"a":{"details":{"displayName":"Anna Beispiel"},"endpoints":{"1":{"call":{"mediaStreams":[{"type":"audio","sourceId":201}]}}}}}}');
+        }
+        function end() { document.body.innerHTML = '<button data-tid="anon-meeting-end-screen-rejoin-button">Rejoin</button>'; }
+        </script>
+        """;
+
     private CoreWebView2? core;
 
     public LocalPages()
     {
         // No name resolves, so a request this class failed to answer gets no further than this computer.
-        GuestBrowser.TestArguments = "--host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE 127.0.0.1\"";
+        GuestBrowser.TestArguments = "--host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE 127.0.0.1\" --disable-features=WebRtcHideLocalIpsWithMdns";
         GuestBrowser.TestPrepare = Prepare;
     }
 
@@ -388,7 +586,8 @@ internal sealed class LocalPages : IDisposable
                 ("app.zoom.us", "/client") => ZoomClient,
                 ("app.zoom.us", "/wc/12345678901/join") => ZoomCall,
                 ("app.zoom.us", _) => "<title>left</title>",
-                ("teams.microsoft.com", _) => """<title>teams call</title><button aria-label="Leave">Leave</button>""",
+                ("teams.microsoft.com", _) => TeamsCall,
+                ("meet.google.com", _) => """<title>meet call</title><button aria-label="Leave">Leave</button>""",
                 ("frame.example.com" or "www.google.com", _) => "<script>parent.postMessage('here', '*')</script>",
                 _ => null,
             };

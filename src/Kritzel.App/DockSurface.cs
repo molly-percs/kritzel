@@ -29,8 +29,11 @@ internal sealed class DockSurface : FrameworkElement
     /// (<see cref="SideDock.TextShadow"/>) does the rest.
     /// </summary>
     public const double GlassOpacity = 0.70;
-    /// <summary>Softly rounded at every corner, not a half-circle pill end; on a strip thinner than twice this, as round as it is thin.</summary>
-    public const double Radius = 10;
+    /// <summary>
+    /// The open panel's corners run parallel to its buttons': their radius plus
+    /// the panel's margin. A strip thinner than twice this is as round as it is thin.
+    /// </summary>
+    public const double Radius = SideDock.DockButtonRadius + SideDock.PanelMargin;
 
     /// <summary>
     /// The brand's navy, one tone over the whole bar. The navy-to-plum gradient
@@ -49,6 +52,8 @@ internal sealed class DockSurface : FrameworkElement
     private double radius = Radius;
     private Pen? outline;
     private double edgeLine = 1;
+    private Rect badge = Rect.Empty;
+    private double badgeShown;
 
     public DockSurface() => SnapsToDevicePixels = true;
 
@@ -63,8 +68,12 @@ internal sealed class DockSurface : FrameworkElement
     /// <param name="corner">The corners' radius: <see cref="Radius"/> for the panel, half the thickness for a pill.</param>
     /// <param name="line">The colour of a line round the glass in place of the faint white edge, or none.</param>
     /// <param name="faintEdge">How much of the faint white edge shows, 1 for the panel and 0 for the pill.</param>
-    public void Update(Rect where, double corner, Color? line, double faintEdge)
+    /// <param name="disc">Where the close badge sits on the glass's corner, or empty without one.</param>
+    /// <param name="discShown">How far the badge has faded in, 0 to 1.</param>
+    public void Update(Rect where, double corner, Color? line, double faintEdge, Rect disc, double discShown)
     {
+        badge = disc;
+        badgeShown = disc.IsEmpty ? 0 : Math.Clamp(discShown, 0, 1);
         bar = where;
         radius = corner;
         edgeLine = Math.Clamp(faintEdge, 0, 1);
@@ -80,7 +89,10 @@ internal sealed class DockSurface : FrameworkElement
     {
         if (bar.Width <= 0 || bar.Height <= 0) return;
         var shape = bar;
-        context.DrawRoundedRectangle(Fill, null, shape, radius, radius);
+        // One piece once the badge is in: drawn as two, their smoothed edges left
+        // a hairline where they meet, right through the cross.
+        if (badgeShown >= 1) context.DrawGeometry(Fill, null, new CombinedGeometry(GeometryCombineMode.Union, new RectangleGeometry(shape, radius, radius), new EllipseGeometry(badge)));
+        else context.DrawRoundedRectangle(Fill, null, shape, radius, radius);
         if (outline is { } line)
         {
             // Inside the glass by half its width, so all of it shows.
@@ -95,8 +107,40 @@ internal sealed class DockSurface : FrameworkElement
         if (faint <= 0) return;
         // The edge half a pixel in, so the one-pixel line lands on whole pixels.
         var inner = new Rect(shape.Left + 0.5, shape.Top + 0.5, Math.Max(0, shape.Width - 1), Math.Max(0, shape.Height - 1));
+        var round = Math.Max(0, radius - 0.5);
         context.PushOpacity(faint);
-        context.DrawRoundedRectangle(null, Edge, inner, Math.Max(0, radius - 0.5), Math.Max(0, radius - 0.5));
+        if (badgeShown <= 0) context.DrawRoundedRectangle(null, Edge, inner, round, round);
+        else DrawWithBadge(context, shape, inner, round);
+        context.Pop();
+    }
+
+    /// <summary>
+    /// The close badge is a piece of the same glass: only the part beyond the
+    /// card is filled, so the two never add up to a darker patch, and the card's
+    /// edge gives way to the badge's instead of running through it.
+    /// </summary>
+    private void DrawWithBadge(DrawingContext context, Rect shape, Rect inner, double round)
+    {
+        var disc = new EllipseGeometry(badge);
+        var clear = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(shape), disc);
+        context.PushClip(clear);
+        context.DrawRoundedRectangle(null, Edge, inner, round, round);
+        context.Pop();
+        if (badgeShown < 1)
+        {
+            var beyond = new CombinedGeometry(GeometryCombineMode.Exclude, disc, new RectangleGeometry(shape, radius, radius));
+            context.PushOpacity(badgeShown);
+            context.DrawGeometry(Fill, null, beyond);
+            context.Pop();
+            context.PushClip(disc);
+            context.PushOpacity(1 - badgeShown);
+            context.DrawRoundedRectangle(null, Edge, inner, round, round);
+            context.Pop();
+            context.Pop();
+        }
+        context.PushOpacity(badgeShown);
+        var middle = new Point(badge.X + badge.Width / 2, badge.Y + badge.Height / 2);
+        context.DrawEllipse(null, Edge, middle, badge.Width / 2 - 0.5, badge.Height / 2 - 0.5);
         context.Pop();
     }
 

@@ -14,17 +14,17 @@ public sealed record ConfigProblem(bool Unreadable, string Headline, string Expl
 {
     public static ConfigProblem UnreadableFile(string reason) => new(
         true,
-        T("config.json is unreadable and transcription and summaries are waiting",
-          "config.json ist unlesbar und Transkription und Zusammenfassungen warten"),
-        T($"kritzel keeps recording with the last readable settings and holds transcription, summaries and changed settings until config.json is repaired ({reason})",
-          $"kritzel nimmt mit den zuletzt lesbaren Einstellungen weiter auf und hält Transkription, Zusammenfassungen und geänderte Einstellungen zurück, bis config.json repariert ist ({reason})"));
+        T("config.json unreadable: processing paused",
+          "config.json unlesbar: Verarbeitung pausiert"),
+        T($"Recording continues with the last valid settings until config.json is fixed ({reason})",
+          $"Aufnahme läuft mit den letzten gültigen Einstellungen bis config.json korrigiert ist ({reason})"));
 
     public static ConfigProblem UnusableValue(string key, string found, string expected) => new(
         false,
-        T("config.json has an unusable setting shown in Settings",
-          "config.json enthält eine unbrauchbare Einstellung, zu sehen in den Einstellungen"),
-        T($"{key} in config.json is {found} and kritzel uses the default because it expects {expected}",
-          $"{key} in config.json ist {found} und kritzel nutzt den Standardwert, weil {expected} erwartet wird"));
+        T("Invalid setting in config.json",
+          "Ungültige Einstellung in config.json"),
+        T($"Using default for {key}: found {found} instead of {expected}",
+          $"Standardwert für {key} aktiv: {found} statt {expected}"));
 }
 
 public sealed class ConfigUnreadableException(ConfigProblem problem) : InvalidOperationException(problem.Explanation)
@@ -160,6 +160,8 @@ public sealed class AppSettingsStore(string configPath, string homeDirectory)
                 : T("one of ", "einen der Werte ") + string.Join(", ", entry.Options!),
             SettingKind.List => value is JsonArray array && array.All(item => item?.GetValueKind() == JsonValueKind.String)
                 ? null : T("a list of strings", "eine Liste von Zeichenketten"),
+            SettingKind.Words => value is JsonObject words && words.All(word => word.Value?.GetValueKind() == JsonValueKind.String)
+                ? null : T("words with their corrections", "Wörter mit ihrer Korrektur"),
             SettingKind.Command => value is JsonObject ? null : T("an object with executable and arguments", "ein Objekt mit executable und arguments"),
             _ => kind == JsonValueKind.String ? null : T("a string", "eine Zeichenkette"),
         };

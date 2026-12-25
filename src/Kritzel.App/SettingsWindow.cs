@@ -10,8 +10,9 @@ namespace Kritzel.App;
 internal sealed class SettingsWindow : Window
 {
     private readonly KritzelRuntime runtime;
-    private readonly SettingsForm general;
-    private readonly SettingsForm notes;
+    private SettingsForm general = null!;
+    private SettingsForm notes = null!;
+    private string spoken = "";
     private readonly TextBlock problems = Ui.Status("", Ui.Caution);
     private readonly TabControl tabs = new() { Margin = new Thickness(12, 8, 12, 0) };
 
@@ -27,10 +28,7 @@ internal sealed class SettingsWindow : Window
         Icon = App.WindowIcon;
         Glass.Apply(this);
 
-        general = new SettingsForm(runtime, SettingsPage.General);
-        notes = new SettingsForm(runtime, SettingsPage.Notes);
-        tabs.Items.Add(new TabItem { Header = T("General", "Allgemein"), Content = Ui.Scroll(general.View) });
-        tabs.Items.Add(new TabItem { Header = T("Summary", "Zusammenfassung"), Content = Ui.Scroll(notes.View) });
+        BuildTabs();
 
         problems.Margin = new Thickness(Ui.Gutter, 10, Ui.Gutter, 14);
 
@@ -52,7 +50,29 @@ internal sealed class SettingsWindow : Window
 
     public void ShowTab(int index) => tabs.SelectedIndex = index;
 
-    private void OnSettingsChanged(object? sender, EventArgs e) => Dispatcher.InvokeAsync(ShowProblems);
+    /// <summary>Both tabs in the language of the moment, and scrolled to where they were.</summary>
+    private void BuildTabs()
+    {
+        var (selected, scrolled) = (tabs.SelectedIndex, tabs.Items.OfType<TabItem>().Select(tab => ((ScrollViewer)tab.Content).VerticalOffset).ToArray());
+        general?.Detach();
+        notes?.Detach();
+        tabs.Items.Clear();
+        spoken = Code;
+        general = new SettingsForm(runtime, SettingsPage.General);
+        notes = new SettingsForm(runtime, SettingsPage.Notes);
+        tabs.Items.Add(new TabItem { Header = T("General", "Allgemein"), Content = Ui.Scroll(general.View) });
+        tabs.Items.Add(new TabItem { Header = T("Summary", "Zusammenfassung"), Content = Ui.Scroll(notes.View) });
+        if (scrolled.Length == 0) return;
+        tabs.SelectedIndex = selected;
+        tabs.UpdateLayout();
+        for (var index = 0; index < scrolled.Length; index++) ((ScrollViewer)((TabItem)tabs.Items[index]).Content).ScrollToVerticalOffset(scrolled[index]);
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs e) => Dispatcher.InvokeAsync(() =>
+    {
+        if (spoken != Code) BuildTabs();
+        ShowProblems();
+    });
 
     /// <summary>Said once, under all tabs, rather than at the top of one of them.</summary>
     private void ShowProblems()
@@ -78,18 +98,40 @@ internal sealed class SettingsWindow : Window
 /// </summary>
 internal sealed class SetupWindow : Window
 {
-    private readonly SettingsForm form;
-    private readonly TextBlock remaining = Ui.Status();
+    private readonly KritzelRuntime runtime;
+    private SettingsForm form = null!;
+    private TextBlock remaining = null!;
+    private string spoken = "";
 
     public SetupWindow(KritzelRuntime runtime)
     {
-        Title = T("kritzel - Setup", "kritzel - Einrichtung");
+        this.runtime = runtime;
         MinWidth = 700;
         MinHeight = 480;
         Ui.FitToWorkArea(this, 860, 820);
         Icon = App.WindowIcon;
         Glass.Apply(this);
 
+        Build();
+        runtime.SettingsChanged += OnSettingsChanged;
+        Closed += (_, _) =>
+        {
+            runtime.SettingsChanged -= OnSettingsChanged;
+            form.Detach();
+        };
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs e) => Dispatcher.InvokeAsync(() =>
+    {
+        if (spoken != Code) Build();
+    });
+
+    private void Build()
+    {
+        form?.Detach();
+        spoken = Code;
+        Title = T("kritzel - Setup", "kritzel - Einrichtung");
+        remaining = Ui.Status();
         form = new SettingsForm(runtime, SettingsPage.Setup);
         var footer = new DockPanel { Margin = new Thickness(Ui.Gutter, 12, Ui.Gutter, 14) };
         var done = Ui.Button(T("Done", "Fertig"), async () =>
@@ -113,7 +155,6 @@ internal sealed class SetupWindow : Window
         Content = root;
 
         form.StateChanged += (_, _) => ShowRemaining();
-        Closed += (_, _) => form.Detach();
         ShowRemaining();
     }
 
@@ -121,15 +162,15 @@ internal sealed class SetupWindow : Window
     {
         var left = form.Outstanding();
         remaining.Text = left.Count == 0
-            ? T("Everything is ready and stays changeable in Settings", "Alles ist bereit und bleibt in den Einstellungen änderbar")
-            : T("To finish, set up ", "Zum Abschluss fehlt noch ") + string.Join(", ", left);
+            ? T("Ready to use (changeable anytime in Settings)", "Einsatzbereit (jederzeit in den Einstellungen änderbar)")
+            : T("Still required: ", "Noch erforderlich: ") + string.Join(" / ", left);
     }
 }
 
 /// <summary>The version, and where kritzel comes from: Amanu, whose MIT licence asks for the credit.</summary>
 internal sealed class AboutWindow : Window
 {
-    public AboutWindow()
+    public AboutWindow(KritzelRuntime runtime)
     {
         Title = T("kritzel - About", "kritzel - Info");
         SizeToContent = SizeToContent.WidthAndHeight;
@@ -145,17 +186,22 @@ internal sealed class AboutWindow : Window
         name.Margin = new Thickness(0, 12, 0, 0);
         stack.Children.Add(name);
         stack.Children.Add(Ui.Detail($"Version {KritzelRuntime.AppVersion}"));
-        var about = Ui.Detail(T("kritzel records your meetings and turns them into transcripts and summaries on this computer",
-            "kritzel nimmt deine Meetings auf und macht daraus Transkripte und Zusammenfassungen auf diesem Rechner"));
+        var about = Ui.Detail(T("Local meeting recording with transcripts and summaries",
+            "Lokale Meeting-Aufnahme mit Transkript und Zusammenfassung"));
         about.Margin = new Thickness(0, 12, 0, 0);
         stack.Children.Add(about);
-        var origin = Ui.Detail(T("Based on Amanu by Samat Galimov and Andrew Jones under the MIT licence included with kritzel",
-            "Basiert auf Amanu von Samat Galimov und Andrew Jones unter der MIT-Lizenz, die kritzel beiliegt"));
+        var origin = Ui.Detail(T("Based on Amanu by Samat Galimov and Andrew Jones (MIT license)",
+            "Basiert auf Amanu von Samat Galimov und Andrew Jones (MIT-Lizenz)"));
         origin.Margin = new Thickness(0, 12, 0, 0);
         stack.Children.Add(origin);
         var links = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
         links.Children.Add(Ui.Link("Amanu", "https://github.com/gsamat/amanu"));
         stack.Children.Add(links);
+        // The rare options no page shows: here rather than under the settings,
+        // where nobody who only wants a setting has a use for a file.
+        var config = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(T("Expert options (config.json)", "Expertenoptionen (config.json)")));
+        config.Click += (_, _) => SettingsWindow.RevealConfig(runtime);
+        stack.Children.Add(new TextBlock(config) { FontSize = 12, Margin = new Thickness(0, 12, 0, 0), ToolTip = runtime.ConfigPath });
         Content = stack;
     }
 }

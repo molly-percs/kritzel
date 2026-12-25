@@ -7,10 +7,9 @@ namespace Kritzel.Core.Localization;
 /// in, and not the one summaries are written in: those are settings of their own.
 /// </summary>
 /// <remarks>
-/// It is settled once at startup, from <c>interface_language</c> in the config
-/// and otherwise from the Windows display language: German when Windows is in
-/// German, English everywhere else. A change takes effect at the next launch,
-/// because every window reads its words once, when it is built.
+/// English unless <c>interface_language</c> in the config says otherwise. It is
+/// settled before anything is shown and again when the setting changes; a window
+/// reads its words when it is built, and those that are open build theirs anew.
 /// </remarks>
 public enum InterfaceLanguage
 {
@@ -65,18 +64,12 @@ public static class Localized
 
     /// <summary>The whole decision, as a function of its two inputs.</summary>
     /// <remarks>
-    /// Only the first display language decides: a Polish Windows whose owner
-    /// also reads German stays in English. A configured language kritzel does not
-    /// speak — an old config's "ru" — is no choice, and Windows decides.
+    /// <c>auto</c>, which only the file can say, follows Windows' first display
+    /// language. Anything kritzel does not speak, an old config's "ru", is English.
     /// </remarks>
     public static InterfaceLanguage Choose(string? configured, string systemLanguage)
     {
-        if (!string.IsNullOrWhiteSpace(configured) && configured != Automatic)
-        {
-            if (configured.Equals("en", StringComparison.OrdinalIgnoreCase)) return InterfaceLanguage.English;
-            if (configured.Equals("de", StringComparison.OrdinalIgnoreCase)) return InterfaceLanguage.German;
-        }
-        var code = systemLanguage.Split('-', '_')[0];
+        var code = configured == Automatic ? systemLanguage.Split('-', '_')[0] : configured ?? "";
         return code.Equals("de", StringComparison.OrdinalIgnoreCase) ? InterfaceLanguage.German : InterfaceLanguage.English;
     }
 }

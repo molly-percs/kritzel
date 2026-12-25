@@ -52,7 +52,7 @@ internal static class Program
             var installer = Path.Combine(folder, $"kritzel-{channel}-Setup.exe");
             await DownloadAsync($"{BuiltIn("DownloadFrom")}/{Path.GetFileName(installer)}", installer, progress, stop).ConfigureAwait(false);
             if (!string.Equals(SumOf(installer), BuiltIn(channel), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException(T("The download is damaged or was changed on the way.", "Der Download ist beschädigt oder wurde unterwegs verändert."));
+                throw new InvalidDataException(T("Download verification failed.", "Download-Prüfung fehlgeschlagen."));
 
             using var process = Process.Start(new ProcessStartInfo(installer, string.Join(" ", arguments)) { UseShellExecute = false })!;
             await Task.Run(process.WaitForExit).ConfigureAwait(false);
@@ -116,7 +116,7 @@ internal sealed class SetupWindow : Form
 {
     private readonly CancellationTokenSource stop = new();
     private readonly string[] arguments;
-    private readonly Label text = new() { AutoSize = true, Text = Program.T("Downloading kritzel for this computer …", "kritzel für diesen Computer wird heruntergeladen …") };
+    private readonly Label text = new() { AutoSize = true, Text = Program.T("Downloading kritzel…", "kritzel wird heruntergeladen…") };
     private readonly ProgressBar bar = new() { Maximum = 1000, Style = ProgressBarStyle.Continuous };
 
     public SetupWindow(string[] arguments)
@@ -154,7 +154,7 @@ internal sealed class SetupWindow : Form
         catch (Exception exception)
         {
             MessageBox.Show(
-                Program.T("kritzel could not be downloaded.", "kritzel konnte nicht heruntergeladen werden.") + "\n\n" + exception.GetBaseException().Message,
+                Program.T("Download failed.", "Download fehlgeschlagen.") + "\n\n" + exception.GetBaseException().Message,
                 "kritzel", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         Close();

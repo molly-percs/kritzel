@@ -18,7 +18,7 @@ internal sealed partial class SettingsForm
         {
             toggle.IsChecked = runtime.Settings.Dock.RememberButton;
             detail.Text = runtime.Settings.Summary.IsOn
-                ? T("Marks a moment while recording, and the summary covers it", "Markiert beim Aufnehmen eine Stelle, die Zusammenfassung greift sie auf")
+                ? T("Marks important moments in transcript and summary with one click", "Markiert wichtige Stellen per Klick in Transkript und Zusammenfassung")
                 : entry.Help!;
         });
         return Ui.Row(toggle, Ui.Title(entry.Label!), detail);

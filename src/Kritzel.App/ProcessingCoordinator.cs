@@ -442,7 +442,7 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
     }
 
     private static string CancelledMessage =>
-        T("Transcription cancelled, Finish resumes it", "Transkription abgebrochen, Fertigstellen setzt sie fort");
+        T("Transcription cancelled: click Finish to resume", "Transkription abgebrochen: über Fertigstellen fortsetzen");
 
     /// <summary>
     /// Transcribes a session again, optionally with a particular engine, which is
@@ -458,8 +458,8 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
         {
             if (queued.Contains(directory) || !preparing.Add(directory))
                 throw new InvalidOperationException(T(
-                    "This recording is being processed right now, try again when it is done",
-                    "Diese Aufnahme wird gerade verarbeitet, versuch es noch einmal, wenn sie fertig ist"));
+                    "Recording is currently processing",
+                    "Aufnahme wird gerade verarbeitet"));
         }
         try
         {
@@ -468,8 +468,8 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
             var audio = await LoadAudioAsync(directory, cancellationToken).ConfigureAwait(false);
             if (!audio.HasAudio)
                 throw new InvalidOperationException(T(
-                    "The audio of this recording was not kept",
-                    "Der Ton dieser Aufnahme wurde nach dem Transkript gelöscht"));
+                    "Audio file was deleted after transcription",
+                    "Audiodatei wurde nach der Transkription gelöscht"));
             ProviderCache.Clear(directory);
             File.Delete(Path.Combine(directory, CallTranscriber.NotesFile));
             File.Delete(Path.Combine(directory, CallVoices.NotesFile));
@@ -536,8 +536,8 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
             WriteLedger(directory, ReadLedger(directory) with { SummaryAttempts = 0 });
         }))
             throw new InvalidOperationException(T(
-                "This recording is being processed right now, try again when it is done",
-                "Diese Aufnahme wird gerade verarbeitet, versuch es noch einmal, wenn sie fertig ist"));
+                "Recording is currently processing",
+                "Aufnahme wird gerade verarbeitet"));
         Enqueue(directory);
     }
 
@@ -623,7 +623,7 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
         }
         if (!configReadable())
         {
-            Publish(directory, "deferred", T("Waiting for config.json to be fixed", "Warte darauf, dass config.json repariert wird"), false);
+            Publish(directory, "deferred", T("Waiting for valid config.json", "Wartet auf gültige config.json"), false);
             return;
         }
 
@@ -672,13 +672,13 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
         var audio = await LoadAudioAsync(directory, cancellationToken).ConfigureAwait(false);
         if (!audio.HasAudio)
         {
-            await GiveUpAsync(directory, T("Every track of this recording is silent", "Alle Spuren dieser Aufnahme sind stumm"), cancellationToken).ConfigureAwait(false);
+            await GiveUpAsync(directory, T("Recording contains silence only", "Aufnahme enthält nur Stille"), cancellationToken).ConfigureAwait(false);
             return false;
         }
 
         var engine = ReadText(directory, "transcribe.engine") ?? current.Transcription.Engine;
         var plan = EngineResolver.Plan(engine, current.Transcription.Cloud,
-            provider => !string.IsNullOrWhiteSpace(secrets.Get(provider)), models.IsReady);
+            provider => EngineResolver.ServiceReady(provider, current.Transcription, secrets.Get), models.IsReady);
         if (!plan.Usable)
         {
             await DeferAsync(directory, "transcribe.deferred", plan.Missing!, cancellationToken).ConfigureAwait(false);
@@ -692,7 +692,7 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
                 transcript = transcript with { Segments = TranscriptEchoFilter.Filter(transcript.Segments) };
             if (transcript.Segments.All(segment => string.IsNullOrWhiteSpace(segment.Text)))
             {
-                await GiveUpAsync(directory, T("This recording contains silence only", "Diese Aufnahme enthält nur Stille"), cancellationToken).ConfigureAwait(false);
+                await GiveUpAsync(directory, T("Recording contains silence only", "Aufnahme enthält nur Stille"), cancellationToken).ConfigureAwait(false);
                 return false;
             }
             var speakers = await SpeakerFile.ReadAsync(directory, cancellationToken).ConfigureAwait(false);
@@ -713,7 +713,7 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
             }
             var known = TeamsCaptionNaming.Merge(names, captioned);
             WriteLedger(directory, ReadLedger(directory) with { LastError = null });
-            return await StoreCheckedAsync(audio, title, captioned.Transcript, known, current.KeepAudio, StoreAsync, cancellationToken).ConfigureAwait(false);
+            return await StoreCheckedAsync(audio, title, LookUp(directory, captioned.Transcript, known), known, current.KeepAudio, StoreAsync, cancellationToken).ConfigureAwait(false);
 
             async Task StoreAsync(TranscriptDocument document, CancellationToken token)
             {
@@ -787,7 +787,7 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
         {
             // The words are what the bar counts; this is the first step after them, a few hundredths of the sound.
             progress.Begin(ProgressStep.Speakers, TimeSpan.FromSeconds(1 + 0.02 * seconds));
-            Publish(audio.Directory, "transcribing", T("Telling the voices apart…", "Unterscheide die Stimmen…"), true);
+            Publish(audio.Directory, "transcribing", T("Separating voices…", "Stimmen werden getrennt…"), true);
         };
         if (secondsPerUnit.TryGetValue(plan.Local!, out var known)) local.SecondsPerUnitGuess = known;
         var transcript = await local.TranscribeAsync(audio, cancellationToken).ConfigureAwait(false);
@@ -801,6 +801,9 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
 
     public ITranscriptionEngine CreateCloud(string provider, AppSettings current, bool cache)
     {
+        if (provider == TranscriptionSettings.OwnServer)
+            return new OwnServerTranscriptionEngine(httpClient, current.Transcription.Server.BaseUrl, secrets.Get(provider),
+                current.Transcription.Server.Model, MeetingLanguages.Pin(MeetingLanguages.Expected(current.Transcription.Language)), cache);
         var key = secrets.Get(provider) ?? throw new ProcessingFailure(FailureKind.Environmental,
             T($"{EngineResolver.DisplayName(provider)} needs a key", $"{EngineResolver.DisplayName(provider)} braucht einen Schlüssel"));
         var expected = MeetingLanguages.Expected(current.Transcription.Language);
@@ -836,11 +839,16 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
             if (labels.All(known.ContainsKey) || MeetingEgress.Route(EgressPurpose.SpeakerNames, current) is null) return true;
         }
         currentProgress?.Begin(ProgressStep.Speakers);
-        Publish(directory, "speakers", T("Working out who spoke…", "Ermittle, wer gesprochen hat…"), true);
+        Publish(directory, "speakers", T("Identifying speakers…", "Sprecher werden ermittelt…"), true);
         try
         {
             var result = await new SpeakerNamingService(languageModels, settings).ResolveAsync(directory, transcript, cancellationToken).ConfigureAwait(false);
-            await TranscriptWriter.WriteAsync(directory, title, transcript, result.Names, cancellationToken, AttendeeFile.ReadIfEnabled(directory, settings())).ConfigureAwait(false);
+            using (await WritingAsync(cancellationToken).ConfigureAwait(false))
+            {
+                // The model took its time, and somebody may have changed words meanwhile.
+                transcript = TranscriptEdits.Keep(transcript, await ReadTranscriptAsync(directory, cancellationToken).ConfigureAwait(false));
+                await TranscriptWriter.WriteAsync(directory, title, transcript, result.Names, cancellationToken, AttendeeFile.ReadIfEnabled(directory, settings())).ConfigureAwait(false);
+            }
             File.Delete(Path.Combine(directory, "speakers.deferred"));
             if (result.AskedModel) WriteLedger(directory, ReadLedger(directory) with { NamesAsked = true });
             return true;
@@ -866,11 +874,11 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
         if (Has(directory, "summary.md") && !Has(directory, "summary.stale")) return true;
         currentProgress?.Begin(ProgressStep.Summary);
         Publish(directory, "summary", ReadText(directory, "summary.stale") is RewriteReason or PrivateTalkService.BroughtBackReason
-            ? T("Rewriting the summary…", "Schreibe die Zusammenfassung neu…")
-            : T("Writing the summary…", "Schreibe die Zusammenfassung…"), true);
+            ? T("Updating summary…", "Zusammenfassung wird aktualisiert…")
+            : T("Writing summary…", "Zusammenfassung wird erstellt…"), true);
         try
         {
-            var markdown = await File.ReadAllTextAsync(Path.Combine(directory, "transcript.md"), cancellationToken).ConfigureAwait(false);
+            var markdown = await AtomicFiles.ReadTextAsync(Path.Combine(directory, "transcript.md"), cancellationToken).ConfigureAwait(false);
             await new SummaryService(languageModels, settings, templates).GenerateAsync(directory, markdown, cancellationToken).ConfigureAwait(false);
             File.Delete(Path.Combine(directory, "summary.deferred"));
             SummaryIsNew(directory);
@@ -1054,20 +1062,20 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
         var toSummaryFolder = summaryFolder is not null && File.Exists(summaryPath) && !Has(directory, "summary.stale");
         if ((!toFolder && !toOneNote && !toSummaryFolder) || !File.Exists(transcriptPath)) return;
 
-        var markdown = await File.ReadAllTextAsync(transcriptPath, cancellationToken).ConfigureAwait(false);
+        var markdown = await AtomicFiles.ReadTextAsync(transcriptPath, cancellationToken).ConfigureAwait(false);
         var (started, title) = await ReadStartAndTitleAsync(directory, cancellationToken).ConfigureAwait(false);
         if (toSummaryFolder)
         {
             try
             {
-                var summary = await File.ReadAllTextAsync(summaryPath, cancellationToken).ConfigureAwait(false);
+                var summary = await AtomicFiles.ReadTextAsync(summaryPath, cancellationToken).ConfigureAwait(false);
                 Directory.CreateDirectory(summaryFolder!);
                 var path = MeetingExport.UniquePath(summaryFolder!, MeetingExport.SummaryFileName(started, title));
                 await File.WriteAllTextAsync(path, summary, new System.Text.UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                await ReportExportProblemAsync(directory, T("Couldn’t copy the summary to the folder", "Zusammenfassung konnte nicht in den Ordner abgelegt werden"),
+                await ReportExportProblemAsync(directory, T("Summary export failed", "Export der Zusammenfassung fehlgeschlagen"),
                     $"{summaryFolder}: {exception.Message}").ConfigureAwait(false);
             }
         }
@@ -1081,7 +1089,7 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                await ReportExportProblemAsync(directory, T("Couldn’t copy the transcript to the folder", "Transkript konnte nicht in den Ordner abgelegt werden"),
+                await ReportExportProblemAsync(directory, T("Transcript export failed", "Export des Transkripts fehlgeschlagen"),
                     $"{export.Folder}: {exception.Message}").ConfigureAwait(false);
             }
         }
@@ -1094,7 +1102,7 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                await ReportExportProblemAsync(directory, T("Couldn’t create the OneNote page", "OneNote-Seite konnte nicht angelegt werden"),
+                await ReportExportProblemAsync(directory, T("OneNote export failed", "OneNote-Export fehlgeschlagen"),
                     exception.Message).ConfigureAwait(false);
             }
         }
@@ -1185,7 +1193,7 @@ public sealed partial class ProcessingCoordinator : IAsyncDisposable
     };
 
     private static async Task<TranscriptDocument> ReadTranscriptAsync(string directory, CancellationToken cancellationToken) =>
-        JsonSerializer.Deserialize<TranscriptDocument>(await File.ReadAllTextAsync(Path.Combine(directory, "transcript.json"), cancellationToken).ConfigureAwait(false))
+        JsonSerializer.Deserialize<TranscriptDocument>(await AtomicFiles.ReadTextAsync(Path.Combine(directory, "transcript.json"), cancellationToken).ConfigureAwait(false))
         ?? throw new InvalidDataException("transcript.json is empty");
 
     public static async Task<string> ReadTitleAsync(string directory, CancellationToken cancellationToken)

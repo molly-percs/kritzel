@@ -18,7 +18,7 @@ of every installed copy.
 | [OpenVINO](https://github.com/openvinotoolkit/openvino) with oneTBB and oneDNN, in the installer for Intel and AMD only | 2026.5.0 | Apache 2.0 |
 | [NAudio](https://github.com/naudio/NAudio) | 3.1.0 | MIT |
 | [Velopack](https://github.com/velopack/velopack) | 1.2.0 | MIT |
-| [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2), which shows the page of the visible guest | 1.0.4443.33 | BSD 3-Clause |
+| [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2), which shows the page of the kritzel-Bot | 1.0.4443.33 | BSD 3-Clause |
 | [Markdig](https://github.com/xoofx/markdig) | 1.4.0 | BSD 2-Clause |
 | [Lucide](https://lucide.dev), the feather in the icon | | ISC |
 
@@ -30,12 +30,12 @@ by the sherpa-onnx project and, for Intel NPUs, to
 [OpenVINO](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-ov) by
 FluidInference. For the NPU of Snapdragon X, kritzel translates
 [Qualcomm's ONNX form](https://huggingface.co/qualcomm/Parakeet-TDT-0.6B-v3) and
-publishes the result in a [release of its own](https://github.com/molly-percs/kritzel/releases/tag/speech-model-1)
+publishes the result in a [release of its own](https://github.com/palatine-dev/kritzel/releases/tag/speech-model-1)
 (`scripts/speech-model`).
 
 The model that tells voices apart is downloaded as well:
 [Nemotron-3-Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) by
 NVIDIA, under the [OpenMDW License Agreement 1.1](https://openmdw.ai/license/1-1/),
 converted to ONNX by the sherpa-onnx project. kritzel keeps an unchanged copy in a
-[release of its own](https://github.com/molly-percs/kritzel/releases/tag/voice-model-1)
+[release of its own](https://github.com/palatine-dev/kritzel/releases/tag/voice-model-1)
 (`scripts/voice-model`).
