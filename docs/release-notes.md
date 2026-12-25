@@ -20,6 +20,10 @@ updates, and copies without installation.
 - Built-in summary template and meeting types now appear in English when kritzel
   is in English; unmodified templates from earlier versions are not marked as
   custom edits, and summaries still follow your chosen output language
+- The kritzel-Bot now joins Teams calls in the background. The bar says when to admit
+  it, and its window opens only if you click *Show bot* or have to do something there,
+  as in Zoom and Google Meet
+- Shorter bot name: *kritzel-Bot - Deniz* instead of *kritzel-Bot - notes for Deniz*
 - Provider trademark notice in the About window and `THIRD-PARTY-NOTICES.md`
 
 If you have kritzel already, it updates itself.

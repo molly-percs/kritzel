@@ -94,7 +94,7 @@ public sealed partial class SideDockTests
             using var pages = new LocalPages();
             Click(bar.Button("Add bot"));
             Assert.NotNull(bar.Window);
-            bar.Says("Paused: bot joining");
+            bar.Says("Bot joining");
             Assert.Equal(DockMode.GuestWait, bar.Controller.Shown.Mode);
             Assert.Equal(PauseReason.Guest, bar.Recorder.State.Pause);
             Assert.Equal(["Record without bot", "Show bot", "Stop"], bar.Names());
@@ -111,7 +111,7 @@ public sealed partial class SideDockTests
             bar.Dock.HeldOverride = false;
             Until(() => !bar.Controller.Shown.Expanded, bar.Dock);
             bar.Window.Close();
-            bar.Says("Paused: bot left the call");
+            bar.Says("Bot left the call");
             Assert.True(bar.Controller.Shown.Expanded);
             Assert.Equal(["Record without bot", "Add bot", "Stop"], bar.Names());
 
@@ -124,6 +124,30 @@ public sealed partial class SideDockTests
             Pump(bar.Dock, TimeSpan.FromMilliseconds(300));
             Assert.Equal(DockMode.Recording, bar.Controller.Shown.Mode);
             Assert.False(bar.Recorder.State.IsPaused);
+        });
+    }
+
+    /// <summary>A test of <see cref="GuestWindowTests"/> too, for the same reason.</summary>
+    internal static void IntoTeamsOutOfSight(string link)
+    {
+        WithGuest(bar =>
+        {
+            using var pages = new LocalPages();
+            bar.Dock.HeldOverride = false;
+            Until(() => !bar.Controller.Shown.Expanded, bar.Dock);
+            bar.Guest.BringIn(link);
+            bar.Says("Bot joining");
+            Assert.True(GuestStage.Until(() => bar.Guest.Hold == GuestHold.Lobby, 40), bar.Window!.Said);
+            // Open by itself, without a pointer, for the person to let the guest in.
+            bar.Says("Admit bot in Teams");
+            Assert.True(bar.Controller.Shown.Expanded);
+            Assert.Equal(["Record without bot", "Show bot", "Stop"], bar.Names());
+            Assert.False(bar.Window!.IsRevealed);
+            pages.Script("letIn()");
+            Assert.True(GuestStage.Until(() => bar.Guest.Hold == GuestHold.None, 10), bar.Window.Said);
+            Until(() => bar.Controller.Shown.Mode == DockMode.Recording, bar.Dock);
+            Assert.False(bar.Recorder.State.IsPaused);
+            Assert.False(bar.Window.IsRevealed);
         });
     }
 
@@ -147,7 +171,7 @@ public sealed partial class SideDockTests
     public void Stop_ends_a_recording_that_waits_for_the_guest_and_closes_its_window() => WithGuest(bar =>
     {
         Click(bar.Button("Add bot"));
-        bar.Says("Paused: bot joining");
+        bar.Says("Bot joining");
         Click(bar.Button("Stop"));
         Until(() => !bar.Recorder.State.IsRecording && !bar.Window!.IsVisible, bar.Dock);
         Until(() => bar.Controller.Shown.Mode == DockMode.Hidden, bar.Dock);

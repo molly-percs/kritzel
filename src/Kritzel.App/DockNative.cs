@@ -6,6 +6,9 @@ namespace Kritzel.App;
 internal static class DockNative
 {
     private const uint ExcludedFromCapture = 0x11;
+    private const int ExtendedStyle = -20;
+    private const long ToolWindow = 0x80;
+    private const long NoActivate = 0x08000000;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct Point
@@ -28,13 +31,30 @@ internal static class DockNative
     /// <param name="clickThrough">Clicks go to whatever is behind the window.</param>
     public static void KeepOutOfTheWay(nint window, bool clickThrough = false)
     {
-        const int extendedStyle = -20;
-        const long toolWindow = 0x80;
-        const long noActivate = 0x08000000;
         const long transparent = 0x20;
-        SetWindowLongPtr(window, extendedStyle,
-            new nint(GetWindowLongPtr(window, extendedStyle).ToInt64() | toolWindow | noActivate | (clickThrough ? transparent : 0)));
+        SetWindowLongPtr(window, ExtendedStyle,
+            new nint(GetWindowLongPtr(window, ExtendedStyle).ToInt64() | ToolWindow | NoActivate | (clickThrough ? transparent : 0)));
     }
+
+    /// <summary>
+    /// Takes back <see cref="KeepOutOfTheWay"/>. Windows looks at these styles when
+    /// a window appears, so it is hidden while they change; <paramref name="meanwhile"/>
+    /// is for whatever else has to change before it is back.
+    /// </summary>
+    public static void BringBack(nint window, Action meanwhile)
+    {
+        const uint noMoveSizeOrderOrActivation = 0x0001 | 0x0002 | 0x0004 | 0x0010;
+        const uint frameChanged = 0x0020;
+        const uint show = 0x0040;
+        const uint hide = 0x0080;
+        SetWindowPos(window, 0, 0, 0, 0, 0, noMoveSizeOrderOrActivation | hide);
+        SetWindowLongPtr(window, ExtendedStyle, new nint(GetWindowLongPtr(window, ExtendedStyle).ToInt64() & ~(ToolWindow | NoActivate)));
+        try { meanwhile(); }
+        finally { SetWindowPos(window, 0, 0, 0, 0, 0, noMoveSizeOrderOrActivation | frameChanged | show); }
+    }
+
+    /// <summary>For the tests: whether Alt+Tab leaves the window out.</summary>
+    public static bool IsOutOfTheWay(nint window) => (GetWindowLongPtr(window, ExtendedStyle).ToInt64() & ToolWindow) != 0;
 
     /// <summary>
     /// Leaves the window out of screen sharing, recordings of the screen and

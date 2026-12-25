@@ -199,10 +199,11 @@ internal sealed class GuestBrowser : IDisposable
         }
     }
 
-    /// <summary>Takes the next step into the call and says how far the guest is. A page that does not answer is underway.</summary>
-    public async Task<GuestProgress> StepAsync(bool act)
+    /// <summary>Takes the next step into the call and says how far the guest is. A page that does not answer is underway; null while the step before is still being taken.</summary>
+    public async Task<GuestProgress?> StepAsync(bool act)
     {
-        if (looking || disposed || view.CoreWebView2 is not { } core) return GuestProgress.Underway;
+        if (looking) return null;
+        if (disposed || view.CoreWebView2 is not { } core) return GuestProgress.Underway;
         looking = true;
         try
         {

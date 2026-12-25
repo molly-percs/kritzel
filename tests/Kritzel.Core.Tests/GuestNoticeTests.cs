@@ -58,21 +58,22 @@ public sealed class GuestNoticeTests
     }
 
     [Theory]
-    [InlineData("kritzel-Bot - Notizen für Jörg O'Neil", "kritzel-Bot - Notizen für Jörg O'Neil")]
+    [InlineData("kritzel-Bot - Jörg O'Neil", "kritzel-Bot - Jörg O'Neil")]
     [InlineData("Notes (for Deniz & Co)", "Notes for Deniz Co")]
     [InlineData("(!)", "kritzel")]
     public void Teams_gets_a_name_it_accepts(string name, string expected) => Assert.Equal(expected, GuestNotice.ForTeams(name));
 
     [Fact]
-    public void The_names_say_for_whom_and_do_without_a_name_nobody_gave()
+    public void The_names_say_whose_and_do_without_a_name_nobody_gave()
     {
-        Assert.Equal("kritzel-Bot - notes for Deniz", GuestNotice.GuestName(null, " Deniz "));
-        Assert.Equal("kritzel-Bot - notes", GuestNotice.GuestName(" ", null));
+        Assert.Equal("kritzel-Bot - Deniz", GuestNotice.GuestName(null, " Deniz "));
+        Assert.Equal("kritzel-Bot", GuestNotice.GuestName(" ", null));
         Assert.Equal("Notes", GuestNotice.GuestName(" Notes ", "Deniz"));
         Assert.Equal("Deniz (kritzel is taking notes)", GuestNotice.OwnName("Deniz"));
         Assert.Equal("(kritzel is taking notes)", GuestNotice.OwnName(null));
         using var german = Localized.Use(InterfaceLanguage.German);
-        Assert.Equal("kritzel-Bot - Notizen für Deniz", GuestNotice.GuestName(null, "Deniz"));
+        Assert.Equal("kritzel-Bot - Deniz", GuestNotice.GuestName(null, "Deniz"));
+        Assert.Equal("kritzel-Bot", GuestNotice.GuestName(null, " "));
         Assert.Equal("Deniz (kritzel schreibt mit)", GuestNotice.OwnName("Deniz"));
         Assert.StartsWith("Ich lasse kritzel lokal auf meinem PC mitschreiben.", Sentence(_ => { }), StringComparison.Ordinal);
     }

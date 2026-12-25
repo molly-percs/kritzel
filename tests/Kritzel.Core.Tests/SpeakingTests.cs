@@ -6,7 +6,7 @@ namespace Kritzel.Core.Tests;
 /// <summary>From what the bot hears in the call to names in the transcript.</summary>
 public sealed class SpeakingTests
 {
-    private const string Bot = "kritzel-Bot - Notizen für Deniz Aydin";
+    private const string Bot = "kritzel-Bot - Deniz Aydin";
     private readonly List<SpeakingEntry> written = [];
 
     private SpeakingRecorder Recorder() => new(written.Add, Bot);

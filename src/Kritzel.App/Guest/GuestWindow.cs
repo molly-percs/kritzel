@@ -21,12 +21,13 @@ internal sealed record GuestWords(string GuestName, string OwnName, string ChatS
 
 /// <summary>
 /// A small window with the meeting's page, where a person lets the guest in: a
-/// participant whose name tells the others that notes are being taken. It
+/// participant the others can see, named after kritzel. It
 /// records nothing. In Teams it notes who is speaking and when, and no word of
 /// what is said.
 /// </summary>
 /// <remarks>
-/// In Teams the guest joins by itself, and the window steps aside once it is in.
+/// In Teams the guest joins by itself, and the window stays out of sight unless
+/// the person is needed or asks for it (<see cref="StartHidden"/>, <see cref="Reveal"/>).
 /// In Zoom and Meet the person takes every step on the page: kritzel offers the
 /// name for copying, looks whether the guest is in the call where it knows how,
 /// and asks where it does not. The two texts at the bottom do the same job without a guest and are
@@ -42,6 +43,8 @@ internal sealed class GuestWindow : Window
     private const int FramesEvery = 4;
     /// <summary>After this long without getting anywhere the person is asked to look at the page.</summary>
     private static readonly TimeSpan StepsTake = TimeSpan.FromSeconds(45);
+
+    private const double Wide = 1100, High = 980;
 
     private readonly Func<string> newProfile;
     private readonly string guestName;
@@ -59,8 +62,10 @@ internal sealed class GuestWindow : Window
     private GuestPresence? presence;
     private MeetingPlatform platform;
     private GuestProgress progress;
-    private DateTimeOffset opened;
+    /// <summary>Since when the guest should be getting somewhere: the page opened, or it was last seen in the lobby.</summary>
+    private DateTimeOffset underwaySince;
     private bool stuck;
+    private bool closed;
     private bool searching;
 
     public GuestWindow(GuestWords words, string? invitation, Func<string> newProfile)
@@ -70,7 +75,7 @@ internal sealed class GuestWindow : Window
         Title = Ui.Caption("Bot");
         MinWidth = 720;
         MinHeight = 620;
-        Ui.FitToWorkArea(this, 1100, 980);
+        Ui.FitToWorkArea(this, Wide, High);
         Icon = App.WindowIcon;
         Glass.Apply(this);
 
@@ -100,6 +105,61 @@ internal sealed class GuestWindow : Window
         Loaded += (_, _) => Invite(invitation);
         ShowState();
     }
+
+    // MARK: in sight or not
+
+    /// <summary>Whether the window is there for the person, even if minimized.</summary>
+    public bool IsRevealed { get; private set; } = true;
+
+    /// <summary>The guest gets no further by itself: a step only a person can take, or something failed.</summary>
+    public event EventHandler? NeedsPerson;
+
+    /// <summary>For the tests: takes the place of bringing the window in front of the person.</summary>
+    internal Action? RevealElsewhere;
+
+    /// <summary>
+    /// Before the window shows: it opens where nobody sees it, at its full size,
+    /// because the steps into the call go by what is visible on a laid-out page.
+    /// </summary>
+    public void StartHidden()
+    {
+        IsRevealed = false;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = Top = -32000;
+        Opacity = 0;
+        SourceInitialized += (_, _) => { if (!IsRevealed) DockNative.KeepOutOfTheWay(Handle); };
+    }
+
+    /// <summary>Brings the window in front of the person, from out of sight or from the taskbar.</summary>
+    public void Reveal()
+    {
+        if (closed) return;
+        if (!IsRevealed)
+        {
+            IsRevealed = true;
+            Opacity = 1;
+            if (Handle is var handle && handle != 0) DockNative.BringBack(handle, Appear);
+            else Appear();
+        }
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        if (RevealElsewhere is null) Activate();
+        Settle();
+    }
+
+    private void Appear()
+    {
+        if (RevealElsewhere is { } elsewhere)
+        {
+            elsewhere();
+            return;
+        }
+        ShowInTaskbar = true;
+        Ui.FitToWorkArea(this, Wide, High);
+    }
+
+    private nint Handle => new System.Windows.Interop.WindowInteropHelper(this).Handle;
 
     /// <summary>
     /// Opens the meeting whose link is in the text, if there is one. The search
@@ -132,6 +192,22 @@ internal sealed class GuestWindow : Window
     /// <summary>Whether the guest is in the call. Before a page is open it is outside.</summary>
     public GuestState State { get; private set; } = GuestState.Outside;
     public event EventHandler? GuestStateChanged;
+
+    /// <summary>How far the guest is on a page it joins by itself.</summary>
+    public GuestProgress Progress
+    {
+        get => progress;
+        private set
+        {
+            if (progress == value) return;
+            progress = value;
+            ProgressChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+    public event EventHandler? ProgressChanged;
+
+    /// <summary>For the tests: another time than <see cref="StepsTake"/>.</summary>
+    internal TimeSpan StuckAfter { get; set; } = StepsTake;
 
     /// <summary>Who is speaking in the call, several times a second while the guest is in it.</summary>
     public event Action<SpeakingLook>? Heard;
@@ -227,8 +303,8 @@ internal sealed class GuestWindow : Window
     {
         LeavePage();
         platform = meeting.Platform;
-        progress = GuestProgress.Underway;
-        this.opened = DateTimeOffset.UtcNow;
+        Progress = GuestProgress.Underway;
+        underwaySince = DateTimeOffset.UtcNow;
         stuck = false;
         var page = GuestPages.For(platform);
         var opened = new GuestBrowser(page, newProfile(), guestName);
@@ -246,13 +322,19 @@ internal sealed class GuestWindow : Window
             guest.PageDied();
             ShowText(T("Page crashed: reopen link to reconnect", "Seite abgestürzt: Link erneut öffnen"));
             answer.IsEnabled = false;
+            NeedsPerson?.Invoke(this, EventArgs.Empty);
         };
-        opened.LoadFailed += () => Note(T("Page failed to load", "Seite konnte nicht geladen werden"));
+        opened.LoadFailed += () =>
+        {
+            Note(T("Page failed to load", "Seite konnte nicht geladen werden"));
+            NeedsPerson?.Invoke(this, EventArgs.Empty);
+        };
         opened.AppLinkStopped += () => { if (!page.JoinsItself) Note(T("Desktop app blocked: continue in browser", "Desktop-App blockiert: im Browser fortfahren")); };
         opened.Refused += host => Note(T($"External link blocked: {host}", $"Externer Link blockiert: {host}"));
         Note(null);
         stage.Child = opened.View;
         ShowState();
+        if (!page.JoinsItself) NeedsPerson?.Invoke(this, EventArgs.Empty);
         try
         {
             await opened.OpenAsync(meeting.Address);
@@ -275,6 +357,7 @@ internal sealed class GuestWindow : Window
         LeavePage();
         ShowText(why);
         ShowState();
+        NeedsPerson?.Invoke(this, EventArgs.Empty);
     }
 
     private void LeavePage()
@@ -302,19 +385,26 @@ internal sealed class GuestWindow : Window
             if (presence == guest) guest.Look(seen, DateTimeOffset.UtcNow);
             return;
         }
-        var now = await page.StepAsync(act: guest.State == GuestState.Outside);
+        var step = await page.StepAsync(act: guest.State == GuestState.Outside);
         if (presence != guest) return;
+        // A slow page is no sign that the guest left the lobby.
+        var now = step ?? (progress == GuestProgress.Lobby ? GuestProgress.Lobby : GuestProgress.Underway);
         var wasOutside = guest.State == GuestState.Outside;
         guest.Look(now == GuestProgress.Joined, DateTimeOffset.UtcNow);
         if (now == GuestProgress.Over) guest.PageLeft();
-        var stopped = now == GuestProgress.Underway && guest.State == GuestState.Outside && DateTimeOffset.UtcNow - opened >= StepsTake;
+        // Let in after a long wait, the guest gets the full time again for the rest of the way.
+        if (now == GuestProgress.Lobby) underwaySince = DateTimeOffset.UtcNow;
+        var stopped = now == GuestProgress.Underway && guest.State == GuestState.Outside && DateTimeOffset.UtcNow - underwaySince >= StuckAfter;
         if (now != progress || stopped != stuck)
         {
-            (progress, stuck) = (now, stopped);
+            var stops = stopped && !stuck;
+            stuck = stopped;
+            Progress = now;
             ShowState();
+            if (stops) NeedsPerson?.Invoke(this, EventArgs.Empty);
         }
         // It has done its work; the button on the bar brings the window back.
-        if (wasOutside && now == GuestProgress.Joined) WindowState = WindowState.Minimized;
+        if (wasOutside && now == GuestProgress.Joined && IsRevealed) WindowState = WindowState.Minimized;
         // Inside there is nothing left to do for it but to stay, which is asked half as often.
         looks.Interval = guest.State == GuestState.Joined ? LookEvery : StepEvery;
         listens.IsEnabled = guest.State == GuestState.Joined;
@@ -329,7 +419,7 @@ internal sealed class GuestWindow : Window
     }
 
     /// <summary>In the call and out of sight the page may be as small as it can be.</summary>
-    private void Settle() => browser?.BeQuiet(WindowState == WindowState.Minimized && State == GuestState.Joined && GuestPages.For(platform).JoinsItself);
+    private void Settle() => browser?.BeQuiet((!IsRevealed || WindowState == WindowState.Minimized) && State == GuestState.Joined && GuestPages.For(platform).JoinsItself);
 
     // MARK: in the call or not
 
@@ -392,6 +482,7 @@ internal sealed class GuestWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        closed = true;
         // Closing takes the guest out of the call, whatever was known about it.
         presence?.Closed();
         LeavePage();

@@ -108,6 +108,8 @@ internal sealed class GuestStageSet : IDisposable
         window.ShowInTaskbar = false;
         window.ShowActivated = false;
         window.Left = window.Top = -12000;
+        // A window that comes into sight does so for the code alone, never on the screen.
+        if (window is GuestWindow guest) guest.RevealElsewhere = () => { };
         window.ThemeMode = dark ? ThemeMode.Dark : ThemeMode.Light;
         BrandTheme.Apply(window.Resources, dark, glass: true);
     }
@@ -194,6 +196,10 @@ public sealed class GuestCoordinatorTests
             coordinator.BeforeShow = shown =>
             {
                 window = shown;
+                // What the app itself does with the window, before the test moves it.
+                Assert.Equal((false, false, false, 0.0), (shown.IsRevealed, shown.ShowInTaskbar, shown.ShowActivated, shown.Opacity));
+                Assert.True(shown.Left < -10000 && shown.Top < -10000, $"{shown.Left}, {shown.Top}");
+                Assert.True(shown.Width >= shown.MinWidth && shown.Height >= shown.MinHeight);
                 GuestStageSet.OutOfSight(shown);
             };
             Assert.Equal("Add bot", coordinator.ButtonText);
@@ -203,6 +209,8 @@ public sealed class GuestCoordinatorTests
             Assert.Equal((1, true, "Show bot"), (asked, coordinator.IsOpen, coordinator.ButtonText));
             Assert.True(changes > 0);
             Assert.StartsWith("Searching for active call", window!.Said, StringComparison.Ordinal);
+            Assert.False(window!.IsRevealed);
+            Assert.True(DockNative.IsOutOfTheWay(HandleOf(window)));
             var link = Find<System.Windows.Controls.TextBox>(window!).First();
             link.Text = "https://meet.google.com/";
             search.SetResult("https://zoom.us/j/12345678901");
@@ -213,6 +221,86 @@ public sealed class GuestCoordinatorTests
             window.Close();
             Assert.Equal((false, "Add bot"), (coordinator.IsOpen, coordinator.ButtonText));
         });
+    }
+
+    private static nint HandleOf(Window window) => new System.Windows.Interop.WindowInteropHelper(window).Handle;
+
+    [Fact]
+    public void A_search_in_vain_brings_the_window_up_and_so_does_a_second_click()
+    {
+        GuestStage.Run(stage =>
+        {
+            GuestWindow? window = null;
+            var searches = 0;
+            using var coordinator = new GuestCoordinator(stage.Recording, () => stage.Settings, stage.Data, () => () =>
+            {
+                searches++;
+                return Task.FromResult<string?>(null);
+            });
+            coordinator.BeforeShow = shown => GuestStageSet.OutOfSight(window = shown);
+            coordinator.BringIn();
+            GuestStage.Wait(1);
+            Assert.False(window!.IsRevealed);
+            Assert.True(GuestStage.Until(() => window.IsRevealed, 15), "The window stayed out of sight.");
+            Assert.InRange(searches, 2, 3);
+            Assert.Equal(1, window.Opacity);
+            Assert.False(DockNative.IsOutOfTheWay(HandleOf(window)));
+            Assert.True(window.IsVisible);
+
+            // Another recording: "Show bot" does not wait for the search.
+            stage.Recording.End();
+            stage.Recording.IsRecording = true;
+            var first = window;
+            coordinator.BringIn();
+            Assert.NotSame(first, window);
+            Assert.False(window.IsRevealed);
+            Assert.Equal("Show bot", coordinator.ButtonText);
+            coordinator.BringIn();
+            Assert.True(window.IsRevealed);
+            window.WindowState = WindowState.Minimized;
+            coordinator.BringIn();
+            Assert.Equal(WindowState.Normal, window.WindowState);
+        });
+    }
+
+    [Fact]
+    public void Whoever_records_without_the_guest_is_not_shown_its_window_unasked()
+    {
+        GuestStage.Run(stage =>
+        {
+            GuestWindow? window = null;
+            using var coordinator = new GuestCoordinator(stage.Recording, () => stage.Settings, stage.Data, () => () => Task.FromResult<string?>(null));
+            coordinator.BeforeShow = shown => GuestStageSet.OutOfSight(window = shown);
+            coordinator.BringIn();
+            coordinator.RecordWithoutGuest();
+            GuestStage.Wait(8);
+            Assert.False(window!.IsRevealed);
+            coordinator.BringIn();
+            Assert.True(window.IsRevealed);
+        });
+    }
+
+    [Fact]
+    public void Without_a_search_or_a_Teams_link_the_window_is_there_at_once()
+    {
+        GuestStage.Run(stage =>
+        {
+            foreach (var invitation in new[] { null, "no link in here" })
+            {
+                stage.Coordinator.BringIn(invitation);
+                Assert.True(stage.Window!.IsRevealed);
+                Assert.False(DockNative.IsOutOfTheWay(HandleOf(stage.Window)));
+                stage.Window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void The_bar_says_in_a_few_words_why_the_recording_waits()
+    {
+        Assert.Equal([null, "Bot joining", "Admit bot in Teams", "Bot left the call"], Enum.GetValues<GuestHold>().Select(GuestCoordinator.Describe));
+        using var german = Kritzel.Core.Localization.Localized.Use(Kritzel.Core.Localization.InterfaceLanguage.German);
+        Assert.Equal([null, "Bot tritt bei", "Bot in Teams zulassen", "Bot hat den Call verlassen"], Enum.GetValues<GuestHold>().Select(GuestCoordinator.Describe));
     }
 
     private static IEnumerable<T> Find<T>(DependencyObject root) where T : DependencyObject

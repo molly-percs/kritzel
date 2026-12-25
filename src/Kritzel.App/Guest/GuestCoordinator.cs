@@ -41,6 +41,8 @@ internal enum GuestHold
     None,
     /// <summary>The guest is not in the call yet.</summary>
     Waiting,
+    /// <summary>The guest waits in the lobby, and somebody in the call has to let it in.</summary>
+    Lobby,
     /// <summary>The guest is gone, or nobody knows whether it is still there.</summary>
     Lost,
 }
@@ -59,6 +61,8 @@ internal sealed class GuestCoordinator : IDisposable
     private readonly Func<Func<Task<string?>>>? newSearch;
     private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
     private static readonly TimeSpan SearchAgain = TimeSpan.FromSeconds(3);
+    /// <summary>After this many searches in vain a window out of sight comes up, for the person to paste the link.</summary>
+    private const int SearchesUnseen = 2;
     private GuestWindow? window;
     /// <summary>The guest was asked for in this recording, so the recording goes by it.</summary>
     private bool coupled;
@@ -100,23 +104,26 @@ internal sealed class GuestCoordinator : IDisposable
     public string ButtonText => IsOpen ? T("Show bot", "Bot anzeigen") : T("Add bot", "Bot hinzufügen");
     public static string WithoutGuestText => T("Record without bot", "Ohne Bot aufnehmen");
 
-    /// <summary>What the bar says while the recording waits, or null while it does not.</summary>
+    /// <summary>What the bar says while the recording waits, or null while it does not. A pause sign stands beside it.</summary>
     public static string? Describe(GuestHold hold) => hold switch
     {
-        GuestHold.Waiting => T("Paused: bot joining", "Pausiert: Bot tritt bei"),
-        GuestHold.Lost => T("Paused: bot left the call", "Pausiert: Bot hat den Call verlassen"),
+        GuestHold.Waiting => T("Bot joining", "Bot tritt bei"),
+        GuestHold.Lobby => T("Admit bot in Teams", "Bot in Teams zulassen"),
+        GuestHold.Lost => T("Bot left the call", "Bot hat den Call verlassen"),
         _ => null,
     };
 
-    /// <summary>The click on the guest's button: the recording pauses and the window opens.</summary>
+    /// <summary>
+    /// The click on the guest's button: the recording pauses and the window opens,
+    /// out of sight where the guest may get in by itself. A second click shows it.
+    /// </summary>
     /// <param name="invitation">Any text that may hold the meeting's link. Without one it is looked for while the window is already there.</param>
     public void BringIn(string? invitation = null)
     {
         if (!IsOffered) return;
         if (window is { } open)
         {
-            if (open.WindowState == System.Windows.WindowState.Minimized) open.WindowState = System.Windows.WindowState.Normal;
-            open.Activate();
+            open.Reveal();
             return;
         }
         coupled = true;
@@ -131,8 +138,10 @@ internal sealed class GuestCoordinator : IDisposable
         opened.GuestStateChanged += (_, _) =>
         {
             if (opened.State != GuestState.Joined) StopHearing();
-            Follow(opened.State);
+            Follow(opened);
         };
+        opened.ProgressChanged += (_, _) => Follow(opened);
+        opened.NeedsPerson += (_, _) => ShowTo(opened);
         opened.Heard += Hear;
         opened.WantsFrames = () => speaking?.WantsTiles ?? true;
         opened.Closed += (_, _) =>
@@ -141,11 +150,26 @@ internal sealed class GuestCoordinator : IDisposable
             window = null;
             Changed?.Invoke(this, EventArgs.Empty);
         };
-        Follow(opened.State);
+        Follow(opened);
+        if (MayJoinUnseen(invitation)) opened.StartHidden();
         BeforeShow?.Invoke(opened);
         opened.Show();
         Changed?.Invoke(this, EventArgs.Empty);
         if (invitation is null && newSearch is not null) _ = InviteAsync(opened, newSearch());
+    }
+
+    /// <summary>In Teams the guest finds its own way in, and until a search has found something, it may be Teams.</summary>
+    private bool MayJoinUnseen(string? invitation) =>
+        GuestLink.Find(invitation) is { } link ? GuestPages.For(link.Platform).JoinsItself : invitation is null && newSearch is not null;
+
+    /// <summary>
+    /// The guest gets no further without the person. A window they have seen
+    /// already is left where they put it, and whoever records without the guest is
+    /// not disturbed for it.
+    /// </summary>
+    private void ShowTo(GuestWindow opened)
+    {
+        if (window == opened && !letGo && !opened.IsRevealed) opened.Reveal();
     }
 
     private async Task InviteAsync(GuestWindow opened, Func<Task<string?>> find)
@@ -154,17 +178,19 @@ internal sealed class GuestCoordinator : IDisposable
         {
             opened.IsSearching = true;
             // The call may open later than the guest's window, or its tab may not be in front yet.
-            while (window == opened && opened.WantsInvitation)
+            for (var searches = 1; window == opened && opened.WantsInvitation; searches++)
             {
                 if (await find() is { } found && window == opened && opened.Invite(found)) return;
                 if (window != opened || !opened.WantsInvitation) return;
                 await Task.Delay(SearchAgain);
+                if (searches == SearchesUnseen && opened.WantsInvitation) ShowTo(opened);
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // The field stays empty, and the person pastes the link.
             App.WriteCrashLog(exception);
+            ShowTo(opened);
         }
         finally
         {
@@ -212,9 +238,10 @@ internal sealed class GuestCoordinator : IDisposable
         SetHold(GuestHold.None);
     }
 
-    private void Follow(GuestState state) => SetHold(!coupled || letGo ? GuestHold.None : state switch
+    private void Follow(GuestWindow opened) => SetHold(!coupled || letGo ? GuestHold.None : opened.State switch
     {
         GuestState.Joined => GuestHold.None,
+        GuestState.Outside when opened.Progress == GuestProgress.Lobby => GuestHold.Lobby,
         GuestState.Outside => GuestHold.Waiting,
         _ => GuestHold.Lost,
     });

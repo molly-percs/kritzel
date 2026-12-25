@@ -8,11 +8,11 @@ namespace Kritzel.Core.Recording;
 /// <remarks>The words go to people who cannot check them, so the sentence says only what the settings bear out.</remarks>
 public static class GuestNotice
 {
-    /// <summary>What the guest is called: the name in the settings, or one that says for whom it takes notes.</summary>
+    /// <summary>What the guest is called: the name in the settings, or a short one with the name of the person it belongs to. The same in every language.</summary>
     public static string GuestName(string? configured, string? person) =>
         !string.IsNullOrWhiteSpace(configured) ? configured.Trim()
-        : string.IsNullOrWhiteSpace(person) ? T("kritzel-Bot - notes", "kritzel-Bot - Notizen")
-        : T($"kritzel-Bot - notes for {person.Trim()}", $"kritzel-Bot - Notizen für {person.Trim()}");
+        : string.IsNullOrWhiteSpace(person) ? "kritzel-Bot"
+        : $"kritzel-Bot - {person.Trim()}";
 
     /// <summary>The name with only what Teams accepts in one: letters, digits, spaces and <c>- ' . _ @</c>. It refuses brackets, for one.</summary>
     public static string ForTeams(string name)

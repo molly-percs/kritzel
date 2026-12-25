@@ -330,7 +330,7 @@ internal sealed class DockController : IDisposable
         var hold = guest!.Hold;
         var other = hold != GuestHold.None && hold != guestHold;
         guestHold = hold;
-        if (other) model.AnnounceWait(hold == GuestHold.Lost);
+        if (other) model.AnnounceWait(hold is GuestHold.Lost or GuestHold.Lobby);
         Render(rebuild: (other && shown.Mode == DockMode.GuestWait) || GuestButtonChanged);
     }
 
@@ -391,7 +391,7 @@ internal sealed class DockController : IDisposable
         var waits = next.Pause == PauseReason.Guest && state.Pause != PauseReason.Guest;
         state = next;
         model.SetRecording(next.IsRecording, next.IsPaused, next.Pause == PauseReason.Guest);
-        if (waits) model.AnnounceWait(guest?.Hold == GuestHold.Lost);
+        if (waits) model.AnnounceWait(guest?.Hold is GuestHold.Lost or GuestHold.Lobby);
         if (started)
         {
             signBars.Reset();

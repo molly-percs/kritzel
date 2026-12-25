@@ -25,7 +25,7 @@ it changes, and says so in the settings window if a line has a mistake.
 | `auto_record.max_duration_minutes` | `300` | Longest recording |
 | `auto_record.apps` | common call apps and browsers | Programs whose microphone use counts as a call, such as `"Zoom.exe"` |
 | `system_audio` | `"app"` | `"app"` records the call app alone, `"all"` everything Windows plays |
-| `guest.enabled` | `false` | On trial: the kritzel-Bot joins your open Teams call at a click, shows the others that notes are being taken and notes who is speaking. In Zoom and Meet its button opens the page and you join there. The recording waits until the bot is in |
+| `guest.enabled` | `false` | On trial: the kritzel-Bot joins your open Teams call at a click and in the background, visible to the others as a participant, and notes who is speaking. In Zoom and Meet its button opens the page and you join there. The recording waits until the bot is in |
 | `guest.name` | made from your name | Another name for the bot |
 
 ## Transcription

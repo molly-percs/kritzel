@@ -74,6 +74,7 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
             using var pages = new LocalPages();
             stage.Coordinator.BringIn("Join Zoom Meeting: " + ZoomLink);
             var window = stage.Window!;
+            Assert.True(window.IsRevealed);
             Assert.True(GuestStage.Until(() => pages.Asked.Contains(ZoomLink), 30), "The page was not opened.");
             // The page tries its desktop app by itself, as Zoom does. That is stopped and is no failed page.
             Assert.True(GuestStage.Until(() => window.Noted.Contains("Desktop app", StringComparison.Ordinal), 10), window.Noted);
@@ -119,6 +120,8 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
             stage.Coordinator.BringIn(TeamsLink);
             var window = stage.Window!;
             Assert.True(GuestStage.Until(() => window.Said.StartsWith("Waiting in lobby", StringComparison.Ordinal), 40), window.Said);
+            // The bar asks for the admission; no window comes up for it.
+            Assert.Equal((GuestHold.Lobby, false), (stage.Coordinator.Hold, window.IsRevealed));
             // The browser and the processes it started are the ones left out of the call's sound.
             var processes = RenderSessions.ProcessTable();
             var guests = processes.Keys.Where(id => RenderSessions.IsOwnWebView(id, processes, Environment.ProcessId, _ => null)).ToList();
@@ -132,12 +135,12 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
             Assert.Equal(["pause"], stage.Recording.Asked);
 
             int Pictures() => int.TryParse(pages.Script("window.pictures"), out var count) ? count : 0;
-            Assert.True(GuestStage.Until(() => Pictures() >= 3, 15), $"{Pictures()} pictures while the window was up.");
+            Assert.True(GuestStage.Until(() => Pictures() >= 3, 15), $"{Pictures()} pictures in the lobby.");
             pages.Script("letIn()");
             Assert.True(GuestStage.Until(() => window.State == GuestState.Joined, 5), window.Said);
             Assert.True(GuestStage.Until(() => stage.Recording.Asked.Count == 2, 2));
-            Assert.Equal(WindowState.Minimized, window.WindowState);
-            // The sign is still seen while the window is down, and the others still get the logo.
+            Assert.Equal((GuestHold.None, false), (stage.Coordinator.Hold, window.IsRevealed));
+            // The sign is still seen while the window is out of sight, and the others still get the logo.
             GuestStage.Wait(2);
             var pictures = Pictures();
             GuestStage.Wait(10);
@@ -147,8 +150,12 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
             // Out of sight it is hidden from the page too, and the others' cameras are off after one press.
             Assert.Equal("\"hidden\"", pages.Script("document.visibilityState"));
             Assert.Equal(("1", "1"), (pages.Script("menus"), pages.Script("switched")));
-            window.WindowState = WindowState.Normal;
+            stage.Coordinator.BringIn();
+            Assert.True(window.IsRevealed);
             Assert.True(GuestStage.Until(() => pages.Script("document.visibilityState") == "\"visible\"", 5), "The page stayed hidden.");
+            // Minimized by the person it is as quiet as before.
+            window.WindowState = WindowState.Minimized;
+            Assert.True(GuestStage.Until(() => pages.Script("document.visibilityState") == "\"hidden\"", 5), "The page went on drawing.");
 
             pages.Script("end()");
             Assert.True(GuestStage.Until(() => window.State == GuestState.Gone, 5), window.Said);
@@ -158,6 +165,37 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
             GuestStage.Wait(5);
             Assert.Equal("\"start\"", pages.Script("document.title"));
             Assert.Equal(GuestState.Gone, window.State);
+        });
+    }
+
+    [Fact]
+    public void A_Teams_page_that_leads_nowhere_or_crashes_comes_up_for_the_person()
+    {
+        if (!LocalPages.CanRun) return;
+        GuestStage.Run(stage =>
+        {
+            using var pages = new LocalPages { Teams = "<title>sign in</title>" };
+            GuestWindow? window = null;
+            using var coordinator = new GuestCoordinator(stage.Recording, () => stage.Settings, stage.Data);
+            coordinator.BeforeShow = shown =>
+            {
+                GuestStageSet.OutOfSight(window = shown);
+                shown.StuckAfter = TimeSpan.FromSeconds(20);
+            };
+            coordinator.BringIn(TeamsLink);
+            Assert.True(GuestStage.Until(() => pages.Script("document.title") == "\"sign in\"", 15));
+            Assert.False(window!.IsRevealed);
+            Assert.True(GuestStage.Until(() => window.IsRevealed, 25), window.Said);
+            Assert.StartsWith("Join blocked", window.Said, StringComparison.Ordinal);
+            Assert.Equal(GuestHold.Waiting, coordinator.Hold);
+            window.Close();
+
+            pages.Teams = null;
+            coordinator.BringIn(TeamsLink);
+            Assert.True(GuestStage.Until(() => coordinator.Hold == GuestHold.Lobby, 40), window.Said);
+            Assert.False(window.IsRevealed);
+            Process.GetProcessById(pages.BrowserProcess).Kill();
+            Assert.True(GuestStage.Until(() => window.IsRevealed, 10), window.Said);
         });
     }
 
@@ -317,9 +355,13 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
             using var pages = new LocalPages();
             var answers = new Queue<string?>([null, "https://meet.google.com/abc-defg-hij"]);
             using var coordinator = new GuestCoordinator(stage.Recording, () => stage.Settings, stage.Data, () => () => Task.FromResult(answers.Dequeue()));
-            coordinator.BeforeShow = shown => GuestStageSet.OutOfSight(shown);
+            GuestWindow? window = null;
+            coordinator.BeforeShow = shown => GuestStageSet.OutOfSight(window = shown);
             coordinator.BringIn();
+            Assert.False(window!.IsRevealed);
             Assert.True(GuestStage.Until(() => pages.Script("document.title") == "\"meet call\"", 40));
+            // In Meet the steps are the person's, so the window came up with the link.
+            Assert.True(window.IsRevealed);
             Assert.Empty(answers);
         });
     }
@@ -359,6 +401,12 @@ public sealed class GuestWindowTests(BeforeAnyPage before) : IClassFixture<Befor
     public void From_the_bar_the_recording_waits_and_goes_on_with_the_guest_or_without_it()
     {
         if (LocalPages.CanRun) SideDockTests.FromTheClickToTheGuestAndOnWithoutIt();
+    }
+
+    [Fact]
+    public void From_the_bar_the_guest_joins_Teams_with_no_window_in_sight()
+    {
+        if (LocalPages.CanRun) SideDockTests.IntoTeamsOutOfSight(TeamsLink);
     }
 
     [Fact]
@@ -558,6 +606,8 @@ internal sealed class LocalPages : IDisposable
         }
     }
 
+    /// <summary>Another page in place of the way into a Teams call.</summary>
+    public string? Teams { get; set; }
     public List<string> Asked { get; } = [];
     public bool Muted => core!.IsMuted;
     public int BrowserProcess => (int)core!.BrowserProcessId;
@@ -586,7 +636,7 @@ internal sealed class LocalPages : IDisposable
                 ("app.zoom.us", "/client") => ZoomClient,
                 ("app.zoom.us", "/wc/12345678901/join") => ZoomCall,
                 ("app.zoom.us", _) => "<title>left</title>",
-                ("teams.microsoft.com", _) => TeamsCall,
+                ("teams.microsoft.com", _) => Teams ?? TeamsCall,
                 ("meet.google.com", _) => """<title>meet call</title><button aria-label="Leave">Leave</button>""",
                 ("frame.example.com" or "www.google.com", _) => "<script>parent.postMessage('here', '*')</script>",
                 _ => null,

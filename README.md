@@ -91,8 +91,9 @@ These are off until you want them:
   sound. It misses some, so read a transcript before you pass it on. You can bring
   passages back until midnight.
 - **kritzel-Bot, on trial.** One click brings it into the Teams call you have open, in
-  the app or in a browser. Its name says that notes are being taken, and its picture is
-  kritzel's logo. Somebody has to let it in from the lobby. While it is in, it notes who
+  the app or in a browser. It joins in the background, without a window, and the bar tells
+  you when to let it in from the lobby. The others see *kritzel-Bot* with your name and
+  kritzel's logo. While it is in, it notes who
   is speaking and when, so that the transcript shows names. It records no sound and no
   words. In Zoom and Google Meet you join with it yourself, and it tells no speakers
   apart there. So far it has been in private Teams calls and one Zoom meeting, in no

@@ -223,7 +223,8 @@ public sealed class DockModel
 
     /// <summary>
     /// The recording stopped for the guest, and the bar opens to say so. Losing the
-    /// guest comes unasked, in the middle of a call, and gets a warning's time.
+    /// guest comes unasked, in the middle of a call, and gets a warning's time, as
+    /// does a guest in the lobby, which only a person can let in.
     /// </summary>
     public void AnnounceWait(bool lost)
     {
